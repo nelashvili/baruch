@@ -202,7 +202,7 @@ Most of the rest were missed because you replied within 2.5 seconds of the quest
 practice/start.sh
 ```
 
-Opens a call with an AI companion in Chrome: an architect for a house renovation, a system design interviewer or a recruiter. You talk, it talks back, and Baruch takes notes as on any call. Your speech is turned into text on your Mac and answered through your own `claude` login by default. Run `practice/start.sh` with `--codex`, `--agy` or `--copilot` to use Codex, Antigravity CLI or GitHub Copilot CLI for the companion. This choice is separate from the notes provider in Baruch. Wear headphones.
+Opens a call with an AI companion in Chrome: an architect for a house renovation or a recruiter, for example. You talk, it talks back, and Baruch takes notes as on any call. Your speech is turned into text on your Mac and answered through your own `claude` login by default. Run `practice/start.sh` with `--codex`, `--agy` or `--copilot` to use Codex, Antigravity CLI or GitHub Copilot CLI for the companion. This choice is separate from the notes provider in Baruch. Wear headphones.
 
 ## License
 
