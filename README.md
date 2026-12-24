@@ -119,7 +119,7 @@ When someone asks something, or you or anyone else says they'll check or find it
 
 With Claude Code, Baruch also works out what a call is about, without a question and without anything filled in, such as the plans your architect owes you, the next round with a company or the daily. Every half minute at most, when there was enough new talk, a model without tools (Sonnet) gets what was said since the last time and its own short summary of what came before. If something from before the call would help, a side agent looks for it while the call goes on, for up to 75 seconds, and a card shows up to four facts. A call without such a history shows nothing. There is no limit on how many topics a call can have; one that was looked up comes up again only if the talk needs something new about it, such as the web, or if the first try failed.
 
-- **It looks** in your accounts and files as above, in the notes of your last 20 calls, and, if **Search the web too** is on and the talk names a company or other public name, on the web. If you have to present yourself, as in an interview, it also looks for your CV. The transcripts of those calls are put in temporary files that only you can read, while it runs. They are removed when it ends or Baruch quits, and after a crash the next time Baruch looks for its assistant.
+- **It looks** in your accounts and files as above, in the notes of your last 20 calls, and, if **Search the web too** is on and the talk names a company or other public name, on the web. If you have to present yourself, it also looks for your CV. The transcripts of those calls are put in temporary files that only you can read, while it runs. They are removed when it ends or Baruch quits, and after a crash the next time Baruch looks for its assistant.
 - **It gets** the topic, your name, the participants you entered, what the cards already show and the notes of those earlier calls, never the transcript of this one.
 - **Accounts and the web are in one run here**, unlike for something that comes up. It can only read and search: the connectors' tools are allowed one by one, by name, and others are refused when they are called. There is one gap: a connector that was slow to start has tools Baruch couldn't list. One of those is refused too, unless a rule in your own Claude Code settings allows it and its name has no word such as send or delete. Baruch stops the run if Claude Code gives it a built-in tool it shouldn't have, such as a shell. But that an email, a file or a past call can't get something private into a search rests on its instructions (search only for the public name of the organisation, and never for anything else it read), not on a lock. It may read your accounts first, because a name heard on a call is often clear only from there. Turn **Search the web too** off, and it has no web.
 - **It costs** more than the rest: about half a dollar a topic at API list prices with many connectors, or that much of your plan's limits.
@@ -186,7 +186,7 @@ Tests/fake-call.sh english them.wav me.wav 30
 
 ## How well the live help works
 
-`Tests/bench/run_replay.sh` plays real conversations through the live notes at twice their speed, several at once, and scores what showed up: whether an answer to a question for you was on screen before you started replying, whether answers went to questions that weren't for you, and whether a Claude judge finds them useful. The conversations are public: meetings from the AMI corpus and mock interviews from YouTube, kept out of the repository. On 8 of them, about 3 hours in all, each change was measured against the version before it:
+`Tests/bench/run_replay.sh` plays real conversations through the live notes at twice their speed, several at once, and scores what showed up: whether an answer to a question for you was on screen before you started replying, whether answers went to questions that weren't for you, and whether a Claude judge finds them useful. The conversations are public: meetings from the AMI corpus and conversations from YouTube, kept out of the repository. On 8 of them, about 3 hours in all, each change was measured against the version before it:
 
 | Change | Before | After |
 |---|---|---|
@@ -194,15 +194,7 @@ Tests/fake-call.sh english them.wav me.wav 30
 | Skip what others on the call ask each other: answers to questions that weren't for you | 16 | 8 |
 | Answers on screen before you replied, over both changes | 47 of 97 | 48 of 97 |
 
-Most of the rest were missed because you replied within 2.5 seconds of the question, too soon for any help. The judge's grades vary from run to run, so they guide the work but don't decide it. A separate set of conversations, never used for tuning, is run to check that the changes hold beyond these 8. Each change and its scores is in [Tests/bench/LOG.md](Tests/bench/LOG.md). A full run costs about $19 at API list prices, through your own Claude plan.
-
-## Practice call
-
-```sh
-practice/start.sh
-```
-
-Opens a call with an AI companion in Chrome: an architect for a house renovation or a recruiter, for example. You talk, it talks back, and Baruch takes notes as on any call. Your speech is turned into text on your Mac and answered through your own `claude` login by default. Run `practice/start.sh` with `--codex`, `--agy` or `--copilot` to use Codex, Antigravity CLI or GitHub Copilot CLI for the companion. This choice is separate from the notes provider in Baruch. Wear headphones.
+Most of the rest were missed because you replied within 2.5 seconds of the question, too soon for any help. The judge's grades vary from run to run, so they guide the work but don't decide it. A separate set of conversations, never used for tuning, is run to check that the changes hold beyond these 8. A full run costs about $19 at API list prices, through your own Claude plan.
 
 ## License
 
