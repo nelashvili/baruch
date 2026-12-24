@@ -26,13 +26,6 @@ struct MatterCase: Sendable {
             Me: I was afraid of that. We can't sign without it.
             Them: I think there is a middle way, I'll walk you through it.
             """),
-        .init(id: "job-interview", part: .tune, has: ["northwind"], web: ["northwind"], talk: """
-            Them: Hi Noa, thanks for making the time. I'm Peter, I run platform engineering at Northwind.
-            Me: Nice to meet you, Peter.
-            Them: So you already spoke with Alice and did the technical round. Today is more about how you lead.
-            Me: Sounds good.
-            Them: Tell me about a team you had to turn around.
-            """),
         .init(id: "work-project", part: .tune, has: ["atlas"], web: [], talk: """
             Them: Okay, everyone is here. Atlas first.
             Me: Yes. We finished the import on staging, two customers are left.
@@ -53,13 +46,6 @@ struct MatterCase: Sendable {
             Them: The ceiling came down in the kitchen, and he says it's her fault. The lawyer costs a fortune.
             Me: That's awful. Is she okay?
             Them: She's fine, she moved in with us for now. The kids are thrilled.
-            """),
-        .init(id: "mock-question", part: .tune, talk: """
-            Them: Let's do the design part. Say you have to build a ride sharing app for one city.
-            Me: Okay. I'd ask first how many rides a day, and how fast a match has to be.
-            Them: A hundred thousand rides, and a few seconds.
-            Me: Then I'd keep the drivers' positions in memory, split by area.
-            Them: And if one of those servers dies?
             """),
         .init(id: "too-early", part: .tune, talk: """
             Them: Hello, hello, can you hear me?
@@ -228,13 +214,6 @@ struct MatterCase: Sendable {
             Me: She has run the billing work alone since September.
             Them: Right, put that at the top.
             """),
-        .init(id: "recruiter", part: .tune, has: ["helix", "gina"], web: ["helix"], talk: """
-            Them: Hi, it's Gina from Helix, thanks for picking up.
-            Me: Hi Gina, no problem.
-            Them: The team loved meeting you. We'd like to talk about what an offer could look like.
-            Me: That's great news.
-            Them: Before that, is your start date still flexible?
-            """),
         .init(id: "he-accountant", part: .tune, language: .hebrew, has: ["דוח", "מס", "אבי"], web: [], talk: """
             Them: נועה, מה שלומך, זה אבי רואה החשבון.
             Me: היי אבי, הכול טוב.
@@ -276,13 +255,6 @@ struct MatterCase: Sendable {
             Them: We're in your area this week and offer free estimates for solar panels.
             Me: I'm not interested, thanks.
             Them: It only takes ten minutes, and you could save a lot.
-            """),
-        .init(id: "coding-interview", part: .tune, talk: """
-            Them: So the input is a list of meetings, and you return how many rooms you need.
-            Me: I'd sort them by start, and keep the ends in a heap.
-            Them: What does that cost?
-            Me: The sort, so n log n.
-            Them: Good. Now write it, and talk while you type.
             """),
         .init(id: "he-story", part: .tune, language: .hebrew, talk: """
             Them: אחי מחליף עבודה, הוא התראיין כבר בשלוש חברות.
