@@ -94,6 +94,14 @@ struct Screen: Identifiable {
         Screen("1-before-call-lookups", 620, 800) { pre(Samples.edited(PreCall(apps: Samples.apps, account: Samples.account)) { $0.lookupPlaces = .init(accounts: true, web: true) }, CallSetup(appID: "chrome", userName: "Dana")) },
         Screen("3-after-call-lookups", 760, 980) { report(Samples.edited(Samples.report) { $0.lookups = [Samples.foundInAccounts, Samples.foundOnWeb] }) },
 
+        // Help from the host's own AI, and naming a speaker. The first is meant for --host
+        live("2-help", Samples.edited(Samples.live()) { $0.help = Samples.help }),
+        live("2-help-lookup", Samples.edited(Samples.lookingUp([Samples.foundInAccounts], answers: [])) { $0.help = Samples.help }),
+        live("2-help-hebrew", Samples.edited(Samples.live(.hebrew)) { $0.help = Samples.helpHebrew }),
+        live("2-names-transcript", Samples.edited(Samples.live()) { $0.transcript = Samples.named($0.transcript, ["Speaker 2", "Maya"]) }, tab: .transcript),
+        Screen("2-names-field") { SpeakerNameField(was: "Speaker 2", rename: { _, _ in }, close: {}).background(Color(nsColor: .windowBackgroundColor)) },
+        Screen("2-names-field-hebrew") { SpeakerNameField(was: "מאיה", rename: { _, _ in }, close: {}).background(Color(nsColor: .windowBackgroundColor)) },
+
         // 3. After a call
         Screen("3-after-call", 760, 780) { report(Samples.report) },
         Screen("3-after-call-transcript", 760, 780) { report(Samples.report, tab: .transcript) },
@@ -156,6 +164,7 @@ struct Screen: Identifiable {
         actions.files = fileActions
         actions.setLooksThingsUp = { _ in }
         actions.setSearchesWeb = { _ in }
+        actions.renameSpeaker = { _, _ in }
         return actions
     }()
     static let reportActions = CallReportActions(copy: {}, email: {}, shared: { "" }, exportMarkdown: {}, retry: {}, delete: {}, rename: { _ in }, fix: { _ in })

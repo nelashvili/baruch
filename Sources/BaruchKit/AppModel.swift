@@ -18,6 +18,14 @@ public struct CallEvents {
     public var notesReady: @MainActor (SavedCall) -> Void = { _ in }
     /// They couldn't be written, and why. After `ended`, a saved call gets this or `notesReady`.
     public var notesFailed: @MainActor (_ call: UUID, _ why: String) -> Void = { _, _ in }
+    /// The user named a speaker of the call going on, or of one still kept here, such as one that just ended. Lines and notes from
+    /// here have the new name from now on; what the host already took has the old one. `was` is the name as it was shown,
+    /// `TranscriptLine.unnamed` for a line of the other side without one.
+    public var speakerRenamed: @MainActor (_ call: UUID, _ was: String, _ name: String) -> Void = { _, _, _ in }
+    /// Whether the host may look for help with what is said, to show with `AppModel.showHelp(_:call:)`: Proactive mode is on, and
+    /// the AI of this call is the host's own. Otherwise the words must not go to the host's AI. Told right after `began` and
+    /// whenever it changes, until `ended`.
+    public var helpWanted: @MainActor (_ call: UUID, _ wanted: Bool) -> Void = { _, _ in }
 }
 
 /// What the windows show: the call in progress, the saved ones, and everything set up before a call.
@@ -116,6 +124,7 @@ public final class AppModel {
             guard let self, let id = self.session.callID else { return }
             events.lineFinished(id, self.session.shown(line))
         }
+        session.onAnswersSwitch = { [weak self] in self?.tellHelpWanted() }
         session.onEnd = { [weak self] in self?.callEnded() }
         library.onNotes = { [weak self] in self?.events.notesReady($0) }
         library.onFailure = { [weak self] id, error in
@@ -383,6 +392,7 @@ public final class AppModel {
         call.lookups = notes?.lookups.shown.map { LookedUp($0, from: command) } ?? []
         // Of the assistant this call began with, whatever is picked for the next.
         call.lookupPlaces = notes.map { LookupPlaces($0.lookups.possible) } ?? .init()
+        if let help, help.call == session.callID { call.help = help.text }
         call.files = shelf.shown
         (call.looksThingsUp, call.searchesWeb) = (session.looksThingsUp, session.searchesWeb)
         return call
@@ -402,13 +412,53 @@ public final class AppModel {
         actions.lookUp = { [self] in session.notes?.lookups.lookUpNow() }
         actions.setLooksThingsUp = { [self] in setup.looksThingsUp = $0 }
         actions.files = fileActions
+        actions.renameSpeaker = { [self] was, name in if let id = session.callID { renameSpeaker(was, to: name, in: id) } }
         actions.setSearchesWeb = { [self] in setup.searchesWeb = $0 }
         return actions
     }
 
     private func callBegan() {
+        (help, toldHelpWanted, callProvider) = (nil, nil, setup.provider)
         if let id = session.callID { events.began(id) }
+        tellHelpWanted()
         WindowPlace.callBegan()
+    }
+
+    // MARK: Help from the host
+
+    private var help: (call: UUID, text: String)?
+    /// Of the call going on, whatever is picked for the next.
+    @ObservationIgnored private var callProvider = AssistantProvider.claude
+    @ObservationIgnored private var toldHelpWanted: Bool?
+
+    /// What the host found that helps in the call going on, as Markdown: all of it each time, in place of what it said before.
+    /// Empty takes it away. It is only shown: nobody said it, so notes and answers never see it, and it isn't kept. Ignored for
+    /// any other call.
+    public func showHelp(_ text: String, call: UUID) {
+        guard session.state == .listening, call == session.callID else { return }
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        help = text.isEmpty ? nil : (call, text)
+    }
+
+    private func tellHelpWanted() {
+        guard session.state == .listening, let id = session.callID else { return }
+        let wanted = session.answersAutomatically && callProvider == .host
+        guard wanted != toldHelpWanted else { return }
+        toldHelpWanted = wanted
+        events.helpWanted(id, wanted)
+    }
+
+    // MARK: Naming a speaker
+
+    /// Everyone shown as `was` in a call. The host does it for the calls it keeps, once their notes have left here.
+    func renameSpeaker(_ was: String, to name: String, in id: UUID) {
+        let name = name.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        // The user's own lines are told apart by not having a name.
+        guard !name.isEmpty, name != was, name != BaruchUI.TranscriptLine(side: .me, time: .now, text: "").label else { return }
+        if let hostCalls, hostCalls.call(id) != nil, id != ongoing?.id, !library.writing.contains(id) { return hostCalls.actions.renameSpeaker?(id, was, name) ?? () }
+        let inSession = id == session.callID && session.renameSpeaker(was, to: name)
+        let inLibrary = !(id == ongoing?.id) && library.renameSpeaker(id, was, to: name)
+        if inSession || inLibrary { events.speakerRenamed(id, was, name) }
     }
 
     /// Files for the next call, or the one going on, as if the user had picked them. They are read on this Mac and gone when
@@ -425,6 +475,7 @@ public final class AppModel {
 
     private func callEnded() {
         shelf.clear(notes: setup.background)
+        help = nil
         WindowPlace.callEnded()
         if let id = session.callID { events.ended(id) }
         guard library.call(session.callID) == nil else { return }
@@ -507,7 +558,7 @@ public final class AppModel {
 
     func reportActions(_ id: UUID) -> CallReportActions {
         if let hostCalls, hostCalls.call(id) != nil { return hostActions(id, of: hostCalls) }
-        return CallReportActions(
+        var actions = CallReportActions(
             copy: { [self] in library.call(id).map(Self.copy) },
             email: { [self] in if let url = library.call(id)?.email { NSWorkspace.shared.open(url) } },
             shared: { [self] in library.call(id)?.plainText ?? "" },
@@ -516,6 +567,8 @@ public final class AppModel {
             delete: { [self] in askToDelete([id]) },
             rename: { [self] in library.rename(id, to: $0) },
             fix: { [self] in fix($0) })
+        actions.renameSpeaker = { [self] in renameSpeaker($0, to: $1, in: id) }
+        return actions
     }
 
     private func hostActions(_ id: UUID, of calls: HostCalls) -> CallReportActions {
@@ -534,6 +587,7 @@ public final class AppModel {
         }
         actions.ask = { calls.actions.ask(id, $0) }
         actions.translate = { calls.actions.translate(id) }
+        if calls.actions.renameSpeaker != nil { actions.renameSpeaker = { [self] in renameSpeaker($0, to: $1, in: id) } }
         actions.regenerate = { calls.actions.writeNotes(id) }
         actions.showInFinder = { calls.actions.showInFinder(id) }
         actions.openFolder = { calls.actions.openFolder() }
@@ -609,7 +663,10 @@ public final class AppModel {
         case .screenRecordingPermission: openPrivacySettings("Privacy_ScreenCapture")
         case .microphonePermission: openPrivacySettings("Privacy_Microphone")
         default:
-            session.retryNotes()
+            if session.retryNotes() {  // With the AI that is picked now.
+                callProvider = setup.provider
+                tellHelpWanted()
+            }
             Task { await checkAccount() }
         }
     }

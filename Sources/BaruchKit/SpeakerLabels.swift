@@ -27,6 +27,7 @@ struct SpeakerLabels {
         var voice: Int?
         /// Names read off the meeting window during the line, with how often each was seen.
         var seen: [String: Int] = [:]
+        var isFinal = true
     }
 
     struct VoiceFacts {

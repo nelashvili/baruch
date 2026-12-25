@@ -95,7 +95,13 @@ public final class CallSession {
     /// Off in most tests, because every summary uses the Claude plan.
     package var takesNotes = true
     /// Whether questions from the other side get a suggested answer. Can be changed during the call.
-    public var answersAutomatically = true { didSet { notes?.answersAutomatically = answersAutomatically } }
+    public var answersAutomatically = true {
+        didSet {
+            notes?.answersAutomatically = answersAutomatically
+            if answersAutomatically != oldValue { onAnswersSwitch() }
+        }
+    }
+    @ObservationIgnored var onAnswersSwitch: () -> Void = {}
     private var notesSetup: Task<Void, Never>?
     /// Whether Claude looks up a briefing in the user's calendar, email and files when the call starts, read-only.
     /// On unless the user turned it off. Set before the call; a host that gives its own background turns it off.
@@ -199,6 +205,7 @@ public final class CallSession {
         spokenNames = [:]
         voiceNumbers = [:]
         speakerNames = [:]
+        given = GivenNames()
         assistant = nil
         setupError = nil
         notesUpdatedAt = nil
@@ -355,10 +362,13 @@ public final class CallSession {
     }
 
     /// For when Claude wasn't installed or logged in at the start of the call and now is.
-    func retryNotes() {
-        guard state == .listening, notes == nil, setupError != nil else { return }
+    /// False when there was nothing to try again.
+    @discardableResult
+    func retryNotes() -> Bool {
+        guard state == .listening, notes == nil, setupError != nil else { return false }
         setupError = nil
         startNotes()
+        return true
     }
 
     // MARK: For the host
@@ -557,7 +567,7 @@ public final class CallSession {
     /// Everything known about who is speaking. See `SpeakerLabels` for the rules.
     private var labels: SpeakerLabels {
         SpeakerLabels(
-            lines: lines.map { .init(id: $0.id, side: $0.speaker == .me ? .me : .them, voice: $0.voice, seen: seenNames[$0.id] ?? [:]) },
+            lines: lines.map { .init(id: $0.id, side: $0.speaker == .me ? .me : .them, voice: $0.voice, seen: seenNames[$0.id] ?? [:], isFinal: $0.isFinal) },
             them: heardVoices[.them] ?? [], mine: heardVoices[.me] ?? [], myVoice: myVoice?.voice, spoken: spokenNames, numbers: voiceNumbers,
             microphoneOnly: microphoneOnly != nil)
     }
@@ -568,8 +578,25 @@ public final class CallSession {
     private func updateNames() {
         let labels = labels
         voiceNumbers = labels.allNumbers
-        let new = labels.names
+        foundNames = labels.names
+        let new = given.apply(to: foundNames, lines: labels.lines, microphoneOnly: labels.microphoneOnly)
         if new != speakerNames { speakerNames = new }
+    }
+
+    /// Before the names the user gave.
+    private var foundNames: [Line.ID: String] = [:]
+    private var given = GivenNames()
+
+    /// Everyone shown as `was` in this call, going on or just ended, from now on. False when nobody is.
+    func renameSpeaker(_ was: String, to name: String) -> Bool {
+        let labels = labels, shown = speakerNames
+        guard given.rename(was == GivenNames.them ? nil : was, to: name, lines: labels.lines, found: foundNames, shown: shown, microphoneOnly: labels.microphoneOnly)
+        else { return false }
+        updateNames()
+        shareNames()
+        Renaming.inText(was, to: name, of: Array(shown.values)).forEach { notes?.rename($0) }
+        save()
+        return true
     }
 
     /// The finished lines with a label per voice, for finding names in what was said.
@@ -585,7 +612,7 @@ public final class CallSession {
     private func listenForNames() {
         guard tellsVoicesApart, let assistant, state == .listening else { return }
         let labels = labels
-        spoken.update(labeledLines(room: labels.roomVoices), unnamed: labels.unnamed, participants: participants, userName: userName,
+        spoken.update(labeledLines(room: labels.roomVoices), unnamed: labels.unnamed.subtracting(given.voices.keys), participants: participants, userName: userName,
                       language: notesLanguage, using: assistant)
         spokenNames = spoken.names
     }
@@ -594,9 +621,9 @@ public final class CallSession {
     private func finishNames() async {
         guard tellsVoicesApart, let assistant, let id = callID else { return spoken.cancel() }
         let spoken = spoken, labels = labels
-        let lines = labeledLines(room: labels.roomVoices)
+        let lines = labeledLines(room: labels.roomVoices), unnamed = labels.unnamed.subtracting(given.voices.keys)
         let work = Task {
-            await spoken.finish(lines, unnamed: labels.unnamed, participants: participants,
+            await spoken.finish(lines, unnamed: unnamed, participants: participants,
                                 userName: userName, language: notesLanguage, using: assistant)
         }
         let limit = Task {
@@ -740,6 +767,7 @@ public final class CallSession {
     private func insert(_ line: Line) {
         lines.insert(line, at: lines.lastIndex { $0.time <= line.time }.map { $0 + 1 } ?? 0)
         if microphoneOnly != nil, speakerNames[line.id] == nil { speakerNames[line.id] = TranscriptLine.someone }  // Until its voice is known.
+        if !given.isEmpty { updateNames() }  // The host gets the line right away.
     }
 
     /// Hands on a finished line. The microphone can hear the other side from the speakers, a moment before or after
@@ -778,7 +806,8 @@ public final class CallSession {
     private func note(_ line: Line) {
         let side = side(of: line)
         // Nobody needs an answer to their own question, so with only the microphone it takes a voice that isn't the user's.
-        let mayBeUser = microphoneOnly != nil && side == .them && !(line.voice.map(labels.roomVoices.contains) ?? false)
+        let mayBeUser = microphoneOnly != nil && side == .them && !given.has(line.id)
+            && !(line.voice.map { labels.roomVoices.contains($0) || given.voices[.init(side: .me, voice: $0)] != nil } ?? false)
         notes?.add(.init(id: line.id, speaker: side == .me ? .me : .them, time: line.time, text: line.text, name: speakerNames[line.id]),
                    mayBeUser: mayBeUser)
     }

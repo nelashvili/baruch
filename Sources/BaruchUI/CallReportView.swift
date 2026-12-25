@@ -19,6 +19,8 @@ public struct CallReportActions {
     /// Writes the notes anew over the ones there are.
     public var regenerate: (@MainActor () -> Void)?
     public var showInFinder, openFolder: (@MainActor () -> Void)?
+    /// Gives a speaker another name, everywhere in the call.
+    public var renameSpeaker: RenameSpeaker?
 
     /// `retry` writes the notes after a failure, or when the call ended without them. `delete` should ask first.
     public init(copy: @escaping @MainActor () -> Void, email: @escaping @MainActor () -> Void,
@@ -331,7 +333,7 @@ public struct CallReportView: View {
         if report.transcript.isEmpty {
             none("Nothing was said.").padding(.vertical, 40).frame(maxWidth: .infinity)
         } else {
-            TranscriptList(lines: report.transcript, size: 13)
+            TranscriptList(lines: report.transcript, size: 13, rename: actions.renameSpeaker)
         }
     }
 }

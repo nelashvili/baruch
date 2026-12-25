@@ -57,10 +57,21 @@ The Baruch app keeps its windows out of screen sharing with `ScreenPrivacy.share
 ## A host's own calls
 For a host that keeps past calls in files of its own. Give `HostCalls` to `AppModel(store: nil, assistant:hostCalls:)`; nothing of a call is then kept by Baruch.
 - `AppModel.show(_:)` takes the list, newest first and without the call going on, whenever it changed. A `HostCall` has only what a row shows, so hundreds are quick. Use the ID that `events` gave for a call recorded here, and it stays on screen from the live panel to its notes.
-- `HostCalls.actions` are what the user asks for: `open` (send the text), `search` (titles are searched already), `ask`, `translate`, `writeNotes`, `showInFinder`, `openFolder`, `delete` (one or several at once, to the Trash, as the user was told). The host answers by setting `contents[id]` and `found`, as often as it likes: a half written answer or summary is shown as it is.
+- `HostCalls.actions` are what the user asks for: `open` (send the text), `search` (titles are searched already), `ask`, `translate`, `writeNotes`, `renameSpeaker` (see below), `showInFinder`, `openFolder`, `delete` (one or several at once, to the Trash, as the user was told). The host answers by setting `contents[id]` and `found`, as often as it likes: a half written answer or summary is shown as it is.
 - After a `delete` the host takes the list again with `show(_:)`, which selects the next call, and says with `couldNotDelete(_:of:why:)` which ones are still there. A call whose notes are being written can be deleted too: the host stops the writing, and the notes must not come back. `HostCalls.deleteNote` adds a sentence to the question when deleting does more than move files to the Trash.
 - `HostCallContent.notes` is Markdown in any shape (`NotesMarkdown` lists what is understood). Links in it are never clickable: the words may be a stranger's. A transcript line with the speaker "" is shown without a name.
 - Emailing, copying, sharing and saving as a file are done here, with headings in the call's `language`.
+
+## Naming a speaker
+The user clicks a speaker's name in a transcript, or right-clicks it, and types another. Everyone shown by that name gets the new one, in the transcript and in the notes' text. "Me" can't be renamed. The old name (`was`) is the one shown: `TranscriptLine.speaker`, or `TranscriptLine.unnamed` ("Them", translated) for a line of the other side that has none.
+- In the call going on, and in a finished one that the library still has, it is done here. The host is told with `events.speakerRenamed(call, was, name)`, and changes what it already took, such as lines from `lineFinished`. The name wins over any found later, `CallSession.transcript` has it, and so has the `SavedCall` of `notesReady`.
+- A call in `HostCalls` is the host's: `actions.renameSpeaker(id, was, name)`, answered with `contents[id]`. While that action isn't set, no renaming is offered there. The one exception is a call whose final notes are still being written here: that is `events.speakerRenamed` too, and the host changes `contents[id]` if it already has the text.
+
+## Help from the host
+A host whose AI knows things that Baruch doesn't can show them during a call.
+- `events.helpWanted(call, wanted)` comes right after `began` and whenever it changes. It is true while Proactive mode is on and the AI of the call is the host's own. While it is false, what is said must not go to the host's AI: the user chose another one. `ended` ends it too.
+- `AppModel.showHelp(_:call:)` shows Markdown under `Brand.current.assistantName`, beside what Baruch looked up. Give the whole text each time; empty takes it away. It is ignored for a call that isn't going on. Once the user hides it, it stays hidden while the text only grows. Links in it can't be clicked.
+- It is only shown. The transcript, notes and answers never get it, and it isn't in the `SavedCall`.
 
 ## Words
 Every word shown is looked up in the main bundle's `Localizable` strings with the English as its key, so a host can translate them. The product's name is never part of a key: it is an argument.

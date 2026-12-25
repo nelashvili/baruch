@@ -109,6 +109,16 @@ struct HostCallsTests {
         #expect(calls.transcript(ids[0]) == "\(calls.contents[ids[0]]!.transcript[0].label): Hi\nShalom")
     }
 
+    @Test func aSpeakerIsRenamedByTheHostIfItCan() {
+        #expect(model.reportActions(ids[0]).renameSpeaker == nil)
+        var asked: [String] = [], told = 0
+        model.events.speakerRenamed = { _, _, _ in told += 1 }
+        calls.actions.renameSpeaker = { asked.append("\($0 == ids[0]) \($1) \($2)") }
+        model.reportActions(ids[0]).renameSpeaker?("Speaker 2", " Dana ")
+        model.reportActions(ids[0]).renameSpeaker?("Dana", "Dana")
+        #expect(asked == ["true Speaker 2 Dana"] && told == 0)
+    }
+
     @Test func markdownIsReadBlockByBlock() {
         let notes = NotesMarkdown("**Topics:**\n\n* a\n  - [ ] b\n---\n| A | B |\n|---|:-:|\n| 1 | 2 |\n```\n# no\n```\nend")
         #expect(notes.plainText == "Topics:\n• a\n  • b\nA · B\n1 · 2\n\n# no\n\nend")

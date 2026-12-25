@@ -54,6 +54,10 @@ public final class HostCalls {
         /// To the Trash: that is what the user was told. One whose notes are being written too: they must not come back with
         /// them. The host answers with `AppModel.show(_:)`, and `AppModel.couldNotDelete(_:of:why:)` if some are still there.
         public var delete: @MainActor ([UUID]) -> Void = { _ in }
+        /// Everyone shown as `was` in the call gets the new name, in the transcript and in the notes' text. The host answers by
+        /// setting `contents[id]`. `was` is `TranscriptLine.unnamed` for lines of the other side without a name. Nil offers no
+        /// renaming. A call whose final notes are still being written here is renamed here, see `CallEvents.speakerRenamed`.
+        public var renameSpeaker: (@MainActor (UUID, _ was: String, _ name: String) -> Void)?
         public init() {}
     }
 

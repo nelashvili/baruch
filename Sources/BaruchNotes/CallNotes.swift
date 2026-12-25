@@ -90,6 +90,13 @@ public final class CallNotes {
             if configuration.microphoneOnly { lines[i].speaker = name == nil ? .me : .them }
         }
     }
+
+    /// The user named someone: the notes so far say so too, and those being written now.
+    public func rename(_ renaming: Renaming) {
+        notes = notes.renamed(renaming)
+        if notesRun != nil { renamedMeanwhile.append(renaming) }
+    }
+    private var renamedMeanwhile: [Renaming] = []
     private var linesInNotes: Set<UUID> = []
     private var slide: Slide?
     private var slideIsInNotes = true
@@ -237,13 +244,14 @@ public final class CallNotes {
             jpeg: slide?.jpeg, jsonSchema: Prompts.notesSchema)
 
         isUpdatingNotes = true
+        renamedMeanwhile = []
         let run = Task {
             do {
                 var updated = try await decode(LiveNotes.self, from: request)
                 guard !Task.isCancelled else { return }
                 updated.decisions = updated.decisions.cleaned()
                 updated.followUps = Array(updated.followUps.cleaned().prefix(3))
-                notes = updated
+                notes = renamedMeanwhile.reduce(updated) { $0.renamed($1) }
                 linesInNotes.formUnion(new.map(\.id))
                 if slide == self.slide { slideIsInNotes = true }
                 notesError = nil
@@ -568,6 +576,16 @@ private extension String {
     func cleaned() -> String? {
         let text = split(whereSeparator: \.isWhitespace).joined(separator: " ")
         return text.isEmpty ? nil : text
+    }
+}
+
+private extension LiveNotes {
+    func renamed(_ renaming: Renaming) -> LiveNotes {
+        var notes = self
+        notes.summary = renaming.applied(to: summary)
+        notes.decisions = decisions.map(renaming.applied)
+        notes.followUps = followUps.map(renaming.applied)
+        return notes
     }
 }
 

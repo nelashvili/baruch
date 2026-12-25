@@ -65,6 +65,15 @@ public struct TranscriptLine: Identifiable, Equatable, Sendable {
         guard let speaker else { return side.label }
         return side == .me ? String(localized: "\(speaker) (in the room)") : speaker
     }
+
+    /// What a line of the other side is shown under when it has no name.
+    public static var unnamed: String { Side.them.label }
+
+    /// The name the user can change. Nil for their own lines and for those shown without one.
+    var changeableName: String? {
+        guard let speaker else { return side == .them ? Self.unnamed : nil }
+        return speaker.isEmpty || speaker == Side.me.label ? nil : speaker
+    }
 }
 
 // MARK: Problems
@@ -396,6 +405,8 @@ public struct LiveCall: Equatable, Sendable {
     /// Empty hides everything about lookups.
     public var lookupPlaces = LookupPlaces()
     public var looksThingsUp = true, searchesWeb = true
+    /// What the host's own AI found that helps now, as Markdown. Nobody on the call said it.
+    public var help = ""
     /// What the user gave for this call. They are used also when lookups are off.
     public var files: [AttachedFile] = []
 

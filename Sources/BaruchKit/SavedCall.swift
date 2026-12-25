@@ -116,6 +116,18 @@ extension EarlierCall {
     }
 }
 
+extension Renaming {
+    /// What to change in text about a call where `names` are shown. Nothing for "Them" and "Someone", which are also just words.
+    static func inText(_ was: String, to name: String, of names: [String]) -> [Renaming] {
+        guard was != GivenNames.them, was != TranscriptLine.someone else { return [] }
+        let others = Set(names).subtracting([was])
+        // "Speaker 3 · Board Room" is often just "Speaker 3" there.
+        let person = was.components(separatedBy: " · ").first ?? was
+        let parts = person == was || others.contains(where: { $0.components(separatedBy: " · ").first == person }) ? [was] : [was, person]
+        return parts.map { Renaming(was: $0, name: name, others: others) }
+    }
+}
+
 extension SavedCall {
     /// What a call is called until its notes name it.
     var firstTitle: String { Self.title(app: appName, participants: participants, microphoneOnly: microphoneOnly == true) }
@@ -139,6 +151,25 @@ extension SavedCall {
             lastTime = line.time
         }
         return result
+    }
+
+    /// Everyone shown as `was`, in the transcript and the notes. False when nobody is.
+    mutating func rename(_ was: String, to name: String) -> Bool {
+        func isMeant(_ line: Line) -> Bool { line.name == was || line.name == nil && !line.isMe && was == GivenNames.them }
+        guard transcript.contains(where: isMeant) else { return false }
+        let hadFirstTitle = title == firstTitle
+        for renaming in Renaming.inText(was, to: name, of: transcript.compactMap(\.name)) { apply(renaming, toTitle: !hadFirstTitle) }
+        for i in transcript.indices where isMeant(transcript[i]) { transcript[i].name = name }
+        return true
+    }
+
+    mutating func apply(_ renaming: Renaming, toTitle: Bool) {
+        if toTitle { title = renaming.applied(to: title) }
+        notes = .init(summary: renaming.applied(to: notes.summary), decisions: notes.decisions.map(renaming.applied), followUps: notes.followUps.map(renaming.applied))
+        guard let old = final else { return }
+        final?.summary = renaming.applied(to: old.summary)
+        final?.decisions = old.decisions.map(renaming.applied)
+        final?.actionItems = old.actionItems.map { .init(task: renaming.applied(to: $0.task), owner: $0.owner.map(renaming.applied), due: $0.due) }
     }
 
     var notesConfiguration: CallNotes.Configuration {

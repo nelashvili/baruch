@@ -168,6 +168,22 @@ import SwiftUI
         .init(text: "42 דולר למשתמש ל-120 משתמשים, קבוע עד 31 במרץ.", source: "Gmail: Renewal terms"),
     ])
 
+    static let help = """
+        **Maya's last message** asked for the split by country before anything is signed.
+        - The Leeds pilot has *14 users*, not 40
+        - [The rollout plan](https://example.com) names Tom as its owner
+        """
+    static let helpHebrew = """
+        **מאיה ביקשה** לראות את הנתונים לפי מדינה לפני שחותמים.
+        - בפיילוט בלידס יש *14 משתמשים*, לא 40
+        - תוכנית ההשקה: האחראי הוא Tom
+        """
+
+    /// The other side's lines with these names, in turn.
+    static func named(_ lines: [TranscriptLine], _ names: [String]) -> [TranscriptLine] {
+        lines.enumerated().map { index, line in edited(line) { if line.side == .them { $0.speaker = names[index % names.count] } } }
+    }
+
     static let levels = AudioLevels(me: 0.002, them: 0.09)
 
     // MARK: After a call

@@ -15,6 +15,8 @@ public struct LiveCallActions {
     public var lookUp: (@MainActor () -> Void)?
     /// Turn lookups, and those on the web, on or off.
     public var setLooksThingsUp, setSearchesWeb: (@MainActor (Bool) -> Void)?
+    /// Gives a speaker another name, for the rest of the call too.
+    public var renameSpeaker: RenameSpeaker?
 
     /// `share(nil)` means the user stopped presenting.
     public init(stop: @escaping @MainActor () -> Void, answerNow: @escaping @MainActor () -> Void, updateNotes: @escaping @MainActor () -> Void,
@@ -47,6 +49,8 @@ public struct LivePanelView: View {
     @State private var openedAnswer: SuggestedAnswer.ID?
     /// The result the user put away. The next one shows again.
     @State private var hiddenLookup: LookedUp.ID?
+    /// The help the user put away. More of the same stays away too.
+    @State private var hiddenHelp: String?
     @State private var isPicking = false
     private let foldDelay: Double
     private struct FoldKey: Equatable { let id: UUID, isSpent: Bool }
@@ -96,21 +100,26 @@ public struct LivePanelView: View {
                         if !Task.isCancelled { foldedAnswer = answer.id }
                     }
                 }
-                if let lookup = call.lookups.last, lookup.id != hiddenLookup {
-                    LookupCard(lookup: lookup, maxHeight: height * 0.3) { hiddenLookup = lookup.id }
+                if showsLookup, let lookup = call.lookups.last {
+                    LookupCard(lookup: lookup, maxHeight: height * (showsHelp ? 0.16 : 0.3)) { hiddenLookup = lookup.id }
+                        .padding(.horizontal, 12).padding(.bottom, 12)
+                }
+                if showsHelp {
+                    HelpCard(text: call.help, maxHeight: height * (showsLookup ? 0.16 : 0.3)) { hiddenHelp = call.help }
                         .padding(.horizontal, 12).padding(.bottom, 12)
                 }
                 if tab == .notes {
                     if !call.notes.followUps.isEmpty { FollowUps(items: Array(call.notes.followUps.prefix(2))) }
                     NotesTab(call: call).frame(maxHeight: .infinity)
                 } else {
-                    TranscriptTab(lines: call.transcript).frame(maxHeight: .infinity)
+                    TranscriptTab(lines: call.transcript, rename: actions.renameSpeaker).frame(maxHeight: .infinity)
                 }
             }
             .frame(maxWidth: 640).frame(maxWidth: .infinity)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: answerIndex)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: foldedAnswer)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: call.lookups.last?.id)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: showsHelp)
             footer
         }
         .frame(minWidth: 320, idealWidth: 360, minHeight: 420, idealHeight: 740)
@@ -123,6 +132,8 @@ public struct LivePanelView: View {
 
     private var currentIndex: Int? { call.answers.firstIndex { $0.id == call.currentAnswerID } ?? call.answers.indices.last }
     private var answerIndex: Int? { call.answers.firstIndex { $0.id == heldAnswer } ?? currentIndex }
+    private var showsLookup: Bool { call.lookups.last.map { $0.id != hiddenLookup } ?? false }
+    private var showsHelp: Bool { !call.help.isEmpty && !(hiddenHelp.map(call.help.hasPrefix) ?? false) }
     private var canAsk: Bool { call.status == .listening && call.hasClaude }
     /// Not once the call is over: the files go with it.
     private var takesFiles: Bool { ![.preparing, .finishing].contains(call.status) }
@@ -519,6 +530,35 @@ private struct LookupCard: View {
     }
 }
 
+/// What the host's own AI found. It looks like what Baruch looked up, under that AI's name.
+private struct HelpCard: View {
+    let text: String
+    let maxHeight: CGFloat
+    let hide: @MainActor () -> Void
+    @State private var contentHeight: CGFloat = 20
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                SectionLabel(verbatim: Brand.current.assistantName ?? Brand.current.name).lineLimit(1)
+                Spacer(minLength: 0)
+                Button("Hide", systemImage: "xmark", action: hide).buttonStyle(IconButtonStyle()).help("Hide this")
+            }
+            .frame(minHeight: 28)
+            ScrollView {
+                NotesMarkdownView(text).frame(maxWidth: .infinity, alignment: .leading)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+            }
+            .frame(height: min(contentHeight, maxHeight))
+            .scrollBounceBehavior(.basedOnSize)
+        }
+        .padding(.leading, 14).padding(.trailing, 8).padding(.top, 4).padding(.bottom, 12)
+        .card()
+        .accessibilityElement(children: .contain)
+        .transition(.opacity)
+    }
+}
+
 // MARK: Notes
 
 private struct NotesTab: View {
@@ -595,6 +635,9 @@ private struct FollowUps: View {
 
 private struct TranscriptTab: View {
     let lines: [TranscriptLine]
+    let rename: RenameSpeaker?
+    /// Typing a name: the line it belongs to must not move away.
+    @State private var isNaming = false
     /// Follows the newest line until the user scrolls up.
     @State private var following = true
     @State private var scroll = ScrollPosition()
@@ -607,17 +650,19 @@ private struct TranscriptTab: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             ScrollView {
-                TranscriptList(lines: lines).padding(.horizontal, 16).padding(.bottom, 16)
+                TranscriptList(lines: lines, rename: rename) { isNaming = $0 }.padding(.horizontal, 16).padding(.bottom, 16)
             }
             .scrollPosition($scroll)
             .defaultScrollAnchor(.bottom, for: .initialOffset)
             .defaultScrollAnchor(.top, for: .alignment)
-            .defaultScrollAnchor(following ? .bottom : .top, for: .sizeChanges)
+            .defaultScrollAnchor(following && !isNaming ? .bottom : .top, for: .sizeChanges)
+            .onChange(of: isNaming) { if !isNaming, following { scroll.scrollTo(edge: .bottom) } }
             .onScrollGeometryChange(for: Metrics.self) {
                 Metrics(offset: $0.contentOffset.y, bottomGap: $0.contentSize.height - $0.visibleRect.maxY)
             } action: { old, new in
                 // Growth only ever moves the offset down, so moving up means the user scrolled. The height can't be part
                 // of the test: the lazy stack revises its estimate in the same update.
+                if isNaming { return }
                 if new.bottomGap < 4 { following = true } else if new.offset < old.offset { following = false }
             }
             .overlay(alignment: .bottom) {

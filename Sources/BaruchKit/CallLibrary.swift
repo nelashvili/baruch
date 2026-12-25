@@ -82,6 +82,18 @@ final class CallLibrary {
         save(call)
     }
 
+    /// Everyone shown by that name in the call, in its transcript and its notes. False when nobody is.
+    func renameSpeaker(_ id: SavedCall.ID, _ was: String, to name: String) -> Bool {
+        guard var call = call(id) else { return false }
+        let renamings = Renaming.inText(was, to: name, of: call.transcript.compactMap(\.name))
+        guard call.rename(was, to: name) else { return false }
+        renamedMeanwhile[id]? += renamings
+        save(call)
+        return true
+    }
+    /// For the calls whose final notes are being written, from names that may have changed since.
+    @ObservationIgnored private var renamedMeanwhile: [SavedCall.ID: [Renaming]] = [:]
+
     // MARK: Final notes
 
     /// Writes the final notes for a call that has none: right after it ends, after a failure, or days later.
@@ -104,14 +116,16 @@ final class CallLibrary {
             }
             guard self.call(id) != nil else { return nil }
             let run = Task { try await notes.finish() }
-            runs[id] = run
-            defer { runs[id] = nil }
+            (runs[id], renamedMeanwhile[id]) = (run, [])
+            defer { (runs[id], renamedMeanwhile[id]) = (nil, nil) }
             let summary = try await withTaskCancellationHandler { try await run.value } onCancel: { run.cancel() }
             // It may have been renamed or deleted in the meantime.
             guard var latest = self.call(id) else { return nil }
             latest.final = .init(summary)
             // Only over the name Baruch gave it, not one the user typed.
-            if let title = summary.title, latest.title == latest.firstTitle { latest.title = title }
+            let isNamed = summary.title != nil && latest.title == latest.firstTitle
+            if isNamed, let title = summary.title { latest.title = title }
+            for renaming in renamedMeanwhile[id] ?? [] { latest.apply(renaming, toTitle: isNamed) }
             save(latest)
             onNotes(latest)
             return summary

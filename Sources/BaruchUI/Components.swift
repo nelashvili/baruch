@@ -154,11 +154,12 @@ struct PillProgressStyle: ProgressViewStyle {
 // MARK: Small pieces
 
 struct SectionLabel: View {
-    let title: LocalizedStringKey
-    init(_ title: LocalizedStringKey) { self.title = title }
+    let title: Text
+    init(_ title: LocalizedStringKey) { self.title = Text(title) }
+    init(verbatim title: String) { self.title = Text(verbatim: title) }
 
     var body: some View {
-        Text(title)
+        title
             .font(.system(size: 11, weight: .semibold))
             .foregroundStyle(Theme.muted)
             .accessibilityAddTraits(.isHeader)
@@ -284,6 +285,10 @@ struct SummaryText: View {
 struct TranscriptList: View {
     let lines: [TranscriptLine]
     var size: CGFloat = 13
+    /// Nil when names aren't the user's to change.
+    var rename: RenameSpeaker?
+    /// Told while the user types a name, so the list can hold still.
+    var isNaming: @MainActor (Bool) -> Void = { _ in }
 
     var body: some View {
         LazyVStack(alignment: .leading, spacing: 0) {
@@ -291,33 +296,106 @@ struct TranscriptList: View {
                 // Consecutive lines from one side read as a paragraph group under a single name.
                 // Without names there is only the time to tell them apart.
                 let first = index == 0 || lines[index - 1].label != line.label || line.label.isEmpty && lines[index - 1].time != line.time
-                VStack(alignment: .leading, spacing: 3) {
-                    if first {
-                        HStack(spacing: 6) {
-                            if !line.label.isEmpty {
-                                Text(line.label)
-                                    .font(.system(size: 11, weight: .semibold))
-                                    .foregroundStyle(line.side == .me ? Theme.brandText : Theme.text)
-                            }
-                            Text(line.time, format: .dateTime.hour().minute())
-                                .font(.system(size: 11).monospacedDigit())
-                                .foregroundStyle(Theme.muted)
-                        }
-                    }
-                    Text(line.text)
-                        .font(.system(size: size))
-                        .foregroundStyle(line.isFinal ? Theme.body : Theme.muted)
-                        .lineSpacing(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .textSelection(.enabled)
-                }
-                .directed(by: line.text)
-                .environment(\.blockLanguage, line.language)
-                .padding(.top, index == 0 ? 0 : first ? 14 : 4)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(Text(verbatim: line.label.isEmpty ? line.text : "\(line.label): \(line.text)"))
+                TranscriptRow(line: line, isFirst: first, size: size, rename: rename, isNaming: isNaming)
+                    .padding(.top, index == 0 ? 0 : first ? 14 : 4)
             }
         }
+    }
+}
+
+/// Everyone shown by the first name gets the second.
+public typealias RenameSpeaker = @MainActor (_ was: String, _ name: String) -> Void
+
+private struct TranscriptRow: View {
+    let line: TranscriptLine
+    let isFirst: Bool
+    let size: CGFloat
+    let rename: RenameSpeaker?
+    let isNaming: @MainActor (Bool) -> Void
+    /// The name being changed, as it was when the user began.
+    @State private var naming: String?
+    @State private var isPointedAt = false
+
+    var body: some View {
+        let changeable = rename == nil ? nil : line.changeableName
+        VStack(alignment: .leading, spacing: 3) {
+            if isFirst {
+                HStack(spacing: 6) {
+                    if !line.label.isEmpty {
+                        if let changeable {
+                            Button { naming = changeable } label: { name.underline(isPointedAt).contentShape(.rect) }
+                                .buttonStyle(.plain).focusable(false)
+                                .onHover { isPointedAt = $0 }
+                                .help("Click to rename")
+                                .contextMenu { Button("Rename “\(changeable)”…") { naming = changeable } }
+                        } else { name }
+                    }
+                    Text(line.time, format: .dateTime.hour().minute())
+                        .font(.system(size: 11).monospacedDigit())
+                        .foregroundStyle(Theme.muted)
+                }
+                .popover(isPresented: Binding { naming != nil } set: { if !$0 { naming = nil } }, arrowEdge: .bottom) {
+                    if let naming { SpeakerNameField(was: naming, rename: rename ?? { _, _ in }) { self.naming = nil } }
+                }
+            }
+            Text(line.text)
+                .font(.system(size: size))
+                .foregroundStyle(line.isFinal ? Theme.body : Theme.muted)
+                .lineSpacing(2)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+        }
+        .directed(by: line.text)
+        .environment(\.blockLanguage, line.language)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(verbatim: line.label.isEmpty ? line.text : "\(line.label): \(line.text)"))
+        .accessibilityActions { if isFirst, let changeable { Button("Rename “\(changeable)”…") { naming = changeable } } }
+        .onChange(of: naming != nil) { isNaming(naming != nil) }
+        .onDisappear { if naming != nil { isNaming(false) } }
+    }
+
+    private var name: some View {
+        Text(line.label).font(.system(size: 11, weight: .semibold)).foregroundStyle(line.side == .me ? Theme.brandText : Theme.text)
+    }
+}
+
+/// The small field a speaker's name opens.
+public struct SpeakerNameField: View {
+    let was: String
+    let rename: RenameSpeaker
+    let close: @MainActor () -> Void
+    @State private var name: String
+    @FocusState private var isFocused: Bool
+
+    public init(was: String, rename: @escaping RenameSpeaker, close: @escaping @MainActor () -> Void) {
+        (self.was, self.rename, self.close) = (was, rename, close)
+        _name = State(initialValue: was)
+    }
+
+    private var isNew: Bool { ![was, ""].contains(name.trimmingCharacters(in: .whitespacesAndNewlines)) }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                TextField("Name", text: $name)
+                    .textFieldStyle(.plain).font(.system(size: 13)).foregroundStyle(Theme.text)
+                    .focused($isFocused).onAppear { isFocused = true }
+                    .onSubmit(save)
+                    .padding(.horizontal, 10).frame(height: 28)
+                    .background(Theme.fill, in: .rect(cornerRadius: 8, style: .continuous))
+                Button("Rename", action: save).buttonStyle(PillButtonStyle(kind: .primary)).fixedSize().disabled(!isNew)
+            }
+            Text("Changes “\(was)” everywhere in this call.")
+                .font(.system(size: 11)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(12).frame(width: 260)
+        .onExitCommand(perform: close)
+        .tint(Theme.accent)
+    }
+
+    private func save() {
+        if isNew { rename(was, name) }
+        close()
     }
 }
 
