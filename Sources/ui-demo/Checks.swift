@@ -84,10 +84,10 @@ import SwiftUI
             try await settle()
         }
 
-        /// The upper scroll view, not the one inside the answer.
+        /// The lowest scroll view: the notes or the transcript, not what is above them.
         private var scrollView: NSScrollView {
             func find(_ view: NSView) -> [NSScrollView] { ((view as? NSScrollView).map { [$0] } ?? []) + view.subviews.flatMap(find) }
-            return find(host).max { $0.convert($0.bounds, to: nil).minY < $1.convert($1.bounds, to: nil).minY }!
+            return find(host).min { $0.convert($0.bounds, to: nil).minY < $1.convert($1.bounds, to: nil).minY }!
         }
 
         var offset: CGFloat { scrollView.contentView.bounds.minY }

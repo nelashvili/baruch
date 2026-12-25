@@ -1,7 +1,13 @@
 import SwiftUI
 
+extension EnvironmentValues {
+    /// Opens the host's settings, where its AI is set up. Nil offers no button for it.
+    @Entry public var openAssistantSettings: (@MainActor () -> Void)?
+}
+
 /// Says what is wrong, what still works, and how to fix it.
 public struct ProblemBanner: View {
+    @Environment(\.openAssistantSettings) private var openSettings
     @AppStorage("provider") private var storedProvider = ""
     @AppStorage("useCodex") private var useCodex = false
     private var provider: AssistantProvider {
@@ -11,6 +17,8 @@ public struct ProblemBanner: View {
     var compact = false
     /// After the call there is nothing left to transcribe.
     var callEnded = false
+    /// The host writes these notes, whatever AI is picked for calls.
+    private var isHosts = false
     let onFix: @MainActor (Problem) -> Void
     /// Goes on without the meeting's sound. Nil hides the button.
     private var onMicrophoneOnly: (@MainActor () -> Void)?
@@ -26,9 +34,9 @@ public struct ProblemBanner: View {
         if problem == .screenRecordingPermission { self.onMicrophoneOnly = onMicrophoneOnly }
     }
 
-    init(afterCall problem: Problem, onFix: @escaping @MainActor (Problem) -> Void) {
+    init(afterCall problem: Problem, isHosts: Bool = false, onFix: @escaping @MainActor (Problem) -> Void) {
         self.init(problem, onFix: onFix)
-        callEnded = true
+        (callEnded, self.isHosts) = (true, isHosts)
     }
 
     public var body: some View {
@@ -47,8 +55,9 @@ public struct ProblemBanner: View {
                     Text("Or go on without it: the microphone alone hears you and the people in this room.")
                         .font(.system(size: 12)).foregroundStyle(Theme.body).fixedSize(horizontal: false, vertical: true)
                 }
-                if !compact, fix != nil || onMicrophoneOnly != nil {
+                if !compact && (fix != nil || onMicrophoneOnly != nil) || settings != nil {
                     HStack(spacing: 8) {
+                        if let settings { Button("Open Settings", action: settings).buttonStyle(PillButtonStyle()) }
                         if let fix { Button(fix) { onFix(problem) }.buttonStyle(PillButtonStyle()) }
                         if let onMicrophoneOnly { Button("Start with the microphone only", action: onMicrophoneOnly).buttonStyle(PillButtonStyle()) }
                     }
@@ -56,12 +65,22 @@ public struct ProblemBanner: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            if let fix, compact { Button(fix) { onFix(problem) }.buttonStyle(PillButtonStyle()) }
+            if let fix, compact, settings == nil { Button(fix) { onFix(problem) }.buttonStyle(PillButtonStyle()) }
         }
         .padding(compact ? 10 : 14)
         .background(isWarning ? Theme.amberTint : Theme.redTint, in: shape)
         .overlay(shape.strokeBorder(isWarning ? Theme.amberBorder : Theme.redBorder))
         .accessibilityElement(children: .contain)
+    }
+
+    /// The way to set up or change the host's AI.
+    private var settings: (@MainActor () -> Void)? {
+        guard provider == .host || isHosts else { return nil }
+        return switch problem {
+        case .claudeNotInstalled, .claudeNotLoggedIn, .notesFailed: openSettings
+        case .other where callEnded: openSettings
+        default: nil
+        }
     }
 
     private var shape: RoundedRectangle { .init(cornerRadius: compact ? Theme.innerRadius : Theme.cardRadius, style: .continuous) }
@@ -93,6 +112,10 @@ public struct ProblemBanner: View {
         case .transcriptOnly: String(localized: "Only a transcript during the call")
         case .noSound(let app): String(localized: "No sound from \(app) yet")
         case .noMicrophone: String(localized: "No microphone")
+        case .notesFailed where !callEnded: String(localized: "The notes couldn't be updated")
+        case .notesFailed: String(localized: "The notes couldn't be written")
+        case .other where callEnded: String(localized: "The notes couldn't be written")
+        case .failure(let title, _): title
         case .other: String(localized: "Something went wrong")
         }
     }
@@ -136,7 +159,7 @@ public struct ProblemBanner: View {
         case .transcriptOnly(let reason): return reason
         case .noSound: return String(localized: "If someone is talking, check that the call or its browser tab isn't muted.")
         case .noMicrophone: return String(localized: "Connect one, and \(name) goes on listening.")
-        case .other(let text): return text
+        case .notesFailed(let text), .failure(_, let text), .other(let text): return text
         }
     }
 
@@ -158,7 +181,7 @@ public struct ProblemBanner: View {
         switch problem {
         case .microphonePermission, .screenRecordingPermission: "Open Settings"
         case .claudeNotInstalled, .claudeNotLoggedIn: "Check again"
-        case .usageLimit, .transcriptOnly, .noSound, .noMicrophone, .other: nil
+        case .usageLimit, .transcriptOnly, .noSound, .noMicrophone, .notesFailed, .failure, .other: nil
         }
     }
 }

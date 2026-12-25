@@ -100,12 +100,17 @@ public struct PreCallView: View {
                 }
                 Divider().overlay(Theme.border)
             }
-            row("Notes and answers", detail: "\(setup.provider.label) gets the live transcript.") {
+            row("Notes and answers", detail: assistantDetail) {
                 Picker("Notes and answers", selection: $setup.provider) {
                     ForEach(AssistantProvider.available) { Text($0.label).tag($0) }
                 }
                 .labelsHidden()
                 .disabled(model.isStarting || model.isWaiting)
+            }
+            if setup.provider == .host, let detail = Brand.current.proactiveDetail {
+                Text(verbatim: detail)
+                    .font(.system(size: 11)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 16).padding(.bottom, 10)
             }
             if setup.provider == .copilot {
                 Text("On Free, Pro and Pro+ plans, GitHub may use what is sent to train its models, unless you turn that off in [GitHub’s Copilot settings](https://github.com/settings/copilot).")
@@ -155,7 +160,7 @@ public struct PreCallView: View {
             }
             if let files = actions.files {
                 Divider().overlay(Theme.border)
-                row("Files", detail: "\(Brand.current.name) looks in them when the talk needs it.") {
+                row("Files", detail: Text("\(Brand.current.name) looks in them when the talk needs it.")) {
                     Button("Add…") { isPicking = true }.buttonStyle(PillButtonStyle()).accessibilityLabel("Add files…")
                         .help("PDF, Word, RTF, Markdown or text. You can also drop files here, or write their path in the background notes.")
                 }
@@ -170,6 +175,11 @@ public struct PreCallView: View {
         .disabled(model.isStarting)
         // A host can fill these in once the form is up.
         .onChange(of: setup.participants.isEmpty && setup.background.isEmpty) { if !$1 { showsDetails = true } }
+    }
+
+    private var assistantDetail: Text {
+        if setup.provider == .host, let detail = Brand.current.assistantDetail { return Text(verbatim: detail) }
+        return Text("\(setup.provider.label) gets the live transcript.")
     }
 
     private var appRow: some View {
@@ -223,11 +233,11 @@ public struct PreCallView: View {
         }
     }
 
-    private func row(_ label: LocalizedStringKey, detail: LocalizedStringKey? = nil, @ViewBuilder content: () -> some View) -> some View {
+    private func row(_ label: LocalizedStringKey, detail: Text? = nil, @ViewBuilder content: () -> some View) -> some View {
         HStack(spacing: 4) {
             VStack(alignment: .leading, spacing: 1) {
                 Text(label).font(.system(size: 13)).foregroundStyle(Theme.text).fixedSize().accessibilityHidden(true)
-                if let detail { Text(detail).font(.system(size: 11)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true) }
+                if let detail { detail.font(.system(size: 11)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true) }
             }
             .padding(.vertical, detail == nil ? 0 : 8)
             Spacer(minLength: 12)
@@ -281,9 +291,9 @@ public struct PreCallView: View {
     }
 
     private func field(_ label: LocalizedStringKey, prompt: LocalizedStringKey, text: Binding<String>) -> some View {
-        TextField(label, text: text, prompt: Text(prompt).foregroundStyle(Theme.muted))
+        TextField(label, text: text, prompt: Text(prompt).foregroundStyle(Theme.muted), axis: .vertical).lineLimit(1...4)
             .textFieldStyle(.plain).font(.system(size: 13)).foregroundStyle(Theme.text)
-            .multilineTextAlignment(.trailing)
+            .multilineTextAlignment(.trailing).padding(.vertical, 10)
             .accessibilityLabel(label)
     }
 

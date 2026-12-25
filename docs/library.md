@@ -11,7 +11,7 @@ Another Mac app can show Baruch's recorder as its own. SoulMigo is the first. Th
 macOS 26 is the oldest version supported.
 
 ## What the host sets, once, before any window or call
-- `Brand.current` (`BaruchUI`): `name` ("Baruch"), `assistantName` (nil, or for example "SoulMigo's AI"), `accent` (light and dark hex), `mark` (an optional `NSImage` in place of Baruch's).
+- `Brand.current` (`BaruchUI`): `name` ("Baruch"), `assistantName` (nil, or for example "SoulMigo's AI"), `assistantDetail` (what that AI gets, under the choice of it) and `proactiveDetail` (what Proactive mode does with it, there and as the switch's tip), both in the user's language, `accent` (light and dark hex), `mark` (an optional `NSImage` in place of Baruch's).
 - `Engines.configure(modelFolder:whisperServer:)` (`BaruchCore`): where the Hebrew model is kept, and the `whisper-server` to run. The defaults are Baruch's folder and Homebrew's.
 - `VoiceModel`'s folder.
 - `HostSettings` (`BaruchKit`): `defaults` (where choices are remembered), `myVoiceFile`, `logSubsystem`, `languages` (what the form offers: "Automatic" tells English and Hebrew apart, the others are picked by hand and heard by Apple's engines), `offersHebrewAtFirst`, and `microphoneFile` for tests.
@@ -54,6 +54,8 @@ For people talking in one room, and for users who refuse the permission to recor
 ## Screen sharing
 The Baruch app keeps its windows out of screen sharing with `ScreenPrivacy.shared.start()`. That covers every window of the app, so a host's are never touched unless it calls this itself. A host that wants it for only one window sets that window's `sharingType` to `.none`.
 
+A host whose process has only Baruch's windows, such as a helper that records, calls `ScreenPrivacy.shared.start()` once, after it made its `AppModel` and before it shows the window. Its windows, dialogs and menus are hidden from then on, and the "…" menus of the live panel and of a finished call get "Show in Screen Sharing and Screenshots". That choice is off until the user turns it on, and is remembered in `HostSettings.defaults`. `ScreenPrivacy.shared.isShown` reads or sets it.
+
 ## A host's own calls
 For a host that keeps past calls in files of its own. Give `HostCalls` to `AppModel(store: nil, assistant:hostCalls:)`; nothing of a call is then kept by Baruch.
 - `AppModel.show(_:)` takes the list, newest first and without the call going on, whenever it changed. A `HostCall` has only what a row shows, so hundreds are quick. Use the ID that `events` gave for a call recorded here, and it stays on screen from the live panel to its notes.
@@ -62,15 +64,19 @@ For a host that keeps past calls in files of its own. Give `HostCalls` to `AppMo
 - `HostCallContent.notes` is Markdown in any shape (`NotesMarkdown` lists what is understood). Links in it are never clickable: the words may be a stranger's. A transcript line with the speaker "" is shown without a name.
 - Emailing, copying, sharing and saving as a file are done here, with headings in the call's `language`.
 
+## Setting up the host's AI
+`events.openAssistantSettings` opens the host's settings. When it is set, "Open Settings" is offered where the host's AI isn't set up or couldn't write the notes. Set it before the window is made.
+
 ## Naming a speaker
-The user clicks a speaker's name in a transcript, or right-clicks it, and types another. Everyone shown by that name gets the new one, in the transcript and in the notes' text. "Me" can't be renamed. The old name (`was`) is the one shown: `TranscriptLine.speaker`, or `TranscriptLine.unnamed` ("Them", translated) for a line of the other side that has none.
+The user clicks a speaker's name in a transcript, or right-clicks it, and types another. Everyone shown by that name gets the new one, in the transcript and in the notes' text. "Me" can't be renamed, and nobody can be called "Me", "Them" or "Someone". A name that someone else in the call has joins the two for good; the user is told before. The old name (`was`) is the one shown: `TranscriptLine.speaker`, or `TranscriptLine.unnamed` ("Them", translated) for a line of the other side that has none.
 - In the call going on, and in a finished one that the library still has, it is done here. The host is told with `events.speakerRenamed(call, was, name)`, and changes what it already took, such as lines from `lineFinished`. The name wins over any found later, `CallSession.transcript` has it, and so has the `SavedCall` of `notesReady`.
 - A call in `HostCalls` is the host's: `actions.renameSpeaker(id, was, name)`, answered with `contents[id]`. While that action isn't set, no renaming is offered there. The one exception is a call whose final notes are still being written here: that is `events.speakerRenamed` too, and the host changes `contents[id]` if it already has the text.
+- A host that couldn't keep a new name says so with `AppModel.couldNotRename(_:why:)`. The call shows it.
 
 ## Help from the host
 A host whose AI knows things that Baruch doesn't can show them during a call.
 - `events.helpWanted(call, wanted)` comes right after `began` and whenever it changes. It is true while Proactive mode is on and the AI of the call is the host's own. While it is false, what is said must not go to the host's AI: the user chose another one. `ended` ends it too.
-- `AppModel.showHelp(_:call:)` shows Markdown under `Brand.current.assistantName`, beside what Baruch looked up. Give the whole text each time; empty takes it away. It is ignored for a call that isn't going on. Once the user hides it, it stays hidden while the text only grows. Links in it can't be clicked.
+- `AppModel.showHelp(_:call:)` shows Markdown under `Brand.current.assistantName`, beside what Baruch looked up. Give the whole text each time; empty takes it away, and so does turning Proactive mode off. It is ignored for a call that isn't going on, and while that mode is off. What the user hides stays hidden, piece by piece: paragraphs with a blank line between them, and points of a list. Only new pieces are shown then. Links in it can't be clicked.
 - It is only shown. The transcript, notes and answers never get it, and it isn't in the `SavedCall`.
 
 ## Words

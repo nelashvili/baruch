@@ -25,7 +25,10 @@ public struct CallEvents {
     /// Whether the host may look for help with what is said, to show with `AppModel.showHelp(_:call:)`: Proactive mode is on, and
     /// the AI of this call is the host's own. Otherwise the words must not go to the host's AI. Told right after `began` and
     /// whenever it changes, until `ended`.
+    /// Turning Proactive mode off also takes the help on screen away.
     public var helpWanted: @MainActor (_ call: UUID, _ wanted: Bool) -> Void = { _, _ in }
+    /// Opens the host's settings, where its AI is set up. Nil shows no button for it. Set it before the window.
+    public var openAssistantSettings: (@MainActor () -> Void)?
 }
 
 /// What the windows show: the call in progress, the saved ones, and everything set up before a call.
@@ -65,10 +68,15 @@ public final class AppModel {
         set { selected = newValue.map { [$0] } ?? [] }
     }
     var selected: Set<UUID> = [] {
-        didSet { if selected != oldValue { deleteProblem = nil } }
+        didSet {
+            guard selected != oldValue else { return }
+            deleteProblem = nil
+            if let call = renameProblem?.call, oldValue.contains(call), !selected.contains(call) { renameProblem = nil }
+        }
     }
     /// Why what is selected is still there after the user deleted it.
-    private(set) var deleteProblem: String?
+    private(set) var deleteProblem: Problem?
+    private var renameProblem: (call: UUID, problem: Problem)?
     var search = "" {
         didSet { if search != oldValue, !query(search).isEmpty { hostCalls?.actions.search(query(search)) } }
     }
@@ -222,7 +230,7 @@ public final class AppModel {
         // With the permission missing, the list fails too and the banner above already says why.
         if !permissionProblems.contains(.screenRecordingPermission), let error = session.appListError { problems.append(.other(error)) }
         if session.callID == nil, let error = session.error { problems.append(.other(error)) }
-        if let notice { problems.append(.other(notice)) }
+        if let notice { problems.append(.failure(title: String(localized: "Nothing was kept of the last call"), detail: notice)) }
         if let problem = library.problem { problems.append(.other(problem)) }
         var form = PreCall(apps: session.apps.map { app in
             MeetingApp(id: app.bundleIdentifier, name: app.applicationName,
@@ -376,7 +384,8 @@ public final class AppModel {
         var problems: [Problem] = []
         if session.silenceWarning != nil { problems.append(.noSound(session.appName)) }
         if session.isMicrophoneMissing { problems.append(.noMicrophone) }
-        if let error = session.error { problems.append(.other(error)) }
+        if let problem = sessionProblem { problems.append(problem) }
+        if let renameProblem, renameProblem.call == session.callID { problems.append(renameProblem.problem) }
         if let error = session.notesError { problems.append(Problem(error, from: command)) }
         if let problem = library.problem { problems.append(.other(problem)) }
         let notes = session.notes
@@ -392,7 +401,8 @@ public final class AppModel {
         call.lookups = notes?.lookups.shown.map { LookedUp($0, from: command) } ?? []
         // Of the assistant this call began with, whatever is picked for the next.
         call.lookupPlaces = notes.map { LookupPlaces($0.lookups.possible) } ?? .init()
-        if let help, help.call == session.callID { call.help = help.text }
+        call.help = shownHelp
+        call.usesHostAssistant = callProvider == .host
         call.files = shelf.shown
         (call.looksThingsUp, call.searchesWeb) = (session.looksThingsUp, session.searchesWeb)
         return call
@@ -413,12 +423,13 @@ public final class AppModel {
         actions.setLooksThingsUp = { [self] in setup.looksThingsUp = $0 }
         actions.files = fileActions
         actions.renameSpeaker = { [self] was, name in if let id = session.callID { renameSpeaker(was, to: name, in: id) } }
+        actions.hideHelp = { [self] in hideHelp() }
         actions.setSearchesWeb = { [self] in setup.searchesWeb = $0 }
         return actions
     }
 
     private func callBegan() {
-        (help, toldHelpWanted, callProvider) = (nil, nil, setup.provider)
+        (help, hiddenHelp, toldHelpWanted, callProvider) = ("", ([], nil), nil, setup.provider)
         if let id = session.callID { events.began(id) }
         tellHelpWanted()
         WindowPlace.callBegan()
@@ -426,22 +437,31 @@ public final class AppModel {
 
     // MARK: Help from the host
 
-    private var help: (call: UUID, text: String)?
+    private var help = ""
+    /// What the user put away in this call, and the last of it, which may have been half written.
+    private var hiddenHelp: (items: Set<String>, last: String?) = ([], nil)
     /// Of the call going on, whatever is picked for the next.
     @ObservationIgnored private var callProvider = AssistantProvider.claude
     @ObservationIgnored private var toldHelpWanted: Bool?
 
     /// What the host found that helps in the call going on, as Markdown: all of it each time, in place of what it said before.
     /// Empty takes it away. It is only shown: nobody said it, so notes and answers never see it, and it isn't kept. Ignored for
-    /// any other call.
+    /// any other call, and while Proactive mode is off.
     public func showHelp(_ text: String, call: UUID) {
-        guard session.state == .listening, call == session.callID else { return }
-        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        help = text.isEmpty ? nil : (call, text)
+        guard session.state == .listening, call == session.callID, session.answersAutomatically else { return }
+        help = text
+    }
+
+    private var shownHelp: String { HelpItems(help).without(hiddenHelp.items, growing: hiddenHelp.last) }
+
+    private func hideHelp() {
+        let items = HelpItems(help).texts
+        hiddenHelp = (hiddenHelp.items.union(items), items.last)
     }
 
     private func tellHelpWanted() {
         guard session.state == .listening, let id = session.callID else { return }
+        if !session.answersAutomatically { help = "" }
         let wanted = session.answersAutomatically && callProvider == .host
         guard wanted != toldHelpWanted else { return }
         toldHelpWanted = wanted
@@ -453,12 +473,22 @@ public final class AppModel {
     /// Everyone shown as `was` in a call. The host does it for the calls it keeps, once their notes have left here.
     func renameSpeaker(_ was: String, to name: String, in id: UUID) {
         let name = name.split(whereSeparator: \.isWhitespace).joined(separator: " ")
-        // The user's own lines are told apart by not having a name.
-        guard !name.isEmpty, name != was, name != BaruchUI.TranscriptLine(side: .me, time: .now, text: "").label else { return }
+        guard !name.isEmpty, name != was, !BaruchUI.TranscriptLine.isReserved(name) else { return }
+        if renameProblem?.call == id { renameProblem = nil }
         if let hostCalls, hostCalls.call(id) != nil, id != ongoing?.id, !library.writing.contains(id) { return hostCalls.actions.renameSpeaker?(id, was, name) ?? () }
         let inSession = id == session.callID && session.renameSpeaker(was, to: name)
         let inLibrary = !(id == ongoing?.id) && library.renameSpeaker(id, was, to: name)
         if inSession || inLibrary { events.speakerRenamed(id, was, name) }
+    }
+
+    /// The host couldn't keep a name the user gave. The call says so, and why, until the user leaves it or gives another.
+    public func couldNotRename(_ call: UUID, why: String) {
+        renameProblem = (call, .failure(title: String(localized: "The name couldn't be changed"), detail: why))
+    }
+
+    /// What went wrong with the sound of the call.
+    private var sessionProblem: Problem? {
+        session.error.map { session.stoppedEarly ? .failure(title: String(localized: "Listening stopped"), detail: $0) : .other($0) }
     }
 
     /// Files for the next call, or the one going on, as if the user had picked them. They are read on this Mac and gone when
@@ -475,7 +505,7 @@ public final class AppModel {
 
     private func callEnded() {
         shelf.clear(notes: setup.background)
-        help = nil
+        help = ""
         WindowPlace.callEnded()
         if let id = session.callID { events.ended(id) }
         guard library.call(session.callID) == nil else { return }
@@ -524,14 +554,15 @@ public final class AppModel {
 
     func report(_ id: UUID) -> CallReport? {
         var report = savedReport(id)
-        if let deleteProblem, id == selection { report?.problem = .other(deleteProblem) }
+        if let renameProblem, id == renameProblem.call { report?.problem = renameProblem.problem }
+        if let deleteProblem, id == selection { report?.problem = deleteProblem }
         return report
     }
 
     private func savedReport(_ id: UUID) -> CallReport? {
         // A call that just ended is the library's until the host has it.
         if var report = hostCalls?.report(id) {
-            if id == session.callID, let error = session.error { report.problem = .other(error) }
+            if id == session.callID, let problem = sessionProblem { report.problem = problem }
             return report
         }
         guard let call = library.call(id) else { return nil }
@@ -541,7 +572,7 @@ public final class AppModel {
             else { .notWritten }
         var report = CallReport(
             id: id, title: call.title, appName: call.appName, date: call.began, duration: call.duration, state: state,
-            problem: id == session.callID ? session.error.map(Problem.other) : nil,
+            problem: id == session.callID ? sessionProblem : nil,
             summary: call.final?.summary ?? call.notes.summary, decisions: call.final?.decisions ?? call.notes.decisions,
             actionItems: (call.final?.actionItems ?? []).enumerated().map { index, item in
                 // The same id every time, or the rows would be rebuilt on each change.
@@ -624,8 +655,8 @@ public final class AppModel {
     /// Some of the `count` calls the user deleted are still there. They are selected, and the window says why.
     public func couldNotDelete(_ kept: Set<UUID>, of count: Int, why: String) {
         selected = kept
-        deleteProblem = count == 1 ? String(localized: "The call couldn't be deleted: \(why)")
-            : String(localized: "Not deleted: \(kept.count) of \(count) calls. \(why)")
+        deleteProblem = .failure(title: count == 1 ? String(localized: "The call couldn't be deleted")
+            : String(localized: "Not deleted: \(kept.count) of \(count) calls"), detail: why)
     }
 
     private func export(_ id: UUID) {
@@ -711,7 +742,7 @@ extension Problem {
         case .notLoggedIn: .claudeNotLoggedIn
         case .usageLimit(let resets): .usageLimit(resets: resets)
         case .unavailable(let reason): .transcriptOnly(reason)
-        default: .other(error.localizedDescription)
+        default: .notesFailed(error.localizedDescription)
         }
     }
 }

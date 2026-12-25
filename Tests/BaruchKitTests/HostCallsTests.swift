@@ -73,7 +73,7 @@ struct HostCallsTests {
         model.show([calls.list[1]])
         #expect(model.selection == ids[1])
         model.couldNotDelete([ids[1]], of: 3, why: "No permission.")
-        #expect(model.report(ids[1])?.problem == .other("Not deleted: 1 of 3 calls. No permission."))
+        #expect(model.report(ids[1])?.problem == .failure(title: "Not deleted: 1 of 3 calls", detail: "No permission."))
     }
 
     @Test func theQuestionSaysWhatElseTheHostDoes() {
@@ -116,7 +116,20 @@ struct HostCallsTests {
         calls.actions.renameSpeaker = { asked.append("\($0 == ids[0]) \($1) \($2)") }
         model.reportActions(ids[0]).renameSpeaker?("Speaker 2", " Dana ")
         model.reportActions(ids[0]).renameSpeaker?("Dana", "Dana")
+        for name in ["Me", " them", "SOMEONE", "  "] { model.reportActions(ids[0]).renameSpeaker?("Speaker 2", name) }
         #expect(asked == ["true Speaker 2 Dana"] && told == 0)
+
+        // It couldn't be kept: the call says so until the user leaves it or tries again.
+        let problem = Problem.failure(title: "The name couldn't be changed", detail: "The disk is full.")
+        model.couldNotRename(ids[0], why: "The disk is full.")
+        #expect(model.report(ids[0])?.problem == problem && model.report(ids[1])?.problem == nil)
+        model.selection = ids[0]
+        #expect(model.report(ids[0])?.problem == problem)
+        model.selection = ids[1]
+        #expect(model.report(ids[0])?.problem == nil)
+        model.couldNotRename(ids[1], why: "The disk is full.")
+        model.reportActions(ids[1]).renameSpeaker?("Speaker 2", "Dana")
+        #expect(model.report(ids[1])?.problem == nil)
     }
 
     @Test func markdownIsReadBlockByBlock() {

@@ -191,6 +191,7 @@ public struct CallReportView: View {
             if let showInFinder = actions.showInFinder { Button("Show in Finder", action: showInFinder) }
             if let openFolder = actions.openFolder { Button("Open the folder of all calls", action: openFolder) }
             Button("Save with Transcript as Markdown…", action: actions.exportMarkdown).keyboardShortcut("e")
+            ScreenPrivacyToggle()
             Divider()
             Button("Delete…", role: .destructive, action: actions.delete)
         } label: { Label("More", systemImage: "ellipsis") }
@@ -217,7 +218,7 @@ public struct CallReportView: View {
             draft
         case .failed(let problem):
             VStack(alignment: .leading, spacing: 10) {
-                ProblemBanner(afterCall: problem, onFix: actions.fix)
+                ProblemBanner(afterCall: problem, isHosts: report.markdown != nil, onFix: actions.fix)
                 writeNow("The transcript is saved.")
             }
             draft

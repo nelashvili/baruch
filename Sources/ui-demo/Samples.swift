@@ -12,8 +12,13 @@ import SwiftUI
         return calendar.date(bySettingHour: hour, minute: minute, second: 0, of: base)!
     }
 
-    static let host = Brand(name: "Sunbird", assistantName: "Sunbird's AI", accent: .init(light: 0xF59E0B, dark: 0xFBBF24),
-                            mark: NSImage(systemSymbolName: "bird.fill", accessibilityDescription: nil))
+    static let host = {
+        var brand = Brand(name: "Sunbird", assistantName: "Sunbird's AI", accent: .init(light: 0xF59E0B, dark: 0xFBBF24),
+                          mark: NSImage(systemSymbolName: "bird.fill", accessibilityDescription: nil))
+        brand.assistantDetail = "Gets the live transcript, and what Sunbird remembers about the people on the call."
+        brand.proactiveDetail = "Proactive mode also searches your mail and chats while people talk, and shows what helps."
+        return brand
+    }()
 
     // MARK: Before a call
 

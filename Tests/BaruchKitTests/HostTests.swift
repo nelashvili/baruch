@@ -312,6 +312,17 @@ struct HostTests {
         say("So how many people were in the beta?", .them, in: session)
         #expect(await eventually { model.liveCall?.answers.last?.state == .done })
         await session.notes?.updateNotes()
+        // What the user put away stays away, whatever comes before or after it, also when it was half written.
+        model.showHelp("**Price**\n42 a seat\n\n- Maya wai", call: id)
+        model.liveActions.hideHelp?()
+        #expect(model.liveCall?.help == "")
+        model.showHelp("**Owner**\nTom\n\n**Price**\n42 a seat\n\n- Maya waits\n- 14 users", call: id)
+        #expect(model.liveCall?.help == "**Owner**\nTom\n- 14 users")
+        session.answersAutomatically = false
+        #expect(model.liveCall?.help == "")
+        model.showHelp("Too late", call: id)
+        #expect(model.liveCall?.help == "")
+        session.answersAutomatically = true
         model.showHelp(" \n", call: id)
         #expect(model.liveCall?.help == "")
         model.showHelp("42 again", call: id)
@@ -323,7 +334,18 @@ struct HostTests {
         session.takesNotes = false
         session.beginCall()
         #expect(model.liveCall?.help == "")
+        model.couldNotRename(session.callID!, why: "No room.")
+        #expect(model.liveCall?.problems == [.failure(title: "The name couldn't be changed", detail: "No room.")])
         await model.stop()
+    }
+
+    @Test func helpComesInPieces() {
+        func texts(_ help: String) -> [String] { HelpItems(help).texts }
+        #expect(texts("**A**\nb\n\nc\n* d\n  - e\n+ f") == ["**A**\nb", "c", "* d\n  - e", "+ f"])
+        #expect(texts("```\n- x\n\ny\n```\n\nz") == ["```\n- x\n\ny\n```", "z"] && texts(" \n").isEmpty)
+        #expect(texts("**Bold** words") == ["**Bold** words"])
+        let help = "a\n\nb\n- c\n- d"
+        #expect(HelpItems(help).without([], growing: nil) == help && HelpItems(help).without(["b"], growing: nil) == "a\n- c\n- d")
     }
 
     @Test func helpIsWantedOnlyWithTheHostsAIAndInProactiveMode() async {
@@ -336,6 +358,7 @@ struct HostTests {
         model.events.helpWanted = { heard.append("\($0 == session.callID) \($1)") }
         model.setup.provider = .host
         session.beginCall()
+        #expect(model.liveCall?.usesHostAssistant == true)
         session.answersAutomatically = false
         session.answersAutomatically = false
         model.setup.provider = .claude  // For the next call.

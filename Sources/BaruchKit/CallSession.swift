@@ -38,6 +38,8 @@ public final class CallSession {
     private(set) var level: [Speaker: Float] = [:]
     /// What went wrong: the start failed, or the recording stopped.
     public internal(set) var error: String?
+    /// The call ended by itself, and `error` says why.
+    private(set) var stoppedEarly = false
     /// Why the list of apps couldn't be read.
     private(set) var appListError: String?
     /// Set while the meeting app has been silent since the call began, which usually means it's muted there.
@@ -191,7 +193,7 @@ public final class CallSession {
     package func start() async {
         guard state == .idle, usesOnlyMicrophone || appID != nil else { return }
         state = .preparing
-        error = nil
+        (error, stoppedEarly) = (nil, false)
         lines = []
         heldBack = []
         notes = nil
@@ -299,7 +301,7 @@ public final class CallSession {
             let message = error.localizedDescription
             Task { @MainActor in
                 guard let self, self.state == .listening else { return }  // Before that, starting fails by itself.
-                self.error = String(localized: "Recording stopped: \(message)")
+                (self.error, self.stoppedEarly) = (String(localized: "Recording stopped: \(message)"), true)
                 await self.stop()
             }
         })
@@ -670,7 +672,7 @@ public final class CallSession {
             }
             guard let self, state == .listening else { return }
             quitWatch = nil
-            error = String(localized: "The meeting app quit, so \(productName) stopped listening.")
+            (error, stoppedEarly) = (String(localized: "The meeting app quit, so \(productName) stopped listening."), true)
             await stop()
         }
     }

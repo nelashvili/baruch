@@ -15,6 +15,10 @@ public struct Brand: Sendable {
     public var permissionName: String?
     /// What the host calls its own AI. Nil means it has none to offer.
     public var assistantName: String?
+    /// Both in the user's language already. What that AI gets and does, in place of the line under the choice of it.
+    public var assistantDetail: String?
+    /// What Proactive mode does with it, under that choice too and as the switch's tip.
+    public var proactiveDetail: String?
     /// Any colour will do: the shades made from it are moved until words on them can be read.
     public var accent: Accent { didSet { palette = Palette(accent) } }
     /// Shown in place of Baruch's. A one-colour drawing; a template image takes the accent.

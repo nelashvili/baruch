@@ -143,10 +143,10 @@ final class CallLibraryTests {
         model.selected = [stuck.id, fine.id]
         model.delete(model.selected)
         #expect(library.calls == [stuck] && model.selection == stuck.id)
-        #expect(model.deleteProblem == "Not deleted: 1 of 2 calls. It is locked.")
-        #expect(model.report(stuck.id)?.problem == .other("Not deleted: 1 of 2 calls. It is locked."))
+        #expect(model.deleteProblem == .failure(title: "Not deleted: 1 of 2 calls", detail: "It is locked."))
+        #expect(model.report(stuck.id)?.problem == .failure(title: "Not deleted: 1 of 2 calls", detail: "It is locked."))
         model.delete([stuck.id])
-        #expect(model.deleteProblem == "The call couldn't be deleted: It is locked.")
+        #expect(model.deleteProblem == .failure(title: "The call couldn't be deleted", detail: "It is locked."))
         model.selection = nil
         #expect(model.deleteProblem == nil)
     }

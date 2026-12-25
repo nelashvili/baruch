@@ -20,6 +20,7 @@ public struct MainView: View {
             }
             .task { if !model.isUnattended { await model.open() } }
             .defaultAppStorage(HostSettings.defaults)
+            .environment(\.openAssistantSettings, model.events.openAssistantSettings)
     }
 
     private var question: LocalizedStringKey {
@@ -29,7 +30,7 @@ public struct MainView: View {
 
     @ViewBuilder private var detail: some View {
         if model.selected.count > 1 {
-            SelectedCallsView(count: model.selected.count, problem: model.deleteProblem.map(Problem.other)) { model.askToDelete(model.selected) }
+            SelectedCallsView(count: model.selected.count, problem: model.deleteProblem) { model.askToDelete(model.selected) }
         } else if let id = model.selection, id == model.ongoing?.id {
             LiveContent(model: model)
         } else if let id = model.selection, let report = model.report(id) {

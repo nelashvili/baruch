@@ -74,6 +74,24 @@ public struct TranscriptLine: Identifiable, Equatable, Sendable {
         guard let speaker else { return side == .them ? Self.unnamed : nil }
         return speaker.isEmpty || speaker == Side.me.label ? nil : speaker
     }
+
+    /// Whether the name stands for no one in particular, so the user may want to give one.
+    var isUnnamed: Bool {
+        guard let name = changeableName?.components(separatedBy: " · ").first else { return false }
+        if Self.isReserved(name) { return true }
+        return Int(name.filter(\.isNumber)).map { ["Speaker \($0)", String(localized: "Speaker \($0)")].contains(name) } ?? false
+    }
+
+    /// Words that already mean something in a transcript, so nobody can be called that.
+    public static func isReserved(_ name: String) -> Bool {
+        ["Me", "Them", "Someone", Side.me.label, Side.them.label, String(localized: "Someone")].contains { isSame($0, name) }
+    }
+
+    /// Whether two names are one, as the user would type it.
+    static func isSame(_ a: String, _ b: String) -> Bool {
+        func words(_ name: String) -> String { name.split(whereSeparator: \.isWhitespace).joined(separator: " ") }
+        return words(a).compare(words(b), options: .caseInsensitive) == .orderedSame
+    }
 }
 
 // MARK: Problems
@@ -91,6 +109,9 @@ public enum Problem: Hashable, Sendable {
     case noSound(String)
     /// In a call that hears nothing else.
     case noMicrophone
+    /// The last update of the notes failed, and why.
+    case notesFailed(String)
+    case failure(title: String, detail: String)
     case other(String)
 }
 
@@ -405,6 +426,8 @@ public struct LiveCall: Equatable, Sendable {
     /// Empty hides everything about lookups.
     public var lookupPlaces = LookupPlaces()
     public var looksThingsUp = true, searchesWeb = true
+    /// The AI of this call is the host's own.
+    public var usesHostAssistant = false
     /// What the host's own AI found that helps now, as Markdown. Nobody on the call said it.
     public var help = ""
     /// What the user gave for this call. They are used also when lookups are off.

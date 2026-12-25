@@ -17,6 +17,8 @@ public struct LiveCallActions {
     public var setLooksThingsUp, setSearchesWeb: (@MainActor (Bool) -> Void)?
     /// Gives a speaker another name, for the rest of the call too.
     public var renameSpeaker: RenameSpeaker?
+    /// The user put the host's help away. What is in it now shouldn't come back.
+    public var hideHelp: (@MainActor () -> Void)?
 
     /// `share(nil)` means the user stopped presenting.
     public init(stop: @escaping @MainActor () -> Void, answerNow: @escaping @MainActor () -> Void, updateNotes: @escaping @MainActor () -> Void,
@@ -49,8 +51,6 @@ public struct LivePanelView: View {
     @State private var openedAnswer: SuggestedAnswer.ID?
     /// The result the user put away. The next one shows again.
     @State private var hiddenLookup: LookedUp.ID?
-    /// The help the user put away. More of the same stays away too.
-    @State private var hiddenHelp: String?
     @State private var isPicking = false
     private let foldDelay: Double
     private struct FoldKey: Equatable { let id: UUID, isSpent: Bool }
@@ -69,51 +69,56 @@ public struct LivePanelView: View {
         VStack(spacing: 0) {
             header
             VStack(spacing: 0) {
-                answersSwitch
-                if let reason = call.microphoneOnly { microphoneOnly(reason).padding(.horizontal, 16).padding(.bottom, 10) }
-                ForEach(call.problems, id: \.self) {
-                    ProblemBanner($0, compact: true, onFix: actions.fix).padding(.horizontal, 12).padding(.bottom, 10)
-                }
-                if let late = call.catchingUp { catchingUp(late).padding(.horizontal, 12).padding(.bottom, 10) }
-                if let endsAt = call.endsAt { ending(at: endsAt).padding(.horizontal, 12).padding(.bottom, 10) }
-                if let files = actions.files, !call.files.isEmpty {
-                    ScrollView {
-                        VStack(spacing: 6) { ForEach(call.files) { FileRow(file: $0, remove: files.remove) } }
-                    }
-                    .scrollBounceBehavior(.basedOnSize).frame(maxHeight: height * 0.14).fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 16).padding(.bottom, 10)
-                }
-                if let index = answerIndex {
-                    let answer = call.answers[index]
-                    Group {
-                        if foldedAnswer == answer.id, heldAnswer == nil {
-                            FoldedAnswer(answer: answer) { foldedAnswer = nil; openedAnswer = answer.id }
-                        } else {
-                            AnswerCard(answer: answer, isCurrent: index == currentIndex, maxHeight: height * 0.5, copy: actions.copy) { heldAnswer = nil }
+                // In a short window this part scrolls, or it would push the header and the footer out.
+                FadingScroll(newest: call.currentAnswerID ?? call.answers.last?.id) {
+                    VStack(spacing: 0) {
+                        answersSwitch
+                        if let reason = call.microphoneOnly { microphoneOnly(reason).padding(.horizontal, 16).padding(.bottom, 10) }
+                        ForEach(call.problems, id: \.self) {
+                            ProblemBanner($0, compact: true, onFix: actions.fix).padding(.horizontal, 12).padding(.bottom, 10)
                         }
+                        if let late = call.catchingUp { catchingUp(late).padding(.horizontal, 12).padding(.bottom, 10) }
+                        if let endsAt = call.endsAt { ending(at: endsAt).padding(.horizontal, 12).padding(.bottom, 10) }
+                        if let files = actions.files, !call.files.isEmpty {
+                            ScrollView {
+                                VStack(spacing: 6) { ForEach(call.files) { FileRow(file: $0, remove: files.remove) } }
+                            }
+                            .scrollBounceBehavior(.basedOnSize).frame(maxHeight: height * 0.14).fixedSize(horizontal: false, vertical: true)
+                            .padding(.horizontal, 16).padding(.bottom, 10)
+                        }
+                        if let index = answerIndex {
+                            let answer = call.answers[index]
+                            Group {
+                                if foldedAnswer == answer.id, heldAnswer == nil {
+                                    FoldedAnswer(answer: answer) { foldedAnswer = nil; openedAnswer = answer.id }
+                                } else {
+                                    AnswerCard(answer: answer, isCurrent: index == currentIndex, maxHeight: height * 0.5, copy: actions.copy) { heldAnswer = nil }
+                                }
+                            }
+                            .padding(.horizontal, 12).padding(.bottom, 12)
+                            // The user may still be reading it out, so it waits a little after they start talking.
+                            .task(id: FoldKey(id: answer.id, isSpent: answer.isSpent)) {
+                                guard answer.isSpent, openedAnswer != answer.id else { return }
+                                try? await Task.sleep(for: .seconds(foldDelay))
+                                if !Task.isCancelled { foldedAnswer = answer.id }
+                            }
+                        }
+                        if showsLookup, let lookup = call.lookups.last {
+                            LookupCard(lookup: lookup, maxHeight: height * (showsHelp ? 0.16 : 0.3)) { hiddenLookup = lookup.id }
+                                .padding(.horizontal, 12).padding(.bottom, 12)
+                        }
+                        if showsHelp {
+                            HelpCard(text: call.help, maxHeight: height * (showsLookup ? 0.16 : 0.3), hide: actions.hideHelp)
+                                .padding(.horizontal, 12).padding(.bottom, 12)
+                        }
+                        if tab == .notes, !call.notes.followUps.isEmpty { FollowUps(items: Array(call.notes.followUps.prefix(2))) }
                     }
-                    .padding(.horizontal, 12).padding(.bottom, 12)
-                    // The user may still be reading it out, so it waits a little after they start talking.
-                    .task(id: FoldKey(id: answer.id, isSpent: answer.isSpent)) {
-                        guard answer.isSpent, openedAnswer != answer.id else { return }
-                        try? await Task.sleep(for: .seconds(foldDelay))
-                        if !Task.isCancelled { foldedAnswer = answer.id }
-                    }
                 }
-                if showsLookup, let lookup = call.lookups.last {
-                    LookupCard(lookup: lookup, maxHeight: height * (showsHelp ? 0.16 : 0.3)) { hiddenLookup = lookup.id }
-                        .padding(.horizontal, 12).padding(.bottom, 12)
+                .layoutPriority(1)
+                Group {
+                    if tab == .notes { NotesTab(call: call) } else { TranscriptTab(lines: call.transcript, rename: actions.renameSpeaker) }
                 }
-                if showsHelp {
-                    HelpCard(text: call.help, maxHeight: height * (showsLookup ? 0.16 : 0.3)) { hiddenHelp = call.help }
-                        .padding(.horizontal, 12).padding(.bottom, 12)
-                }
-                if tab == .notes {
-                    if !call.notes.followUps.isEmpty { FollowUps(items: Array(call.notes.followUps.prefix(2))) }
-                    NotesTab(call: call).frame(maxHeight: .infinity)
-                } else {
-                    TranscriptTab(lines: call.transcript, rename: actions.renameSpeaker).frame(maxHeight: .infinity)
-                }
+                .frame(minHeight: 100, maxHeight: .infinity)
             }
             .frame(maxWidth: 640).frame(maxWidth: .infinity)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: answerIndex)
@@ -122,7 +127,7 @@ public struct LivePanelView: View {
             .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: showsHelp)
             footer
         }
-        .frame(minWidth: 320, idealWidth: 360, minHeight: 420, idealHeight: 740)
+        .frame(minWidth: 320, idealWidth: 360, minHeight: 340, idealHeight: 740)
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
         .background(Theme.window)
         .background { shortcuts }
@@ -133,7 +138,7 @@ public struct LivePanelView: View {
     private var currentIndex: Int? { call.answers.firstIndex { $0.id == call.currentAnswerID } ?? call.answers.indices.last }
     private var answerIndex: Int? { call.answers.firstIndex { $0.id == heldAnswer } ?? currentIndex }
     private var showsLookup: Bool { call.lookups.last.map { $0.id != hiddenLookup } ?? false }
-    private var showsHelp: Bool { !call.help.isEmpty && !(hiddenHelp.map(call.help.hasPrefix) ?? false) }
+    private var showsHelp: Bool { !call.help.isEmpty }
     private var canAsk: Bool { call.status == .listening && call.hasClaude }
     /// Not once the call is over: the files go with it.
     private var takesFiles: Bool { ![.preparing, .finishing].contains(call.status) }
@@ -202,8 +207,7 @@ public struct LivePanelView: View {
         HStack(spacing: 14) {
             Toggle("Proactive mode", isOn: Binding { call.answersAutomatically } set: { actions.answerAutomatically($0) })
                 .toggleStyle(PillSwitchStyle())
-                .help("Suggests answers when someone asks you a question")
-                .accessibilityHint("Suggests answers when someone asks you a question")
+                .help(proactiveDetail).accessibilityHint(proactiveDetail)
             if let lookUp = actions.lookUp, call.canLookUp {
                 Button("Look it up", systemImage: "magnifyingglass", action: lookUp)
                     .buttonStyle(PillButtonStyle()).fixedSize().disabled(!canLookUpNow)
@@ -212,6 +216,11 @@ public struct LivePanelView: View {
             }
         }
         .padding(.horizontal, 16).padding(.bottom, 10)
+    }
+
+    private var proactiveDetail: Text {
+        if call.usesHostAssistant, let detail = Brand.current.proactiveDetail { return Text(verbatim: detail) }
+        return Text("Suggests answers when someone asks you a question")
     }
 
     /// Stays all through the call, or it would look as if the others on a call said nothing.
@@ -226,7 +235,7 @@ public struct LivePanelView: View {
                     case .noPermission: Text("\(Brand.current.name) isn't allowed to record the sound of apps, so others on a call may be missing.")
                     }
                     if !call.knowsUserVoice, call.answersAutomatically, call.hasClaude {
-                        Text("\(Brand.current.name) doesn't know your voice yet, so answers only come when you ask for one.")
+                        Text("\(Brand.current.name) doesn't know your voice yet, so suggested answers only come when you ask for one.")
                     }
                 }
                 .font(.system(size: 11)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
@@ -267,6 +276,7 @@ public struct LivePanelView: View {
                     Section("Displays") { sources(.display) }
                 }
             }
+            ScreenPrivacyToggle()
         } label: {
             Label("More", systemImage: "ellipsis")
         }
@@ -308,11 +318,11 @@ public struct LivePanelView: View {
                     LevelMeters(active: call.status == .listening, microphoneOnly: call.microphoneOnly != nil, levels: levels)
                 } else {
                     Text(line?.text ?? String(localized: "Nothing heard yet")).foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.head)
+                        .directed(by: line?.text ?? "").environment(\.blockLanguage, line?.language)
+                    Text("Transcript").foregroundStyle(Theme.brandText).fixedSize()
                 }
             }
             .font(.system(size: 11))
-            .directed(by: tab == .notes ? line?.text ?? "" : "")
-            .environment(\.blockLanguage, tab == .notes ? line?.language : nil)
             .padding(.horizontal, 16)
             .frame(height: 36)
             .contentShape(.rect)
@@ -369,8 +379,6 @@ private struct AnswerCard: View {
     let maxHeight: CGFloat
     let copy: @MainActor (String) -> Void
     let showCurrent: @MainActor () -> Void
-    @State private var contentHeight: CGFloat = 20
-    @State private var hasMore = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
@@ -388,22 +396,7 @@ private struct AnswerCard: View {
                     .buttonStyle(IconButtonStyle()).help("Copy this answer")
                     .opacity(answer.state == .done ? 1 : 0).disabled(answer.state != .done)
             }
-            ScrollView {
-                content
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
-            }
-            .frame(height: min(contentHeight, maxHeight))
-            .scrollBounceBehavior(.basedOnSize)
-            .onScrollGeometryChange(for: Bool.self) { $0.contentSize.height - $0.visibleRect.maxY > 4 } action: { hasMore = $1 }
-            .mask {
-                // A fade at the bottom says there is more to scroll to.
-                VStack(spacing: 0) {
-                    Color.black
-                    LinearGradient(colors: [.black, .black.opacity(hasMore && contentHeight > maxHeight ? 0.05 : 1)], startPoint: .top, endPoint: .bottom)
-                        .frame(height: min(28, contentHeight))
-                }
-            }
+            FadingScroll(maxHeight: maxHeight) { content }
         }
         .padding(.leading, 14).padding(.trailing, 8).padding(.top, 6).padding(.bottom, 14)
         .card(fill: Theme.brandWash, border: Theme.brandBorder)
@@ -471,7 +464,6 @@ private struct LookupCard: View {
     let lookup: LookedUp
     let maxHeight: CGFloat
     let hide: @MainActor () -> Void
-    @State private var contentHeight: CGFloat = 20
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -492,12 +484,7 @@ private struct LookupCard: View {
                     .directed(by: lookup.query).help(lookup.query)
                     .accessibilityLabel(String(localized: "Looked for: \(lookup.query)"))
             }
-            ScrollView {
-                content.frame(maxWidth: .infinity, alignment: .leading)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
-            }
-            .frame(height: min(contentHeight, maxHeight))
-            .scrollBounceBehavior(.basedOnSize)
+            FadingScroll(maxHeight: maxHeight) { content }
         }
         .padding(.leading, 14).padding(.trailing, 8).padding(.top, 4).padding(.bottom, 12)
         .card()
@@ -534,23 +521,17 @@ private struct LookupCard: View {
 private struct HelpCard: View {
     let text: String
     let maxHeight: CGFloat
-    let hide: @MainActor () -> Void
-    @State private var contentHeight: CGFloat = 20
+    let hide: (@MainActor () -> Void)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 SectionLabel(verbatim: Brand.current.assistantName ?? Brand.current.name).lineLimit(1)
                 Spacer(minLength: 0)
-                Button("Hide", systemImage: "xmark", action: hide).buttonStyle(IconButtonStyle()).help("Hide this")
+                if let hide { Button("Hide", systemImage: "xmark", action: hide).buttonStyle(IconButtonStyle()).help("Hide this") }
             }
             .frame(minHeight: 28)
-            ScrollView {
-                NotesMarkdownView(text).frame(maxWidth: .infinity, alignment: .leading)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
-            }
-            .frame(height: min(contentHeight, maxHeight))
-            .scrollBounceBehavior(.basedOnSize)
+            FadingScroll(maxHeight: maxHeight) { NotesMarkdownView(text) }
         }
         .padding(.leading, 14).padding(.trailing, 8).padding(.top, 4).padding(.bottom, 12)
         .card()

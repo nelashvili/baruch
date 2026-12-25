@@ -296,7 +296,7 @@ struct TranscriptList: View {
                 // Consecutive lines from one side read as a paragraph group under a single name.
                 // Without names there is only the time to tell them apart.
                 let first = index == 0 || lines[index - 1].label != line.label || line.label.isEmpty && lines[index - 1].time != line.time
-                TranscriptRow(line: line, isFirst: first, size: size, rename: rename, isNaming: isNaming)
+                TranscriptRow(line: line, isFirst: first, size: size, names: { Set(lines.compactMap(\.changeableName)) }, rename: rename, isNaming: isNaming)
                     .padding(.top, index == 0 ? 0 : first ? 14 : 4)
             }
         }
@@ -310,6 +310,8 @@ private struct TranscriptRow: View {
     let line: TranscriptLine
     let isFirst: Bool
     let size: CGFloat
+    /// Everyone's in the call.
+    let names: @MainActor () -> Set<String>
     let rename: RenameSpeaker?
     let isNaming: @MainActor (Bool) -> Void
     /// The name being changed, as it was when the user began.
@@ -323,7 +325,13 @@ private struct TranscriptRow: View {
                 HStack(spacing: 6) {
                     if !line.label.isEmpty {
                         if let changeable {
-                            Button { naming = changeable } label: { name.underline(isPointedAt).contentShape(.rect) }
+                            Button { naming = changeable } label: {
+                                HStack(spacing: 4) {
+                                    name.underline(isPointedAt)
+                                    if line.isUnnamed { Text(Image(systemName: "pencil")).font(.system(size: 10, weight: .medium)).foregroundStyle(Theme.muted) }
+                                }
+                                .contentShape(.rect)
+                            }
                                 .buttonStyle(.plain).focusable(false)
                                 .onHover { isPointedAt = $0 }
                                 .help("Click to rename")
@@ -334,8 +342,8 @@ private struct TranscriptRow: View {
                         .font(.system(size: 11).monospacedDigit())
                         .foregroundStyle(Theme.muted)
                 }
-                .popover(isPresented: Binding { naming != nil } set: { if !$0 { naming = nil } }, arrowEdge: .bottom) {
-                    if let naming { SpeakerNameField(was: naming, rename: rename ?? { _, _ in }) { self.naming = nil } }
+                .popover(isPresented: Binding { naming != nil } set: { if !$0 { naming = nil } }, arrowEdge: .top) {  // Over what was said before, not over these words.
+                    if let naming { SpeakerNameField(was: naming, others: names().subtracting([naming]), rename: rename ?? { _, _ in }) { self.naming = nil } }
                 }
             }
             Text(line.text)
@@ -362,17 +370,19 @@ private struct TranscriptRow: View {
 /// The small field a speaker's name opens.
 public struct SpeakerNameField: View {
     let was: String
+    let others: Set<String>
     let rename: RenameSpeaker
     let close: @MainActor () -> Void
     @State private var name: String
     @FocusState private var isFocused: Bool
 
-    public init(was: String, rename: @escaping RenameSpeaker, close: @escaping @MainActor () -> Void) {
-        (self.was, self.rename, self.close) = (was, rename, close)
-        _name = State(initialValue: was)
+    /// `others` are the other names in the call. `typed` is what the field begins with, for pictures.
+    public init(was: String, others: Set<String> = [], typed: String? = nil, rename: @escaping RenameSpeaker, close: @escaping @MainActor () -> Void) {
+        (self.was, self.others, self.rename, self.close) = (was, others, rename, close)
+        _name = State(initialValue: typed ?? was)
     }
 
-    private var isNew: Bool { ![was, ""].contains(name.trimmingCharacters(in: .whitespacesAndNewlines)) }
+    private var entry: NameEntry { NameEntry(name, was: was, others: others) }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -383,19 +393,85 @@ public struct SpeakerNameField: View {
                     .onSubmit(save)
                     .padding(.horizontal, 10).frame(height: 28)
                     .background(Theme.fill, in: .rect(cornerRadius: 8, style: .continuous))
-                Button("Rename", action: save).buttonStyle(PillButtonStyle(kind: .primary)).fixedSize().disabled(!isNew)
+                Button(entry.joins ? "Join" : "Rename", action: save).buttonStyle(PillButtonStyle(kind: .primary)).fixedSize().disabled(entry.name == nil)
             }
-            Text("Changes “\(was)” everywhere in this call.")
-                .font(.system(size: 11)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
+            caption
+                .font(.system(size: 11)).foregroundStyle(entry.joins ? Theme.amberText : Theme.muted).fixedSize(horizontal: false, vertical: true)
         }
         .padding(12).frame(width: 260)
         .onExitCommand(perform: close)
         .tint(Theme.accent)
     }
 
+    private var caption: Text {
+        switch entry {
+        case .empty: Text("Type a name.")
+        case .reserved(let name): Text("“\(name)” can't be used as a name here.")
+        case .joins(let name): Text("\(name) is already in this call. Their lines will be joined, and this can't be undone.")
+        case .same, .new: Text("Changes “\(was)” everywhere in this call.")
+        }
+    }
+
     private func save() {
-        if isNew { rename(was, name) }
+        if let name = entry.name { rename(was, name) } else if entry != .same { return }
         close()
+    }
+}
+
+/// What the user typed in place of a speaker's name.
+enum NameEntry: Equatable {
+    case same, empty, reserved(String), new(String)
+    /// Someone else in the call has it, spelled like this.
+    case joins(String)
+
+    init(_ typed: String, was: String, others: Set<String>) {
+        let typed = typed.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        self = if typed.isEmpty { .empty } else if typed == was { .same }
+            else if TranscriptLine.isReserved(typed) { .reserved(typed) }
+            else if let other = others.first(where: { TranscriptLine.isSame($0, typed) }) { .joins(other) }
+            else { .new(typed) }
+    }
+
+    var joins: Bool { if case .joins = self { true } else { false } }
+    /// The name to give, if it can be given.
+    var name: String? {
+        switch self {
+        case .new(let name), .joins(let name): name
+        case .same, .empty, .reserved: nil
+        }
+    }
+}
+
+/// Words that scroll once they are too tall. A fade at the bottom says there is more to scroll to.
+struct FadingScroll<Content: View>: View {
+    /// Nil takes the room there is.
+    var maxHeight: CGFloat?
+    /// Goes back to the top when this changes.
+    var newest: UUID?
+    @ViewBuilder let content: Content
+    @State private var contentHeight: CGFloat = 20
+    @State private var hasMore = false
+    @State private var scroll = ScrollPosition()
+
+    var body: some View {
+        ScrollView {
+            content
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { contentHeight = $0 }
+        }
+        .scrollPosition($scroll)
+        .frame(height: maxHeight.map { min(contentHeight, $0) })
+        .frame(maxHeight: contentHeight)
+        .scrollBounceBehavior(.basedOnSize)
+        .onScrollGeometryChange(for: Bool.self) { $0.contentSize.height - $0.visibleRect.maxY > 4 } action: { hasMore = $1 }
+        .onChange(of: newest) { scroll.scrollTo(edge: .top) }
+        .mask {
+            VStack(spacing: 0) {
+                Color.black
+                LinearGradient(colors: [.black, .black.opacity(hasMore && maxHeight.map { contentHeight > $0 } ?? true ? 0.05 : 1)], startPoint: .top, endPoint: .bottom)
+                    .frame(height: min(28, contentHeight))
+            }
+        }
     }
 }
 
