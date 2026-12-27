@@ -130,12 +130,6 @@ public struct PreCallView: View {
                     PillTabs(title: "Language", options: model.languages.map { ($0.label, $0) }, selection: $setup.language)
                 }
             }
-            // Below the row, or it would leave the choices too little room.
-            if model.languages.contains(.hebrew), LanguageSetting.own.contains(setup.language) {
-                Text("What notes are written in. Suggested answers follow the language spoken, English or Hebrew.")
-                    .font(.system(size: 11)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 16).padding(.bottom, 10)
-            }
             Divider().overlay(Theme.border)
             Button { showsDetails.toggle() } label: {
                 row("Your name and background") {

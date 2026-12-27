@@ -93,16 +93,14 @@ struct PillTabs<Value: Hashable>: View {
             ForEach(options, id: \.value) { option in
                 Button(option.label) { selection = option.value }
                     .buttonStyle(TabStyle(selected: selection == option.value))
+                    .accessibilityAddTraits(selection == option.value ? .isSelected : [])
             }
         }
         .padding(3)
         .background(Theme.fill, in: .capsule)
-        .accessibilityRepresentation {
-            Picker(title, selection: $selection) {
-                ForEach(options, id: \.value) { Text($0.label).tag($0.value) }
-            }
-            .pickerStyle(.segmented)
-        }
+        // The buttons themselves, not a picker standing in for them: its choices are laid out elsewhere than what is seen.
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(title)
     }
 
     private struct TabStyle: ButtonStyle {

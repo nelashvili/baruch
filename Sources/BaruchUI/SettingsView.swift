@@ -30,6 +30,7 @@ public struct SettingsView: View {
         }
         .padding(20)
         .frame(width: 440)
+        .fixedSize(horizontal: false, vertical: true)  // Or the window doesn't grow back when a text gets longer again.
         .background(Theme.window)
         .tint(Theme.accent)
     }

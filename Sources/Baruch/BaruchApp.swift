@@ -50,6 +50,7 @@ private struct MenuBarContent: View {
     let model: AppModel
     @Environment(\.openWindow) private var openWindow
     @Environment(\.openSettings) private var openSettings
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         MenuBarView(call: model.liveCall, detectedApp: model.appOnCall, recent: model.pastCalls(matching: ""), actions: .init(
@@ -59,12 +60,13 @@ private struct MenuBarContent: View {
                 if isOnCall { Task { await model.pressStart() } }
             }, stop: { Task { await model.stop() } },
             openMain: { show(model.ongoing?.id ?? model.selection) }, quit: { NSApp.terminate(nil) }, open: { show($0) },
-            settings: { openSettings(); NSApp.activate() }))
+            settings: { dismiss(); openSettings(); NSApp.activate() }))
             .onAppear { ScreenPrivacy.shared.start() }
             .task { if !AutomatedRun.isRequested { await model.watchApps() } }
     }
 
     private func show(_ selection: UUID?) {
+        dismiss()
         model.selection = selection
         openWindow(id: "main")
         NSApp.activate()
