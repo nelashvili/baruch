@@ -4,3 +4,4 @@ build/
 .claude/
 Tests/bench/data/
 __pycache__/
+.env
