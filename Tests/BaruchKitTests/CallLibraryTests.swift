@@ -325,6 +325,14 @@ final class CallLibraryTests {
         #expect(text.contains("## תמלול") && text.contains("**הם**") && !text.contains("Transcript"))
     }
 
+    @Test func theFileNameHasTheLocalDay() throws {
+        // Late in the evening it is already tomorrow in London, or still yesterday early in the morning.
+        for hour in [0, 23] {
+            let time = try #require(Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 26, hour: hour, minute: 30)))
+            #expect(SavedCall.fileName("Plans", time) == "Plans 2026-12-26.md")
+        }
+    }
+
     @Test func exportedFileNameIsSafe() {
         let name = call("Q1/Q2: plans").fileName
         #expect(!name.contains("/") && !name.contains(":") && name.hasSuffix(".md"))

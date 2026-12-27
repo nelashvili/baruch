@@ -2,7 +2,7 @@
 
 A live notetaker for calls on your Mac. Baruch listens to the meeting app you're using and your microphone, and writes down who said what. It works with Zoom, Google Meet, Teams, Slack or anything else, because it uses the Mac's sound instead of joining the call as a bot.
 
-**[Download Baruch for Mac](https://github.com/nelashvili/baruch/releases/latest)** · [How to install it](#install)
+**[Download Baruch for Mac](https://github.com/nelashvili/baruch/releases/latest)** · [How to install it](#install) · [Baruch for Android](#on-android)
 
 **During a call,** Baruch sits beside the meeting. It suggests an answer to what you were asked, and shows facts it found in your email and earlier calls, with their sources:
 
@@ -33,6 +33,35 @@ You need a Mac with Apple silicon (M1 or later) and macOS 26 or later.
 
 To update, quit Baruch, download the new version and drag it onto **Applications** again, replacing the old one. Your saved calls stay.
 
+## On Android
+
+Baruch also runs on an Android phone, by itself: it doesn't need the Mac. It works with phone calls, and is built to hear WhatsApp, Zoom and Google Meet too. When a call begins, a notification asks whether to take notes.
+
+<p>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme-android-call-dark.png">
+  <img src="docs/images/readme-android-call-light.png" width="360" alt="Baruch on a phone during a call with a bank. The bank asks how much is left on a home loan and at what rate, and Baruch suggests an answer with both numbers.">
+</picture>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/readme-android-notes-dark.png">
+  <img src="docs/images/readme-android-notes-light.png" width="360" alt="The notes after the call: a summary, action items with owners and due dates, and the decision.">
+</picture>
+</p>
+
+The call in the pictures is made up, and so is the bank.
+
+**You need** a phone with Android 14 or later and a processor from about 2022 on, 5 GB of free space, and Wi-Fi for setting up. It was tested on one phone, a Pixel 10 Pro XL with Android 17. Notes and answers need your own [Claude API key](https://platform.claude.com/settings/keys): you pay Anthropic for what you use, a few dollars for an hour of talk, and Baruch stops at the monthly limit you set. Without a key you get the transcript only.
+
+1. On the phone, open the [Android releases](https://github.com/nelashvili/baruch/releases?q=android) and download the newest file ending in `.apk`.
+2. Open it. Android asks once whether your browser may install apps: allow it.
+3. Open Baruch and follow its steps. Android doesn't let apps hear calls, so Baruch gets that access through **Developer options**, and the steps show how. It takes about five minutes, plus a 2.4 GB download of the speech models.
+
+After a restart, the phone needs Wi-Fi once before Baruch can hear calls. It connects by itself.
+
+**Privacy.** Sound is turned into words on the phone and never leaves it. The recording of a call stays on the phone for 10 minutes after it, or up to 72 hours if you choose so in Settings, and is then deleted unless you tap **Keep it**. With a key, the words go to Anthropic. In many places you must tell the others that you take notes, and need their agreement to record.
+
+**Not there yet:** email, Slack and Drive (the calendar and past calls are), and names read from the Zoom or Meet window. [Android/PARITY.md](Android/PARITY.md) compares the two apps.
+
 ## Why "Baruch"?
 
 Baruch ben Neriah (ברוך בן נריה) was the scribe of the prophet Jeremiah. In chapter 36 of the Book of Jeremiah, the prophet dictates and Baruch writes every word on a scroll. The king burns the scroll, so Baruch takes a new one and writes it all down again, with more added.
@@ -53,6 +82,16 @@ The first time, macOS asks for permission to use the microphone and to record th
 The build uses your Apple Development certificate if you have one, so macOS remembers those permissions between builds. Set `SIGN_IDENTITY` to choose another.
 
 To make a signed and notarized DMG for other Macs, run `./release.sh 0.2` with the new version. The top of that file says what it needs. It publishes nothing. The build is for Macs with Apple silicon.
+
+For the Android app you need its SDK with the NDK, JDK 21, and [Swift](https://www.swift.org/install/) with its SDK for Android, at the version in `Android/shared/build.sh`:
+
+```sh
+cd Android
+speech/fetch.sh && shared/build.sh
+./gradlew installDebug
+```
+
+`Android/release.sh 0.1` makes a signed APK. The top of that file says what it needs. It publishes nothing.
 
 ## With only the microphone
 

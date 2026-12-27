@@ -1,0 +1,92 @@
+package com.elashvili.baruch
+
+import android.content.Intent
+import android.os.Bundle
+import android.view.WindowManager
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.elashvili.baruch.Baruch.Listening
+import kotlinx.coroutines.delay
+import kotlin.concurrent.thread
+
+class MainActivity : ComponentActivity() {
+    /** What setup still needs. Looked at again whenever the user comes back from Settings. */
+    private var step by mutableStateOf<SetupStep?>(null)
+    private var opened by mutableStateOf<String?>(null)
+    private var showsSettings by mutableStateOf(false)
+    /** Back in setup, because the connection to the phone or a model is gone. */
+    private var repairs by mutableStateOf(false)
+
+    override fun onCreate(state: Bundle?) {
+        super.onCreate(state)
+        enableEdgeToEdge()
+        step = SetupStep.next(this)
+        if (state == null) read(intent) else { opened = state.getString(CALL); showsSettings = state.getBoolean("settings") }
+        val baruch = app.baruch
+        opened?.let(baruch::open)
+        setContent {
+            BaruchTheme {
+                val messages = remember { SnackbarHostState() }
+                LaunchedEffect(baruch.notice) { baruch.notice?.let { messages.showSnackbar(it); baruch.notice = null } }
+                LaunchedEffect(baruch.choices.hidesFromSharing) {
+                    if (baruch.choices.hidesFromSharing) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE) else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+                }
+                // Pairing ends in a notification, and the models arrive on their own.
+                LaunchedEffect(step) { while (step != null) { delay(1_000); look() } }
+                Box(Modifier.fillMaxSize()) {
+                    val now = step
+                    val isLive = baruch.listening.state == Listening.State.ON || baruch.listening.state == Listening.State.ENDING && baruch.live?.isOn == true
+                    // A call that begins goes before whatever was open.
+                    LaunchedEffect(isLive) { if (isLive) { showsSettings = false; close() } }
+                    when {
+                        now != null && !isLive && (repairs || !baruch.choices.wasReady) -> { BackHandler(repairs) { repairs = false }; SetupScreen(now, ::look) }
+                        opened != null -> { BackHandler { close() }; ReportScreen(opened!!, ::close) }
+                        showsSettings -> { BackHandler { showsSettings = false }; SettingsScreen { showsSettings = false } }
+                        isLive -> LiveScreen()
+                        else -> HomeScreen(now, { repairs = true }, { showsSettings = true }) { open(it) }
+                    }
+                    SnackbarHost(messages, Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(8.dp))
+                }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); read(intent); opened?.let(app.baruch::open) }
+    override fun onSaveInstanceState(state: Bundle) { super.onSaveInstanceState(state); state.putString(CALL, opened); state.putBoolean("settings", showsSettings) }
+    override fun onResume() {
+        super.onResume()
+        app.baruch.isInFront = true
+        look()
+        app.baruch.recordings.sweep()
+        // So that a call begins without a wait, and is noticed at all.
+        if (app.helper.isPaired) thread { app.helper.ensureRunning() }
+    }
+
+    override fun onPause() { super.onPause(); app.baruch.isInFront = false }
+
+    private fun look() {
+        step = SetupStep.next(this)
+        if (step == null) { repairs = false; app.baruch.choices.wasReady = true }
+    }
+    private fun read(intent: Intent) { intent.getStringExtra(CALL)?.let { opened = it } }
+    private fun open(call: String) { opened = call; app.baruch.open(call) }
+    private fun close() { opened = null; app.baruch.open(null) }
+
+    companion object { const val CALL = "call" }
+}

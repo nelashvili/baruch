@@ -1,7 +1,11 @@
+#if os(macOS)
 import AppKit
 import NaturalLanguage
 import PDFKit
 import UniformTypeIdentifiers
+#else
+import Foundation
+#endif
 
 /// A file the user gave for a call. Its text is read here, on this Mac, and kept in memory only.
 public struct CallFile: Identifiable, Equatable, Sendable {
@@ -63,6 +67,7 @@ public struct CallFile: Identifiable, Equatable, Sendable {
 
         var blocks: [Block], pages: Int?, empty = 0
         switch type {
+        #if os(macOS)
         case .pdf:
             guard let document = PDFDocument(data: data) else { throw .unreadable }
             guard !document.isLocked else { throw .locked }
@@ -82,28 +87,54 @@ public struct CallFile: Identifiable, Equatable, Sendable {
             guard let text = try? NSAttributedString(data: data, options: [.documentType: kind], documentAttributes: nil) else { throw .unreadable }
             guard text.length <= Self.maximumCharacters else { throw .tooBig }
             blocks = Self.blocks(text)
+        #endif
         case .plain:
             guard let text = Self.decode(data) else { throw .unreadable }
             guard text.count <= Self.maximumCharacters else { throw .tooBig }
             blocks = Self.blocks(text, isMarkdown: ["md", "markdown"].contains(url.pathExtension.lowercased()))
         }
 
+        try self.init(id: id, name: link.lastPathComponent, blocks: blocks, pages: pages, pagesWithoutText: empty)
+    }
+
+    #if os(Android)
+    /// Text that Kotlin already read. `pages` has one text for a file without pages.
+    public init(name: String, pages: [String], isPaged: Bool, isMarkdown: Bool) throws(Failure) {
+        let length = pages.reduce(0) { $0 + $1.count }
+        guard length <= Self.maximumCharacters else { throw .tooBig }
+        guard isPaged else {
+            try self.init(id: UUID(), name: name, blocks: Self.blocks(pages.joined(separator: "\n"), isMarkdown: isMarkdown), pages: nil, pagesWithoutText: 0)
+            return
+        }
+        let texts = pages.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }, empty = texts.count(where: \.isEmpty)
+        // A scan often has a page number or a stamp as text.
+        guard length >= 20 || empty == 0 && length > 0 else { throw .scanned }
+        try self.init(id: UUID(), name: name, blocks: texts.enumerated().map { Block(page: $0 + 1, text: $1) }, pages: pages.count, pagesWithoutText: empty)
+    }
+    #endif
+
+    private init(id: UUID, name link: String, blocks: [Block], pages: Int?, pagesWithoutText empty: Int) throws(Failure) {
         let parts = blocks.flatMap(Self.split)
         guard !parts.isEmpty else { throw .noText }
         self.id = id
         // It is shown, sent and saved, so it stays one short line.
-        name = String(link.lastPathComponent.split(whereSeparator: \.isNewline).joined(separator: " ").prefix(120))
+        name = String(link.split(whereSeparator: \.isNewline).joined(separator: " ").prefix(120))
         self.pages = pages
         pagesWithoutText = empty
         self.parts = parts
         index = FileIndex(parts.map { [$0.heading, $0.text].compactMap { $0 }.joined(separator: " ") })
+        #if os(macOS)
         let recognizer = NLLanguageRecognizer()
         recognizer.processString(String(parts.prefix(8).map(\.text).joined(separator: "\n").prefix(4_000)))
         language = recognizer.dominantLanguage.flatMap { Locale(identifier: "en").localizedString(forLanguageCode: $0.rawValue) }
+        #else
+        language = nil
+        #endif
     }
 
     /// The same places that a lookup in the user's files may not read (`LookUp.deniedReads`).
     static func holdsKeys(_ url: URL, home: String = NSHomeDirectory()) -> Bool {
+        #if os(macOS)
         var path = url.standardizedFileURL.path
         // Another way to write the same place.
         if path.hasPrefix("/System/Volumes/Data/") { path.removeFirst("/System/Volumes/Data".count) }
@@ -114,10 +145,14 @@ public struct CallFile: Identifiable, Equatable, Sendable {
             // `*` matches slashes too here. The Mac's disk doesn't tell capitals apart.
             return patterns.contains { fnmatch($0, path, FNM_CASEFOLD) == 0 }
         }
+        #else
+        return false  // Android keeps every app's files apart, so none of those can be reached.
+        #endif
     }
 
     // MARK: Kinds of files
 
+    #if os(macOS)
     private enum Kind { case pdf, rich(NSAttributedString.DocumentType), plain }
     private static let word = "org.openxmlformats.wordprocessingml.document"
 
@@ -134,13 +169,23 @@ public struct CallFile: Identifiable, Equatable, Sendable {
         if type.identifier == word { return .rich(.officeOpenXML) }
         return type.conforms(to: .plainText) || type.conforms(to: .commaSeparatedText) || type.conforms(to: .json) ? .plain : nil
     }
+    #else
+    /// Baruch for Android reads only plain text here so far.
+    private enum Kind { case plain }
+    public static func isSupported(_ url: URL) -> Bool { type(of: url) != nil }
+    private static func type(of url: URL) -> Kind? {
+        ["txt", "text", "md", "markdown", "csv", "json", "log"].contains(url.pathExtension.lowercased()) ? .plain : nil
+    }
+    #endif
 
     private static func decode(_ data: Data) -> String? {
         var text = String(data: data, encoding: .utf8)
         if text == nil {
+            #if os(macOS)
             var found: NSString?
             let encoding = NSString.stringEncoding(for: data, encodingOptions: [.allowLossyKey: false], convertedString: &found, usedLossyConversion: nil)
             text = encoding == 0 ? nil : found as String?
+            #endif
         }
         // Another kind of file with the wrong ending.
         guard let text, !text.unicodeScalars.prefix(4_000).contains("\0") else { return nil }
@@ -172,6 +217,7 @@ public struct CallFile: Identifiable, Equatable, Sendable {
         return blocks
     }
 
+    #if os(macOS)
     /// A short line that is bold, or bigger than most of the text, is a heading.
     private static func blocks(_ text: NSAttributedString) -> [Block] {
         var sizes: [CGFloat: Int] = [:]
@@ -193,6 +239,7 @@ public struct CallFile: Identifiable, Equatable, Sendable {
         blocks.append(Block(heading: heading, text: lines.joined(separator: "\n")))
         return blocks
     }
+    #endif
 
     /// At most this long, cut between paragraphs, lines or words.
     static let partLength = 1_200

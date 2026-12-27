@@ -1,0 +1,128 @@
+package com.elashvili.baruch
+
+import android.Manifest
+import android.app.StatusBarManager
+import android.content.ComponentName
+import android.graphics.drawable.Icon as TileIcon
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+/** What holds for every call, as on the Mac, and what only the phone needs. */
+@Composable fun SettingsScreen(close: () -> Unit) {
+    val context = LocalContext.current; val app = context.app; val baruch = app.baruch; val choices = baruch.choices
+    var hasCalendar by remember { mutableStateOf(baruch.accounts.hasCalendar) }
+    val askCalendar = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { hasCalendar = it; baruch.choicesChanged(); if (!it) baruch.notice = "Allow the calendar for Baruch in Android's settings." }
+    fun change(set: () -> Unit): () -> Unit = { set(); baruch.choicesChanged() }
+    Column(Modifier.fillMaxSize().background(theme.window).safeDrawingPadding().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), Arrangement.spacedBy(12.dp)) {
+        Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(close) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = theme.text) }
+            Words("Settings", size = 22.sp, weight = FontWeight.SemiBold)
+        }
+        SectionLabel("Claude")
+        ClaudeCard()
+        SectionLabel("During a call")
+        Card {
+            SwitchRow("Proactive mode", if (choices.looksThingsUp) "Suggests answers when someone asks you a question, and prepares a short briefing as a call starts." else "Suggests answers when someone asks you a question.", choices.isProactive) { change { choices.isProactive = it }() }
+            Line()
+            SwitchRow("Look things up", "Finds facts as people talk, also without a question: in your calendar, files and past calls. Read-only.", choices.looksThingsUp) { change { choices.looksThingsUp = it }() }
+            Line()
+            SwitchRow("Search the web too", "The search words go to Anthropic and a search service. Baruch is told to keep private things out of them, but that isn't certain.", choices.searchesWeb, choices.looksThingsUp) { change { choices.searchesWeb = it }() }
+            Line()
+            SwitchRow("Floating panel", "Shows answers on top of the app your call is in.", choices.showsPanel) { choices.showsPanel = it }
+            Line()
+            SwitchRow("Hide from screen sharing", "Also from recordings and screenshots.", choices.hidesFromSharing) { choices.hidesFromSharing = it }
+        }
+        Note("Changes in the call window are for that call only.", Modifier.padding(horizontal = 16.dp))
+        SectionLabel("Recordings")
+        Card {
+            FormRow("Delete a recording after", "Until then you can listen to it and keep it. One you keep stays until you delete it.")
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, bottom = 16.dp)) { Tabs(Recordings.CHOICES, choices.keepsSoundFor) { choices.keepsSoundFor = it } }
+        }
+        Note("This is for calls from now on.", Modifier.padding(horizontal = 16.dp))
+        SectionLabel("Starting")
+        Card {
+            SwitchRow("Ask when a call begins", "A notification asks whether to take notes.", choices.asksWhenCallBegins) { choices.asksWhenCallBegins = it }
+            Line()
+            FormRow("Quick Settings tile", "Starts Baruch from the top of the screen.") {
+                SmallButton("Add") {
+                    context.getSystemService(StatusBarManager::class.java).requestAddTileService(ComponentName(context, CallTile::class.java), "Baruch", TileIcon.createWithResource(context, R.drawable.note), context.mainExecutor) {}
+                }
+            }
+        }
+        SectionLabel("Your accounts")
+        Card {
+            FormRow("Calendar", if (hasCalendar) "Baruch looks in every calendar on this phone. Read-only." else "Every calendar on this phone. Read-only.") {
+                if (!hasCalendar) SmallButton("Connect") { askCalendar.launch(Manifest.permission.READ_CALENDAR) } else Note("Connected")
+            }
+        }
+        SectionLabel("Voices")
+        Card {
+            SwitchRow("Tell voices apart", "Shows who is speaking when several people are on the other side.", choices.tellsVoicesApart) { change { choices.tellsVoicesApart = it }() }
+            if (baruch.live?.knowsMyVoice == true) { Line(); FormRow("Your voice", "Learned from your calls, and kept only on this phone.") { SmallButton("Forget") { baruch.forgetMyVoice() } } }
+        }
+        var showsLicences by remember { mutableStateOf(false) }
+        SectionLabel("About")
+        Card { FormRow("Baruch ${remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName }}", "Free software, built with the work of others.") { SmallButton("Licences") { showsLicences = true } } }
+        if (showsLicences) AlertDialog({ showsLicences = false }, title = { Text("Licences") }, containerColor = theme.card, confirmButton = { TextButton({ showsLicences = false }) { Text("Close") } }, text = {
+            // By paragraph, since it is long.
+            val parts = remember { context.assets.open("licences.txt").bufferedReader().readText().split("\n\n") }
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) { items(parts) { Note(it) } }
+        })
+        Gap(24)
+    }
+}
+
+@Composable private fun ClaudeCard() {
+    val context = LocalContext.current; val baruch = context.app.baruch
+    var isChanging by remember { mutableStateOf(false) }
+    var limit by remember { mutableDoubleStateOf(baruch.spending.limit) }
+    Card {
+        if (baruch.hasKey && !isChanging) FormRow("API key", "Saved on this phone, encrypted.") {
+            SmallButton("Change") { isChanging = true }
+        } else Column(Modifier.padding(16.dp), Arrangement.spacedBy(12.dp)) {
+            Words("API key")
+            Note("Claude writes the notes and answers. You pay Anthropic for what you use.")
+            KeyField { isChanging = false }
+            Row {
+                TextLink("Get a key") { context.browse(KEYS) }
+                if (isChanging) { TextLink("Remove the key") { baruch.setKey(null); isChanging = false }; TextLink("Cancel") { isChanging = false } }
+            }
+        }
+        Line()
+        FormRow("Monthly limit", "$%.2f used this month. At the limit, notes and answers stop, and the transcript goes on.".format(baruch.spending.spent))
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, bottom = 16.dp)) {
+            Tabs(listOf(5.0, 20.0, 50.0, 100.0).map { "$%.0f".format(it) to it }, limit) { limit = it; baruch.spending.limit = it }
+        }
+    }
+}

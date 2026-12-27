@@ -310,6 +310,6 @@ extension SavedCall {
 
     static func fileName(_ title: String, _ date: Date) -> String {
         let safe = title.map { $0 == "/" || $0 == ":" || $0.isNewline ? "-" : $0 }
-        return "\(String(safe).prefix(80)) \(date.formatted(.iso8601.year().month().day())).md"
+        return "\(String(safe).prefix(80)) \(date.formatted(Date.ISO8601FormatStyle(timeZone: .current).year().month().day())).md"
     }
 }

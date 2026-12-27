@@ -1,3 +1,6 @@
+#if os(Android)
+import Android
+#endif
 import Foundation
 import Synchronization
 
@@ -334,9 +337,13 @@ struct CopilotHome: Sendable {
 
     /// In whole seconds since 1970. Nil if there is no such process.
     static func startTime(of pid: pid_t) -> Int? {
+        #if os(macOS)
         var info = kinfo_proc(), size = MemoryLayout<kinfo_proc>.stride, name = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
         guard sysctl(&name, UInt32(name.count), &info, &size, nil, 0) == 0, size > 0 else { return nil }
         return Int(info.kp_proc.p_un.__p_starttime.tv_sec)
+        #else
+        return pid == getpid() ? 0 : nil  // An app sees no other processes there, and only one Baruch runs.
+        #endif
     }
 }
 

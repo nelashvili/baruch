@@ -1,0 +1,10 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- Only adb may open it. -->
+        <activity android:name=".ReplayActivity" android:launchMode="singleInstance"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode|density|fontScale|keyboard|keyboardHidden|navigation|locale|layoutDirection|colorMode|touchscreen" android:exported="true" android:permission="android.permission.DUMP"/>
+        <activity android:name=".TalkActivity" android:screenOrientation="nosensor" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode|density" android:exported="true" android:permission="android.permission.DUMP"/>
+        <activity android:name=".SetupActivity" android:exported="true" android:permission="android.permission.DUMP"/>
+        <receiver android:name=".CheckReceiver" android:exported="true" android:permission="android.permission.DUMP"/>
+    </application>
+</manifest>

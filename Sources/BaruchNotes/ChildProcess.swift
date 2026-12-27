@@ -65,8 +65,10 @@ enum ChildProcess {
         }
 
         let writer = stdin.fileHandleForWriting
+        #if os(macOS)
         // Without this, a program that exits before reading its input would take the whole app down with SIGPIPE.
         _ = fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1)
+        #endif
         let begin: @Sendable (Data, Duration) -> Void = { input, timeout in
             DispatchQueue.global().asyncAfter(deadline: .now() + timeout.seconds, execute: running.timer)
             DispatchQueue.global().async {
@@ -114,11 +116,13 @@ enum ChildProcess {
             process.terminate()
             DispatchQueue.global().asyncAfter(deadline: .now() + 1) {
                 guard process.isRunning else { return }
+                #if os(macOS)
                 // `copilot` is a launcher, and what it started would live on without it.
                 var children = [pid_t](repeating: 0, count: 64)
                 let count = proc_listchildpids(process.processIdentifier, &children, Int32(children.count * MemoryLayout<pid_t>.stride))
                 for child in children.prefix(max(0, Int(count))) where child > 0 { Darwin.kill(child, SIGKILL) }
                 Darwin.kill(process.processIdentifier, SIGKILL)
+                #endif
             }
         }
     }
