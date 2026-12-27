@@ -206,9 +206,9 @@ extension SavedCall {
 
     // MARK: Markdown
 
-    /// Everything about the call as one document, in the language of the call.
+    /// Everything about the call as one document, in the language of its notes.
     public var markdown: String {
-        let locale = spoken.locale, words = CallWords(spoken)
+        let locale = notesLanguage.locale, words = CallWords(notesLanguage)
         func list(_ items: [String], none: String) -> String { items.isEmpty ? none : items.map { "- \($0)" }.joined(separator: "\n") }
 
         let minutes = Duration.seconds(max(60, duration)).formatted(.units(allowed: [.hours, .minutes], width: .abbreviated).locale(locale))
@@ -245,8 +245,8 @@ extension SavedCall {
         return Self.withoutLinks(parts.joined(separator: "\n\n"))
     }
 
-    /// What the call was in, which older files don't say.
-    private var spoken: NotesLanguage { language ?? (isHebrew ? .hebrew : .english) }
+    /// What the notes are in, which older files don't say.
+    private var notesLanguage: NotesLanguage { language ?? (isHebrew ? .hebrew : .english) }
 
     /// Nothing said on a call may become a link, an image or HTML in the file.
     static func withoutLinks(_ markdown: String) -> String {
@@ -257,7 +257,7 @@ extension SavedCall {
 
     /// The notes without the transcript: what someone else would want to get.
     private var sections: [(title: String?, lines: [String])] {
-        let words = CallWords(spoken)
+        let words = CallWords(notesLanguage)
         let summary = (final?.summary ?? notes.summary).split(whereSeparator: \.isNewline).map(String.init)
         let tasks = (final?.actionItems ?? []).map { item in
             // "Me" means nothing to whoever gets it.
@@ -266,7 +266,7 @@ extension SavedCall {
             return "- \(item.task)" + (details.isEmpty ? "" : " (\(details))")
         }
         return [
-            (nil, [began.formatted(.dateTime.day().month(.wide).year().locale(spoken.locale))]),
+            (nil, [began.formatted(.dateTime.day().month(.wide).year().locale(notesLanguage.locale))]),
             (nil, summary),
             (words.actionItems, tasks),
             (words.decisions, (final?.decisions ?? notes.decisions).map { "- \($0)" }),

@@ -81,6 +81,69 @@ final class CallSessionTests {
         await session.stop()
     }
 
+    /// The notes are in the language picked, or in the one most of the call was in, whatever was said last.
+    @Test(arguments: [(LanguageChoice.hebrew, NotesLanguage.hebrew), (.english, .english), (.automatic, .english)])
+    func theLanguageOfTheNotes(picked: LanguageChoice, expected: NotesLanguage) async throws {
+        let (session, library) = try make()
+        session.takesNotes = false
+        session.languageChoice = picked
+        #expect(session.spokenChoice == .automatic)
+        session.beginCall()
+        say("We start on Monday, and the beta has about 340 people in it.", .them, in: session)
+        session.language = .hebrew
+        session.apply(TranscriptUpdate(text: "מצוין, תודה", isFinal: true, began: Date(), language: .hebrew), from: .them)
+        #expect(session.notesLanguage == expected)
+        session.save()  // As when Baruch quits in the middle of the call.
+        #expect(library.calls.first?.language == expected)
+        await session.stop()
+        #expect(session.notesLanguage == expected)
+        let saved = try #require(library.calls.first)
+        #expect(saved.language == expected && saved.isHebrew == (expected == .hebrew))
+    }
+
+    /// On Automatic, live notes stay in one language while each side speaks its own, and follow when most of the call does.
+    @Test func liveNotesDoNotChangeLanguageWithEverySpeaker() async throws {
+        let (session, _) = try make()
+        session.beginCall()
+        #expect(await eventually { session.notes != nil })
+        let notes = try #require(session.notes)
+        say("We start on Monday, and the beta has about 340 people in it.", .them, in: session)
+        func sayInHebrew(_ text: String) {
+            session.language = .hebrew
+            session.apply(TranscriptUpdate(text: text, isFinal: true, began: Date(), language: .hebrew), from: .me)
+        }
+        sayInHebrew("מצוין, תודה")
+        #expect(notes.language == .english && notes.spokenLanguage == .hebrew)
+        sayInHebrew("אז בואו נעבור עכשיו לעברית ונדבר על כל מה שנשאר לנו לעשות עד סוף החודש הזה")
+        #expect(notes.language == .hebrew)
+        await session.stop()
+    }
+
+    @Test func onlyEnglishAndHebrewAreToldApart() throws {
+        let (session, _) = try make()
+        for choice in [LanguageChoice.automatic, .english, .hebrew] {
+            session.languageChoice = choice
+            #expect(session.spokenChoice == .automatic)
+        }
+        session.languageChoice = .german
+        #expect(session.spokenChoice == .german)
+    }
+
+    /// The form's choice for the next call can come while the last one's final notes are being written.
+    @Test func theNextCallsLanguageLeavesTheLastNotesAlone() async throws {
+        let (session, _) = try make()
+        session.languageChoice = .hebrew
+        session.beginCall()
+        #expect(await eventually { session.notes != nil })
+        let notes = try #require(session.notes)
+        session.language = .english  // Heard, so only what is said aloud follows it.
+        say("Shall we start with the plan for May?", .them, in: session)
+        #expect(notes.language == .hebrew && notes.spokenLanguage == .english)
+        session.languageChoice = .english
+        #expect(notes.language == .hebrew)
+        await session.stop()
+    }
+
     @Test func aCallIsOnDiskWhileItIsStillRunning() async throws {
         let (session, _) = try make()
         session.takesNotes = false

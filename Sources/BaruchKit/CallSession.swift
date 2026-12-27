@@ -12,6 +12,7 @@ struct Line: Identifiable {
     private(set) var time: Date
     var text: String
     var isFinal: Bool
+    var language: CallLanguage
     /// When the words stopped changing.
     var finishedAt: Date?
     /// When the speech began and ended, when the engine told. The text can come much later.
@@ -50,11 +51,28 @@ public final class CallSession {
     /// When listening will stop, because the call seems to be over.
     var endsAt: Date? { callEnd.endsAt }
     func keepListening() { callEnd.keepListening() }
-    /// What the user picked.
-    var languageChoice = LanguageChoice.automatic
-    /// What is spoken. Set by `start()` and, in an automatic call, whenever the language changes.
-    package var language = CallLanguage.english { didSet { notes?.language = notesLanguage } }
-    private var notesLanguage: NotesLanguage { NotesLanguage(rawValue: language.rawValue) ?? .english }
+    /// What the user picked: the language of the notes. Suggested answers and questions are in the one spoken. English and Hebrew speech are told apart whichever of the two it is.
+    package var languageChoice = LanguageChoice.automatic
+    /// What is spoken. Set by `start()` and whenever someone speaks the other language.
+    package var language = CallLanguage.english {
+        didSet {
+            notes?.language = notesLanguage
+            notes?.spokenLanguage = spokenLanguage
+        }
+    }
+    private var spokenLanguage: NotesLanguage { NotesLanguage(rawValue: language.rawValue) ?? .english }
+    package var notesLanguage: NotesLanguage { NotesLanguage(rawValue: (languageChoice.fixed ?? mainLanguage).rawValue) ?? .english }
+    /// What to listen for. A language other than these two can't be told apart, so it has to be the one picked.
+    var spokenChoice: LanguageChoice {
+        [.english, .hebrew].contains(languageChoice) && HostSettings.languages.contains(.hebrew) ? .automatic : languageChoice
+    }
+    /// What most of the call is in, by the number of words, so notes don't change language with every speaker.
+    private var mainLanguage: CallLanguage {
+        var words: [CallLanguage: Int] = [:]
+        for line in lines where line.isFinal { words[line.language, default: 0] += line.text.split(whereSeparator: \.isWhitespace).count }
+        guard let most = words.values.max() else { return language }
+        return words[language] == most ? language : words.first { $0.value == most }?.key ?? language
+    }
     package var appID: String?
     /// Hears the microphone alone, whatever `appID` is. Set before `start()`.
     package var usesOnlyMicrophone = false
@@ -254,15 +272,12 @@ public final class CallSession {
         }
         try Task.checkCancellation()
         language = languageChoice.fixed ?? .english
-        let engine = try await TranscriptionEngine(choice: languageChoice) { [weak self] spoken in
-            Task { @MainActor in self?.language = spoken }
-        }
-        self.engine = engine
-        for speaker in microphoneOnly == nil ? [Speaker.me, .them] : [.me] {
-            try Task.checkCancellation()
-            transcribers[speaker] = try await engine.makeTranscriber { [weak self] update in
-                Task { @MainActor in self?.apply(update, from: speaker) }
-            }
+        do { try await startEngine(for: spokenChoice) } catch {
+            // Telling the two apart takes Apple's models for both, and one may be missing without internet.
+            guard spokenChoice != languageChoice, !Task.isCancelled else { throw error }
+            engine?.stop()
+            transcribers = [:]
+            try await startEngine(for: languageChoice)
         }
         try Task.checkCancellation()
         let sinks = transcribers
@@ -320,6 +335,19 @@ public final class CallSession {
         beginCall()
         watchForEnd(of: recorded.processes)
         if tellsVoicesApart { watchTiles(of: appID) }
+    }
+
+    private func startEngine(for choice: LanguageChoice) async throws {
+        let engine = try await TranscriptionEngine(choice: choice, expected: languageChoice.fixed) { [weak self] spoken in
+            Task { @MainActor in self?.language = spoken }
+        }
+        self.engine = engine
+        for speaker in microphoneOnly == nil ? [Speaker.me, .them] : [.me] {
+            try Task.checkCancellation()
+            transcribers[speaker] = try await engine.makeTranscriber { [weak self] update in
+                Task { @MainActor in self?.apply(update, from: speaker) }
+            }
+        }
     }
 
     /// Everything that follows once sound is coming in. Tests call it directly, to run a call without recording.
@@ -433,11 +461,12 @@ public final class CallSession {
     public func save() {
         guard state != .idle, let callID, let began, !lines.isEmpty else { return }
         let old = library.call(callID)
+        let notesLanguage = notesLanguage
         var call = old ?? SavedCall(
             id: callID, title: SavedCall.title(app: appName, participants: participants, microphoneOnly: microphoneOnly != nil), appName: appName, began: began,
-            duration: 0, isHebrew: language == .hebrew, userName: userName, participants: participants, background: background,
+            duration: 0, isHebrew: notesLanguage == .hebrew, userName: userName, participants: participants, background: background,
             microphoneOnly: microphoneOnly == nil ? nil : true)
-        call.isHebrew = language == .hebrew
+        call.isHebrew = notesLanguage == .hebrew
         call.language = notesLanguage
         call.background = background
         let names = speakerNames
@@ -455,16 +484,17 @@ public final class CallSession {
 
     /// Finds Claude in the background, so a slow or missing Claude never delays the transcript.
     private func startNotes() {
-        let language = notesLanguage
         notesSetup = Task { [weak self] in
             do {
                 guard let assistant = try await self?.library.findAssistant() else { return }
                 guard try await assistant.account().isLoggedIn else { throw ClaudeError.notLoggedIn }
                 guard let self, !Task.isCancelled else { return }
+                let language = notesLanguage  // Only now: it may have been detected in the meantime.
                 var configuration = CallNotes.Configuration(
                     language: language, background: background, userName: userName, participants: participants,
                     interval: .seconds(60), answersAutomatically: answersAutomatically, keepsClaudeReady: true,
                     answersWithin: 60, microphoneOnly: microphoneOnly != nil)
+                configuration.spokenLanguage = spokenLanguage
                 configuration.lookups = lookupKinds
                 configuration.files = files
                 configuration.earlierCalls = { [library, callID] in
@@ -764,6 +794,7 @@ public final class CallSession {
             if text.isEmpty { lines.remove(at: i) } else {
                 lines[i].text = text
                 lines[i].isFinal = update.isFinal
+                lines[i].language = update.language
                 if update.isFinal {
                     var line = lines.remove(at: i)
                     line.finish(spokenDuring: update.spokenDuring)
@@ -772,12 +803,13 @@ public final class CallSession {
                 }
             }
         } else if !text.isEmpty {
-            let line = Line(speaker: speaker, time: update.began ?? Date(), text: text, isFinal: update.isFinal,
+            let line = Line(speaker: speaker, time: update.began ?? Date(), text: text, isFinal: update.isFinal, language: update.language,
                             finishedAt: update.isFinal ? Date() : nil, spokenDuring: update.spokenDuring)
             insert(line)
             if line.isFinal { share(line) }
         }
         if update.isFinal, speaker == .them { dropEchoes(of: text) }
+        if update.isFinal { notes?.language = notesLanguage }
     }
 
     /// Puts a line after those that began before it.

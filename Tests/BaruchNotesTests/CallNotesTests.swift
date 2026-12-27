@@ -116,6 +116,41 @@ struct CallNotesTests {
         #expect(fake.runs == 1)
     }
 
+    @Test func whatIsSaidAloudIsInTheLanguageOfTheCall() async throws {
+        let fake = try FakeClaude(FakeClaude.say(
+            #"{"type":"result","is_error":false,"result":"A","structured_output":{"summary":"S","decisions":[],"followUps":[],"actionItems":[]}}"#))
+        var configuration = CallNotes.Configuration(language: .hebrew)
+        configuration.spokenLanguage = .english
+        let call = CallNotes(assistant: fake.cli, configuration: configuration)
+        call.add(line(.them, "hello there", at: 1))
+        await call.updateNotes()
+        call.answerNow("What next?")
+        #expect(await eventually { call.answers.last?.state == .done })
+        _ = try await call.finish()
+        let sent = (1...3).map { fake.saved("arguments", run: $0) }
+        #expect(sent[0].contains("Write in Hebrew") && sent[0].contains("Write these questions in English"))
+        #expect(sent[1].contains("Write in English") && !sent[1].contains("Hebrew"))
+        #expect(sent[2].contains("Write in Hebrew") && !sent[2].contains("Write these questions"))
+    }
+
+    @Test(arguments: [("מתי אתה יכול לשלוח את הדוח?", NotesLanguage.english, "Hebrew"), ("When can you send the report?", .hebrew, "English")])
+    func aQuestionIsAnsweredInItsOwnLanguage(question: String, spokenSince: NotesLanguage, expected: String) async throws {
+        let fake = try FakeClaude(FakeClaude.say(#"{"type":"result","is_error":false,"result":"Tomorrow"}"#))
+        let call = call(fake)
+        call.spokenLanguage = spokenSince
+        call.add(line(.them, question, at: 1))
+        #expect(await eventually { call.answers.last?.state == .done })
+        #expect(fake.saved("arguments").contains("Write in \(expected)"))
+    }
+
+    @Test func aHebrewQuestionIsNoticedWhenTheNotesAreInEnglish() async throws {
+        let fake = try FakeClaude(FakeClaude.say(#"{"type":"result","is_error":false,"result":"Tomorrow"}"#))
+        let call = call(fake)
+        call.add(line(.them, "מתי אתה יכול לשלוח את הדוח", at: 1))
+        #expect(await eventually { call.answers.last?.state == .done })
+        #expect(fake.runs == 1)
+    }
+
     @Test func aQuestionThatMayBeTheUsersOwnGetsNoAnswer() async throws {
         let fake = try FakeClaude(FakeClaude.result("In May."))
         let call = CallNotes(assistant: fake.cli, configuration: .init(language: .english, microphoneOnly: true))

@@ -5,9 +5,11 @@ import BaruchCore
 // Usage: transcribe-file <automatic|english|hebrew> <audio file> [Whisper model to use instead of the default engine]
 // Feeds the file at real-time speed, like a live call, and prints timings to stderr.
 // --two-sides transcribes it twice at once, like a call in which both sides talk all the time.
+// --expects-english or --expects-hebrew goes with automatic: what the user picked for the notes.
 // --fast feeds it as quickly as the engine takes it.
 let isFast = CommandLine.arguments.contains("--fast")
 let hasTwoSides = CommandLine.arguments.contains("--two-sides")
+let expected = CallLanguage.allCases.first { CommandLine.arguments.contains("--expects-\($0.rawValue)") }
 let args = CommandLine.arguments.filter { !$0.hasPrefix("--") }
 guard args.count == 3 || args.count == 4, let choice = LanguageChoice(rawValue: args[1]) else {
     FileHandle.standardError.write(Data("usage: transcribe-file <automatic|english|hebrew> <audio file> [whisper model]\n".utf8))
@@ -22,7 +24,7 @@ let began = ContinuousClock.now
 let engine = if args.count == 4 {
     try await TranscriptionEngine(language: choice.fixed ?? .english, whisperModel: URL(fileURLWithPath: args[3]))
 } else {
-    try await TranscriptionEngine(choice: choice) { log("language: \($0.label)") }
+    try await TranscriptionEngine(choice: choice, expected: expected) { log("language: \($0.label)") }
 }
 let transcriber = try await engine.makeTranscriber { update in
     log((update.isFinal ? "FINAL " : "  ... ") + update.text)

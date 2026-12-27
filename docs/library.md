@@ -14,7 +14,7 @@ macOS 26 is the oldest version supported.
 - `Brand.current` (`BaruchUI`): `name` ("Baruch"), `assistantName` (nil, or for example "SoulMigo's AI"), `assistantDetail` (what that AI gets, under the choice of it) and `proactiveDetail` (what Proactive mode does with it, there and as the switch's tip), both in the user's language, `accent` (light and dark hex), `mark` (an optional `NSImage` in place of Baruch's).
 - `Engines.configure(modelFolder:whisperServer:)` (`BaruchCore`): where the Hebrew model is kept, and the `whisper-server` to run. The defaults are Baruch's folder and Homebrew's.
 - `VoiceModel`'s folder.
-- `HostSettings` (`BaruchKit`): `defaults` (where choices are remembered), `myVoiceFile`, `logSubsystem`, `languages` (what the form offers: "Automatic" tells English and Hebrew apart, the others are picked by hand and heard by Apple's engines), `offersHebrewAtFirst`, and `microphoneFile` for tests.
+- `HostSettings` (`BaruchKit`): `defaults` (where choices are remembered), `myVoiceFile`, `logSubsystem`, `languages` (what the form offers: the language of the notes, which is also `SavedCall.language`. English and Hebrew speech are told apart under "Automatic", "English" and "Hebrew", if Hebrew is offered; with any other language, only that one is understood, by Apple's engines), `offersHebrewAtFirst`, and `microphoneFile` for tests.
 - `Brand.permissionName`: what System Settings lists, if a helper of the host records.
 
 ## The window and the call

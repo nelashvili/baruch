@@ -8,6 +8,7 @@ let usage = """
     usage: notes-demo [transcript.txt] [options]
       --provider claude|codex|agy|copilot  default claude
       --language english|hebrew   default english
+      --spoken english|hebrew     what the call is in, for answers and questions (default: as --language)
       --speed N                   play N times faster than the call (default 1)
       --interval N                seconds of call time between notes updates (default 120)
       --background file.txt       what the user wrote before the call
@@ -57,7 +58,7 @@ while let argument = arguments.popFirst() {
         guard let file = arguments.popFirst() else { fail(usage) }
         filePaths.append(file)
     } else if argument.hasPrefix("--") {
-        let known = ["language", "speed", "interval", "background", "name", "participants", "ask", "slide", "markdown",
+        let known = ["language", "spoken", "speed", "interval", "background", "name", "participants", "ask", "slide", "markdown",
                      "events", "arrival", "summary", "app", "provider", "kinds", "servers", "calls", "before", "side-model"]
         let name = String(argument.dropFirst(2))
         guard known.contains(name), let value = arguments.popFirst() else { fail(usage) }
@@ -162,6 +163,10 @@ do {
     var configuration = CallNotes.Configuration(
         language: language, background: background, userName: options["name"] ?? "",
         participants: participants, interval: .seconds(interval / speed))
+    if let spoken = options["spoken"] {
+        guard let spoken = NotesLanguage(rawValue: spoken) else { fail(usage) }
+        configuration.spokenLanguage = spoken
+    }
     configuration.keepsClaudeReady = !onlyLookups
     configuration.answersAutomatically = !onlyLookups
     if wantsLookups { configuration.lookups = kinds }

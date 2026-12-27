@@ -11,10 +11,6 @@ final class AutomaticTranscriber: Transcriber {
         var engineFailed = false
         var english = Heard(pieces: [], isFinal: true)
         var hebrew = Heard(pieces: [], isFinal: true)
-        func heardNothing(in language: CallLanguage) -> Bool {
-            let evidence = CallLanguageDetector.Evidence(language == .english ? english : hebrew)
-            return evidence.words == 0 || evidence.confidence < 0.3
-        }
         var guess: CallLanguage {
             CallLanguageDetector.guess(english: .init(english), hebrew: .init(hebrew))
         }
@@ -28,17 +24,17 @@ final class AutomaticTranscriber: Transcriber {
     private let worker: Task<Void, any Error>
 
     static func start(
-        whisper: LazyWhisper?, detected: DetectedLanguage, onUpdate: @escaping @Sendable (TranscriptUpdate) -> Void
+        whisper: LazyWhisper?, detected: DetectedLanguage, expected: CallLanguage?, onUpdate: @escaping @Sendable (TranscriptUpdate) -> Void
     ) async throws -> AutomaticTranscriber {
         // Downloads Apple's models now if they're missing, rather than in the middle of the call.
         for language in CallLanguage.automatic { _ = try await recognize([], as: language) }
-        let new = AutomaticTranscriber(whisper: whisper, detected: detected, onUpdate: onUpdate)
+        let new = AutomaticTranscriber(whisper: whisper, detected: detected, expected: expected, onUpdate: onUpdate)
         await new.preview.begin()
         return new
     }
 
     private init(
-        whisper: LazyWhisper?, detected: DetectedLanguage, onUpdate: @escaping @Sendable (TranscriptUpdate) -> Void
+        whisper: LazyWhisper?, detected: DetectedLanguage, expected: CallLanguage?, onUpdate: @escaping @Sendable (TranscriptUpdate) -> Void
     ) {
         preview = LivePreview(onUpdate: onUpdate)
         worker = Task { [feed, preview] in
@@ -48,8 +44,9 @@ final class AutomaticTranscriber: Transcriber {
             var gaps = RecognitionGaps()
 
             func settle(_ attempt: Attempt, as guess: CallLanguage, whisperText: Task<String, any Error>? = nil) async {
-                // Don't lose words to a wrong guess: if that engine heard nothing, take the other's.
-                let language = attempt.heardNothing(in: guess) && !attempt.heardNothing(in: guess.other) ? guess.other : guess
+                let language = CallLanguageDetector.checked(
+                    guess, english: .init(attempt.english), hebrew: .init(attempt.hebrew),
+                    expectsEnglish: expected == .english && detector.current != .hebrew && detected.value != .hebrew)
                 var engineFailed = attempt.engineFailed
                 var text = language == .english ? attempt.english.text : attempt.hebrew.text
                 if language == .hebrew, let whisper {
@@ -92,8 +89,9 @@ final class AutomaticTranscriber: Transcriber {
                 let before = detector.current
                 let language = detector.decide(
                     english: .init(attempt.english), hebrew: .init(attempt.hebrew), hint: detected.value)
+                // Also when it is the same as before: the other side may have spoken another one since.
+                if let now = detector.current, !attempt.english.text.isEmpty || !attempt.hebrew.text.isEmpty { detected.report(now) }
                 if let now = detector.current, now != before {
-                    detected.report(now)
                     if now == .english { await preview.begin() } else { preview.stop() }
                 }
                 if language != .hebrew { early?.cancel() }
@@ -131,10 +129,6 @@ final class AutomaticTranscriber: Transcriber {
         try await engine.finish()
         return heard.all
     }
-}
-
-private extension CallLanguage {
-    var other: CallLanguage { self == .english ? .hebrew : .english }
 }
 
 private final class Collector: @unchecked Sendable {

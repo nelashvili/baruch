@@ -60,6 +60,30 @@ struct CallLanguageDetectorTests {
         #expect(CallLanguageDetector.guess(english: .init(words: 1, confidence: 0.9), hebrew: .init(words: 1, confidence: 0.85)) == .english)
     }
 
+    @Test func hebrewFullOfEnglishTermsStaysHebrew() {
+        #expect(CallLanguageDetector.checked(.hebrew, english: .init(words: 10, confidence: 0.55), hebrew: .init(words: 9, confidence: 0.24)) == .hebrew)
+        #expect(CallLanguageDetector.checked(.hebrew, english: .init(words: 4, confidence: 0.62), hebrew: .init(words: 8, confidence: 0.28)) == .hebrew)
+        // It could also be a strong accent, when English is expected.
+        #expect(CallLanguageDetector.checked(.hebrew, english: .init(words: 10, confidence: 0.55), hebrew: .init(words: 9, confidence: 0.24), expectsEnglish: true) == .english)
+        #expect(CallLanguageDetector.checked(.hebrew, english: .init(words: 10, confidence: 0.55), hebrew: .init(words: 9, confidence: 0.5), expectsEnglish: true) == .hebrew)
+        // Unless the English is clear, or there is nothing else.
+        #expect(CallLanguageDetector.checked(.hebrew, english: .init(words: 2, confidence: 0.95), hebrew: .init(words: 2, confidence: 0.2)) == .english)
+        #expect(CallLanguageDetector.checked(.hebrew, english: .init(words: 2, confidence: 0.5), hebrew: nothing) == .english)
+        #expect(CallLanguageDetector.checked(.english, english: nothing, hebrew: .init(words: 3, confidence: 0.5)) == .hebrew)
+    }
+
+    @Test func everyChangeOfSpeakerIsReportedOnce() {
+        let heard = Reports()
+        let detected = DetectedLanguage { heard.add($0) }
+        for language in [CallLanguage.english, .english, .hebrew, .english] { detected.report(language) }
+        #expect(heard.all == [.english, .hebrew, .english])
+    }
+
+    private final class Reports: @unchecked Sendable {
+        private(set) var all: [CallLanguage] = []
+        func add(_ language: CallLanguage) { all.append(language) }
+    }
+
     @Test func punctuationAloneIsNotEvidence() {
         let heard = Heard(pieces: [.init(text: ",", confidence: 0.9), .init(text: " .", confidence: 0.9)], isFinal: true)
         #expect(Evidence(heard) == nothing)

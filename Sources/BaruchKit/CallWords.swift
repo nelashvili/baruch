@@ -21,7 +21,7 @@ extension NotesLanguage {
     }
 }
 
-/// The words around a call's notes in a file, a message or an email. They are in the call's language, which need not be the
+/// The words around a call's notes in a file, a message or an email. They are in the language of the notes, which need not be the
 /// interface's, so they aren't among its strings.
 struct CallWords {
     let summary, liveSummary, decisions, actionItems, transcript, with, me, them, inTheRoom, notEnough, noDecisions, noActionItems, lookedUp, files: String

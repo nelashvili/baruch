@@ -70,7 +70,9 @@ To test with a sample transcript, run `swift run notes-demo transcript.txt --pro
 
 ## Languages
 
-English and Hebrew, both transcribed on your Mac. Apple's built-in engine is the default. After installing, Baruch asks whether you want a better Hebrew model:
+English and Hebrew, both transcribed on your Mac. Baruch recognizes which one is spoken, also when it changes during a call. The language you pick is what the notes are written in: with **Hebrew** or **English** always that one, and with **Automatic** the one most of the call is in. Suggested answers and questions are always in the language being spoken, since you say them aloud.
+
+Apple's built-in engine is the default. After installing, Baruch asks whether you want a better Hebrew model:
 
 ```sh
 brew install whisper-cpp   # then click "Download Hebrew model" (1.6 GB)

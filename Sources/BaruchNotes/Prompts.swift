@@ -35,8 +35,8 @@ enum Prompts {
         speech recognition got wrong. The transcript doesn't say which of them is speaking, so credit something to a \
         person only when the words make clear who it was. Someone listed may not have joined.
 
-        Write in \(language.name)\(language == .english ? "" : ", keeping names and technical terms as they were said"). \
-        Use plain text without Markdown.
+        Write in \(language.name)\(language == .english ? "" : ", keeping names and technical terms as they were said"), \
+        even when the call is in another language. Use plain text without Markdown.
         """
     }
 
@@ -59,7 +59,7 @@ enum Prompts {
 
     // MARK: Live notes
 
-    static func notesInstructions(_ language: NotesLanguage, microphoneOnly: Bool) -> String {
+    static func notesInstructions(_ language: NotesLanguage, spoken: NotesLanguage, microphoneOnly: Bool) -> String {
         """
         \(common(language, microphoneOnly))
 
@@ -69,11 +69,12 @@ enum Prompts {
         fine. As the call goes on, merge older points and drop small details. Leave out anything already listed \
         under decisions. Only include what was said.
         - decisions: every decision so far, one short sentence each. Keep the earlier ones word for word unless the \
-        call changed them. \(decisionRule) Leave it empty if there are none.
+        call changed them or they are in another language than yours. \(decisionRule) Leave it empty if there are none.
         - followUps: 2 or 3 questions the user could ask next, most useful first, worded so they can say them aloud. \
         Each is one question of at most 15 words, without a lead-in. Ask about what matters for where the call is \
         going and is still unclear, such as a missing owner, date, reason or number. Don't ask what was already \
-        asked or answered, or what the user is the one to know. Drop earlier ones that are dealt with.
+        asked or answered, or what the user is the one to know. Drop earlier ones that are dealt with.\
+        \(spoken == language ? "" : " Write these questions in \(spoken.name), which is spoken on the call, and everything else in \(language.name).")
         """
     }
 
@@ -160,7 +161,7 @@ enum Prompts {
         deals with that. If Me said something wrong that matters, it puts it right.
         - Follow the choices that were made. If Me chose one option, or Them set a number or ruled something out, drop or \
         change the hints that no longer fit, and work with the new facts.
-        - Otherwise keep hints word for word, since the user may be reading them.
+        - Otherwise keep hints word for word, since the user may be reading them, unless they are in another language than yours.
         - Facts about the user or their work may come only from the background or the transcript.
         - If the conversation has clearly left the question for another topic, reply with exactly \(done). A question \
         about a part of it is still the same topic.
@@ -245,10 +246,10 @@ enum Prompts {
           - task: one short sentence starting with a verb.
           - owner: the person's name if it was said, otherwise "\(language == .hebrew ? "אני" : "Me")" for the user \
         or "\(language == .hebrew ? "הם" : "Them")" for the other side. null if it isn't clear who does it.
-          - due: the date or time in the words used on the call, such as "\(language == .hebrew ? "עד יום חמישי" : "by Thursday")"\(language == .english || language == .hebrew ? "" : " in \(language.name)"). \
+          - due: the date or time as it was said on the call, such as "\(language == .hebrew ? "עד יום חמישי" : "by Thursday")", in \(language.name). \
         null if none was said. Never work one out.
         - corrections: words that speech recognition clearly got wrong in the transcript. heard: the 1 to 4 wrong words exactly \
-        as written there; meant: what was really said. Only when the rest of the call or the background leaves no doubt, \
+        as written there; meant: what was really said, in the language it was said in, never translated. Only when the rest of the call or the background leaves no doubt, \
         as when the right term is used elsewhere. Each is replaced everywhere in the transcript, so leave out words that are right in \
         other places. Never correct grammar, style, filler words, or a fact someone got wrong.
         Empty lists are normal. Many calls have no decisions or action items, so don't stretch a remark into one.

@@ -90,17 +90,21 @@ public final class TranscriptionEngine: Sendable {
     private let choice: LanguageChoice
     private let whisper: LazyWhisper?
     private let detected: DetectedLanguage
+    private let expected: CallLanguage?
     private let modelName: String?
 
+    /// `expected` is what will probably be spoken in an automatic call: its engine is made ready, and unclear speech may count as it.
     /// `onLanguage` is called when an automatic call's language becomes known, and again if it changes.
     public init(
-        choice: LanguageChoice, onLanguage: @escaping @Sendable (CallLanguage) -> Void = { _ in }
+        choice: LanguageChoice, expected: CallLanguage? = nil, onLanguage: @escaping @Sendable (CallLanguage) -> Void = { _ in }
     ) async throws {
         self.choice = choice
+        self.expected = expected
         detected = DetectedLanguage(onChange: onLanguage)
         modelName = nil
         whisper = [.automatic, .hebrew].contains(choice) && HebrewModel.isReady ? LazyWhisper(language: "he", model: HebrewModel.fileURL) : nil
-        // An automatic call may never need Whisper, so it only takes the memory once someone speaks Hebrew.
+        // An automatic call may never need Whisper, so unless Hebrew is expected it only takes the memory once someone speaks it.
+        if choice == .automatic, expected == .hebrew, let whisper { Task { _ = try? await whisper.server() } }
         guard choice == .hebrew, let whisper else { return }
         _ = try await withTaskCancellationHandler { try await whisper.server() } onCancel: { whisper.stop() }
     }
@@ -113,6 +117,7 @@ public final class TranscriptionEngine: Sendable {
     package init(language: CallLanguage, whisperModel: URL) async throws {
         choice = language == .english ? .english : .hebrew
         detected = DetectedLanguage { _ in }
+        expected = nil
         modelName = whisperModel.lastPathComponent
         whisper = LazyWhisper(language: language == .english ? "en" : "he", model: whisperModel)
         _ = try await whisper?.server()
@@ -128,7 +133,7 @@ public final class TranscriptionEngine: Sendable {
         onUpdate: @escaping @Sendable (TranscriptUpdate) -> Void
     ) async throws -> any Transcriber {
         guard let language = choice.fixed else {
-            return try await AutomaticTranscriber.start(whisper: whisper, detected: detected, onUpdate: onUpdate)
+            return try await AutomaticTranscriber.start(whisper: whisper, detected: detected, expected: expected, onUpdate: onUpdate)
         }
         if let whisper {
             return WhisperTranscriber(server: try await whisper.server(), language: language, onUpdate: onUpdate)

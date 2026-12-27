@@ -26,7 +26,7 @@ enum AutomatedRun {
               let microphone = options.string(forKey: "test-mic") else { return }
         session.appID = app
         session.usesOnlyMicrophone = app == "microphone"
-        session.language = CallLanguage(rawValue: options.string(forKey: "test-language") ?? "") ?? .english
+        session.languageChoice = LanguageChoice(rawValue: options.string(forKey: "test-language") ?? "") ?? .automatic
         session.usesMicrophone = false
         session.myVoiceFile = options.string(forKey: "test-my-voice").map { URL(fileURLWithPath: $0) }
         session.takesNotes = options.bool(forKey: "test-notes")
@@ -64,7 +64,7 @@ enum AutomatedRun {
             while session.isWritingFinalNotes { await pause() }
             await pause()
         }
-        let notes = session.finalNotes.map { "\n\n" + $0.markdown(title: "Final notes", date: Date(), language: session.language == .hebrew ? .hebrew : .english) } ?? ""
+        let notes = session.finalNotes.map { "\n\n" + $0.markdown(title: "Final notes", date: Date(), language: session.notesLanguage) } ?? ""
         let problem = session.notesProblem.map { "\nNOTES PROBLEM: \($0)" } ?? ""
         let result = session.plainText + warnings.map { "\nWARNING: \($0)" }.joined() + notes + problem + (session.error.map { "\nERROR: \($0)" } ?? "") + "\n"
         try? result.write(toFile: output, atomically: true, encoding: .utf8)

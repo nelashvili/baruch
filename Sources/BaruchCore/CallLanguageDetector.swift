@@ -33,6 +33,17 @@ struct CallLanguageDetector {
         english.confidence > max(hebrew.confidence, 0.75) ? .english : .hebrew
     }
 
+    /// Keeps words from getting lost to a wrong guess: if that language's engine heard nothing, it is the other one.
+    /// Hebrew full of English terms can leave Apple's Hebrew engine lost, while the English one writes gibberish it is
+    /// only half sure of. So unless no Hebrew was heard at all, English has to be clear. A strong accent sounds the same,
+    /// so that doesn't go for a call expected to be in English, until someone speaks Hebrew.
+    static func checked(_ guess: CallLanguage, english: Evidence, hebrew: Evidence, expectsEnglish: Bool = false) -> CallLanguage {
+        func heardNothing(_ evidence: Evidence) -> Bool { evidence.words == 0 || evidence.confidence < 0.3 }
+        if guess == .english { return heardNothing(english) && !heardNothing(hebrew) ? .hebrew : .english }
+        guard heardNothing(hebrew), !heardNothing(english) else { return .hebrew }
+        return hebrew.words == 0 || expectsEnglish ? .english : Self.guess(english: english, hebrew: hebrew)
+    }
+
     /// The language of a clip, or nil while it's too early to tell. `hint` is the other side's language.
     mutating func decide(english: Evidence, hebrew: Evidence, hint: CallLanguage? = nil) -> CallLanguage? {
         let better: CallLanguage = english.confidence > hebrew.confidence ? .english : .hebrew

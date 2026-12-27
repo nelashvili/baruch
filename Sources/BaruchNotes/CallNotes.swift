@@ -5,7 +5,10 @@ import Observation
 @MainActor @Observable
 public final class CallNotes {
     public struct Configuration: Sendable {
+        /// What the notes are written in.
         public var language: NotesLanguage
+        /// What the call is in, for everything the user may say aloud. Nil when it is the language of the notes.
+        public var spokenLanguage: NotesLanguage?
         /// Anything the user wants Claude to know before the call.
         public var background: String
         /// Helps tell questions for the user from questions for someone else on the call.
@@ -75,12 +78,28 @@ public final class CallNotes {
 
     private let assistant: any Assistant
     private var configuration: Configuration
-    /// Follows the language spoken, which can change during the call.
+    /// What the notes are written in. It may differ from what is spoken, and can change during the call.
     public var language: NotesLanguage {
         get { configuration.language }
         set { configuration.language = newValue }
     }
+    /// What answers, hints and questions to ask are written in, since the user says them aloud.
+    public var spokenLanguage: NotesLanguage {
+        get { configuration.spokenLanguage ?? configuration.language }
+        set {
+            let changed = newValue != spokenLanguage
+            configuration.spokenLanguage = newValue
+            if changed, timer != nil { getReady() }
+        }
+    }
     private var lines: [TranscriptLine] = []
+
+    /// The language of these words, for looking for questions in them and answering in kind. The other side may have
+    /// spoken another one since.
+    private func spoken(in text: String) -> NotesLanguage {
+        if text.contains(/[א-ת]/) { return .hebrew }
+        return spokenLanguage == .hebrew && text.contains(/[A-Za-z]/) ? .english : spokenLanguage
+    }
 
     /// Says who said which lines, as Baruch works it out during the call.
     public func name(_ names: [UUID: String]) {
@@ -142,8 +161,8 @@ public final class CallNotes {
 
     private func getReady() {
         guard configuration.keepsClaudeReady, !isOver else { return }
-        if answersAutomatically { assistant.prepare(.init(instructions: Prompts.answerInstructions(configuration.language, microphoneOnly: configuration.microphoneOnly), prompt: "")) }
-        if followed != nil { assistant.prepare(.init(instructions: Prompts.hintsInstructions(configuration.language, microphoneOnly: configuration.microphoneOnly), prompt: "")) }
+        if answersAutomatically { assistant.prepare(.init(instructions: Prompts.answerInstructions(spokenLanguage, microphoneOnly: configuration.microphoneOnly), prompt: "")) }
+        if followed != nil { assistant.prepare(.init(instructions: Prompts.hintsInstructions(spokenLanguage, microphoneOnly: configuration.microphoneOnly), prompt: "")) }
     }
 
     /// Adds a finished line. Lines may arrive slightly out of order. A line that may be the user's own gets no answer by
@@ -164,7 +183,7 @@ public final class CallNotes {
             followed?.newWords += line.text.split(separator: " ").count
             followTalk()
         }
-        lookups.heard(line, language: configuration.language, userName: configuration.userName, isLate: isLate(line))
+        lookups.heard(line, language: spoken(in: line.text), userName: configuration.userName, isLate: isLate(line))
     }
 
     /// The talk has moved on since.
@@ -237,7 +256,7 @@ public final class CallNotes {
         let context = lines[..<start].suffix(4)
         let slide = slideIsInNotes ? nil : self.slide
         let request = AssistantRequest(
-            instructions: Prompts.notesInstructions(configuration.language, microphoneOnly: configuration.microphoneOnly),
+            instructions: Prompts.notesInstructions(configuration.language, spoken: spokenLanguage, microphoneOnly: configuration.microphoneOnly),
             prompt: Prompts.notesPrompt(background: configuration.background, userName: configuration.userName,
                                         participants: configuration.participants, previous: notes,
                                         context: Array(context), new: new, slide: slide),
@@ -340,13 +359,13 @@ public final class CallNotes {
 
     private func heardThem(_ line: TranscriptLine) {
         if isLate(line) { return }
-        let question = QuestionDetector.question(in: line.text, language: configuration.language, userName: configuration.userName)
+        let question = QuestionDetector.question(in: line.text, language: spoken(in: line.text), userName: configuration.userName)
         if var latest, !latest.meSpoke, latest.runsInto(line), ContinuousClock.now - latest.began < .seconds(15),
            latest.wasSkipped ? question == nil && latest.isMidSentence : question != nil || latest.isMidSentence {
             // The question goes on, so answer all of it. An answer already on screen stays until the new one is whole.
             latest.heard += " " + line.text
             latest.lastLine = line
-            latest.answer.question = QuestionDetector.question(in: latest.heard, language: configuration.language,
+            latest.answer.question = QuestionDetector.question(in: latest.heard, language: spoken(in: latest.heard),
                                                                userName: configuration.userName) ?? latest.heard
             latest.answer.askedAt = Date()
             run(latest)
@@ -398,7 +417,7 @@ public final class CallNotes {
         var entry = start
         let id = entry.id
         let request = AssistantRequest(
-            instructions: Prompts.answerInstructions(configuration.language, microphoneOnly: configuration.microphoneOnly),
+            instructions: Prompts.answerInstructions(spoken(in: entry.question ?? ""), microphoneOnly: configuration.microphoneOnly),
             prompt: Prompts.answerPrompt(background: configuration.background, notes: notes, recent: recentLines(),
                                          slide: slide, question: entry.question, userName: configuration.userName,
                                          participants: configuration.participants,
@@ -526,7 +545,7 @@ public final class CallNotes {
         followed?.newWords = 0
         let asked = Date()
         let reply = try await assistant.run(AssistantRequest(
-            instructions: Prompts.hintsInstructions(configuration.language, microphoneOnly: configuration.microphoneOnly),
+            instructions: Prompts.hintsInstructions(spoken(in: answer.question ?? ""), microphoneOnly: configuration.microphoneOnly),
             prompt: Prompts.hintsPrompt(background: configuration.background, notes: notes, recent: recentLines(), slide: slide,
                                         question: answer.question, userName: configuration.userName,
                                         participants: configuration.participants, hints: answer.text, found: found, files: fileText(for: answer.question)),
