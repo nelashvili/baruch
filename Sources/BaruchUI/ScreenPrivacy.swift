@@ -16,7 +16,10 @@ import SwiftUI
         set { withMutation(keyPath: \.isShown) { WindowPlace.defaults.set(newValue, forKey: Self.key) }; apply() }
     }
 
-    @ObservationIgnored private var watch: (any NSObjectProtocol)?
+    /// For an app that shows `SettingsView`: then the "…" menus open that instead. It has to be the app's `Settings` scene.
+    public var isInSettings = false
+
+    private var watch: (any NSObjectProtocol)?
 
     /// From now on, for every window of this app: also dialogs, menus and tips, which can hold words from the call.
     public func start() {
@@ -39,25 +42,16 @@ import SwiftUI
     }
 }
 
-/// The choice in the window's own menu, for an app without a menu bar.
+/// The choice in the window's own menu, or the way to it in an app with settings.
 struct ScreenPrivacyToggle: View {
     @Bindable private var privacy = ScreenPrivacy.shared
 
     var body: some View {
-        if privacy.isStarted {
+        if privacy.isInSettings {
             Divider()
-            Toggle("Show in Screen Sharing and Screenshots", isOn: $privacy.isShown)
-        }
-    }
-}
-
-/// The choice in the Window menu.
-public struct ScreenPrivacyCommands: Commands {
-    @Bindable private var privacy = ScreenPrivacy.shared
-    public init() {}
-
-    public var body: some Commands {
-        CommandGroup(after: .windowArrangement) {
+            SettingsLink { Text("Settings…") }
+        } else if privacy.isStarted {
+            Divider()
             Toggle("Show in Screen Sharing and Screenshots", isOn: $privacy.isShown)
         }
     }

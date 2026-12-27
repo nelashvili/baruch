@@ -129,7 +129,7 @@ struct PillSwitchStyle: ToggleStyle {
             HStack(spacing: 8) {
                 configuration.label.font(.system(size: 12)).foregroundStyle(Theme.muted)
                 Spacer(minLength: 0)
-                Capsule().fill(on ? Theme.brand : Theme.fill)
+                Capsule(style: .circular).fill(on ? Theme.brand : Theme.fill)
                     .strokeBorder(on ? .clear : Theme.muted)
                     .overlay(alignment: on ? .trailing : .leading) { Circle().fill(on ? .white : Theme.muted).padding(3) }
                     .frame(width: 28, height: 16)

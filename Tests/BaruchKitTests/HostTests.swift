@@ -1,6 +1,6 @@
 @testable import BaruchCore
 import BaruchNotes
-import BaruchUI
+@testable import BaruchUI
 import Foundation
 import Synchronization
 import Testing
@@ -184,6 +184,80 @@ struct HostTests {
         #expect(assistant.prompts.withLock { $0.last?.contains("6.4") } == false)
         session.notes?.lookups.lookUpNow()
         #expect(session.notes?.lookups.isLooking == false)  // Over with the call.
+    }
+
+    @Test func whatIsSwitchedDuringACallIsForThatCallOnly() async {
+        let model = make(FakeStore(), assistant: HostAssistant { _ in AsyncThrowingStream { $0.finish() } }), session = model.session
+        let before = model.setup, keys = [CallSession.lookupsKey, CallSession.webKey, CallSession.proactiveKey]
+        let stored = keys.map { HostSettings.defaults.object(forKey: $0) as? Bool }
+        session.takesNotes = false
+        session.beginCall()
+        let usual = [session.looksThingsUp, session.searchesWeb, session.answersAutomatically]
+        model.liveActions.setLooksThingsUp?(!usual[0])
+        model.liveActions.setSearchesWeb?(!usual[1])
+        model.liveActions.setSearchesWeb?(!usual[1])
+        model.liveActions.answerAutomatically(!usual[2])
+        #expect([session.looksThingsUp, session.searchesWeb, session.answersAutomatically] == usual.map { !$0 })
+        #expect(model.setup == before && keys.map { HostSettings.defaults.object(forKey: $0) as? Bool } == stored)
+        await model.stop()
+        #expect([session.looksThingsUp, session.searchesWeb, session.answersAutomatically] == usual)
+        model.liveActions.answerAutomatically(!usual[2])  // From a menu that was still open.
+        #expect(session.answersAutomatically == usual[2])
+
+        // In the settings it is for good, also when it was switched in the call before. No waiting here: other tests read these.
+        session.beginCall()
+        model.liveActions.answerAutomatically(!usual[2])
+        model.setup.isProactive = !usual[2]
+        #expect(HostSettings.defaults.object(forKey: CallSession.proactiveKey) as? Bool == !usual[2])
+        for (key, value) in zip(keys, stored) { HostSettings.defaults.set(value, forKey: key) }
+        await model.stop()
+        #expect(session.answersAutomatically == !usual[2])
+    }
+
+    /// Its briefing never ends by itself.
+    private final class SlowReader: Assistant {
+        let briefings = Mutex((begun: 0, cancelled: 0))
+        var lookups: Set<LookupKind> { [] }
+        var canLookUp: Bool { true }
+        func account() async throws -> BaruchNotes.ClaudeAccount { try await HostAssistant { _ in AsyncThrowingStream { $0.finish() } }.account() }
+        func prepare(_ request: AssistantRequest) {}
+        func stopWaiting() {}
+        func lookUpTools(timeout: Duration) async throws -> ClaudeCLI.LookUp {
+            briefings.withLock { $0.begun += 1 }
+            do { try await Task.sleep(for: .seconds(60)) } catch {
+                briefings.withLock { $0.cancelled += 1 }
+                throw error
+            }
+            throw ClaudeError.notInstalled
+        }
+        func stream(_ request: AssistantRequest) -> AsyncThrowingStream<AssistantPart, any Error> { AsyncThrowingStream { $0.finish() } }
+    }
+
+    @Test(arguments: [true, false]) func aBriefingStopsWhenItIsTurnedOffDuringTheCall(lookups: Bool) async {
+        let assistant = SlowReader(), library = CallLibrary(store: FakeStore()) { assistant }
+        let session = CallSession(library: library), model = AppModel(session: session, library: library)
+        (session.writesBriefing, session.looksThingsUp, session.answersAutomatically) = (true, true, true)
+        session.beginCall()
+        #expect(await eventually { assistant.briefings.withLock { $0.begun } == 1 })
+        model.liveActions.setSearchesWeb?(false)  // Says nothing about the briefing.
+        try? await Task.sleep(for: .milliseconds(100))  // A cancelled one takes a moment to tell.
+        #expect(assistant.briefings.withLock { $0.cancelled } == 0)
+        if lookups { model.liveActions.setLooksThingsUp?(false) } else { model.liveActions.answerAutomatically(false) }
+        #expect(await eventually { assistant.briefings.withLock { $0.cancelled } == 1 })
+        #expect(session.briefing == nil)
+        await model.stop()
+    }
+
+    @Test func aBriefingNeedsProactiveModeAndLookups() {
+        let session = make(FakeStore(), assistant: HostAssistant { _ in AsyncThrowingStream { $0.finish() } }).session
+        (session.writesBriefing, session.looksThingsUp, session.answersAutomatically) = (true, true, true)
+        #expect(session.wantsBriefing)
+        session.answersAutomatically = false
+        #expect(!session.wantsBriefing)
+        (session.looksThingsUp, session.answersAutomatically) = (false, true)
+        #expect(!session.wantsBriefing)
+        (session.writesBriefing, session.looksThingsUp) = (false, true)
+        #expect(!session.wantsBriefing)
     }
 
     @Test func aHostsAssistantOffersNoLookups() async {

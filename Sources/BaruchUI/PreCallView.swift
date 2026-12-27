@@ -22,6 +22,8 @@ public struct PreCallView: View {
     @Binding var setup: CallSetup
     let actions: PreCallActions
     @State private var showsDetails: Bool
+    /// Only once a host filled them in: the user can write names in the background. Stays while they are edited, also when empty.
+    @State private var showsParticipants: Bool
     @State private var isOnCredit = false
     @State private var isPicking = false
     @Environment(\.layoutDirection) private var layoutDirection
@@ -29,6 +31,7 @@ public struct PreCallView: View {
     public init(_ model: PreCall, setup: Binding<CallSetup>, actions: PreCallActions) {
         (self.model, self._setup, self.actions) = (model, setup, actions)
         let filled = setup.wrappedValue
+        self._showsParticipants = State(initialValue: !filled.participants.isEmpty)
         self._showsDetails = State(initialValue: !filled.participants.isEmpty || !filled.background.isEmpty)
     }
 
@@ -38,7 +41,10 @@ public struct PreCallView: View {
                 header.padding(.bottom, 4)
                 ForEach(problems, id: \.self) { ProblemBanner($0, onFix: actions.fix, onMicrophoneOnly: canStartMicrophoneOnly ? actions.startMicrophoneOnly : nil) }
                 form
-                startButton
+                VStack(spacing: 10) {
+                    startButton
+                    sourceMenu
+                }
                 if Brand.current.name != Self.ownName { credit }
             }
             .frame(maxWidth: 480)
@@ -55,15 +61,11 @@ public struct PreCallView: View {
     private var header: some View {
         VStack(spacing: 0) {
             MarkTile()
-            Text("Take notes on a call")
+            Text("Leave the notes to me")
                 .font(.system(size: 22, weight: .semibold)).tracking(-0.4)
                 .foregroundStyle(Theme.text)
                 .accessibilityAddTraits(.isHeader)
                 .padding(.top, 14)
-            Text("\(Brand.current.name) listens from your Mac. Nothing joins the meeting.")
-                .font(.system(size: 13)).foregroundStyle(Theme.muted)
-                .multilineTextAlignment(.center)
-                .padding(.top, 4)
         }
     }
 
@@ -87,8 +89,6 @@ public struct PreCallView: View {
 
     private var form: some View {
         VStack(alignment: .leading, spacing: 0) {
-            appRow
-            Divider().overlay(Theme.border)
             if let windows = selectedApp?.windows, !windows.isEmpty {
                 row("Window") {
                     Picker("Window", selection: $setup.windowID) {
@@ -118,15 +118,6 @@ public struct PreCallView: View {
                     .padding(.horizontal, 16).padding(.bottom, 10)
             }
             Divider().overlay(Theme.border)
-            if !model.lookupPlaces.isEmpty {
-                switchRow("Look things up", detail: model.lookupPlaces.accounts ? "In your calendar, email, chat, files and past calls, during the call, also without a question. Read-only." : "During the call, when someone needs a fact.",
-                          isOn: $setup.looksThingsUp)
-                Divider().overlay(Theme.border)
-                if setup.looksThingsUp, model.lookupPlaces.web {
-                    switchRow("Search the web too", detail: "What to search for goes to a search service.", isOn: $setup.searchesWeb)
-                    Divider().overlay(Theme.border)
-                }
-            }
             row("Language") {
                 if setup.language == .hebrew && !model.hebrewModelReady {
                     Button("Improve Hebrew…", action: actions.improveHebrew)
@@ -141,7 +132,7 @@ public struct PreCallView: View {
             }
             Divider().overlay(Theme.border)
             Button { showsDetails.toggle() } label: {
-                row("Who's on it, and background") {
+                row("Your name and background") {
                     Image(systemName: "chevron.forward").font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.muted)
                         .rotationEffect(.degrees(showsDetails ? (layoutDirection == .leftToRight ? 90 : -90) : 0)).accessibilityHidden(true)
                 }
@@ -149,13 +140,15 @@ public struct PreCallView: View {
             }
             .buttonStyle(.plain)
             .help("Optional. Helps \(Brand.current.name) suggest better answers.")
-            .accessibilityLabel("Who's on it, and background").accessibilityValue(showsDetails ? "Expanded" : "Collapsed")
+            .accessibilityLabel("Your name and background").accessibilityValue(showsDetails ? "Expanded" : "Collapsed")
             if showsDetails {
                 Divider().overlay(Theme.border)
                 row("Your name") { field("Your name", prompt: "So \(Brand.current.name) knows when they ask you", text: $setup.userName) }
                 Divider().overlay(Theme.border)
-                row("Also on the call") { field("Also on the call", prompt: "Names, separated by commas", text: $setup.participants) }
-                Divider().overlay(Theme.border)
+                if showsParticipants {
+                    row("Also on the call") { field("Also on the call", prompt: "Names, separated by commas", text: $setup.participants) }
+                    Divider().overlay(Theme.border)
+                }
                 background
             }
             if let files = actions.files {
@@ -175,6 +168,7 @@ public struct PreCallView: View {
         .disabled(model.isStarting)
         // A host can fill these in once the form is up.
         .onChange(of: setup.participants.isEmpty && setup.background.isEmpty) { if !$1 { showsDetails = true } }
+        .onChange(of: setup.participants.isEmpty) { if !$1 { showsParticipants = true } }
     }
 
     private var assistantDetail: Text {
@@ -182,54 +176,20 @@ public struct PreCallView: View {
         return Text("\(setup.provider.label) gets the live transcript.")
     }
 
-    private var appRow: some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text("Meeting app").font(.system(size: 13)).foregroundStyle(Theme.text)
-                Text(appReason).font(.system(size: 11)).foregroundStyle(Theme.muted)
-            }
-            .fixedSize(horizontal: false, vertical: true)
-            .accessibilityHidden(true)
-            Spacer(minLength: 0)
-            Menu {
-                Picker("Meeting app", selection: source) {
-                    Text("Automatic").tag(Source.automatic)
-                    Label("Microphone only", systemImage: "mic").labelStyle(.titleAndIcon).tag(Source.microphone)
-                    Divider()
-                    ForEach(model.apps) { app in
-                        Label { Text(app.name) } icon: { app.icon.map { Image(nsImage: $0.resized(to: 16)) } }
-                            .labelStyle(.titleAndIcon)
-                            .tag(Source.app(app.id))
-                    }
-                }
-                .pickerStyle(.inline).labelsHidden()
-                Divider()
-                Button("Refresh This List", action: actions.refreshApps)
-            } label: {
-                Label { Text(sourceName) } icon: {
-                    if setup.microphoneOnly { Image(systemName: "mic") } else { selectedApp?.icon.map { Image(nsImage: $0.resized(to: 16)) } }
-                }
-                    .labelStyle(.titleAndIcon)
-            }
-            .fixedSize()
-            .accessibilityLabel("Meeting app").accessibilityValue(Text(verbatim: "\(sourceName). \(appReason)"))
-        }
-        .padding(.horizontal, 16).padding(.vertical, 8)
-        .frame(minHeight: 46)
-    }
-
     private var sourceName: String {
-        setup.microphoneOnly ? String(localized: "Microphone only") : selectedApp?.name ?? String(localized: "Automatic")
+        if setup.microphoneOnly { return String(localized: "Microphone only") }
+        return selectedApp?.name ?? (setup.appID == nil ? String(localized: "Automatic") : String(localized: "Your choice"))
     }
 
     private var appReason: String {
         if setup.microphoneOnly { return String(localized: "People in this room") }
-        if setup.appID != nil, selectedApp != nil { return String(localized: "Your choice") }
+        if model.problems.contains(.screenRecordingPermission) { return String(localized: "Needs the permission above") }
+        if setup.appID != nil { return selectedApp == nil ? String(localized: "No open window found") : String(localized: "Your choice") }
         return switch selectedApp == nil ? nil : model.automaticApp?.reason {
-        case .microphone: String(localized: "Using the microphone now")
+        case .microphone: String(localized: "Using the mic now")
         case .sound: String(localized: "Playing sound now")
-        case .lastTime: String(localized: "Used last time")
-        case nil: String(localized: "Found when the call starts")
+        case .lastTime: String(localized: "No call heard yet")
+        case nil: String(localized: "Finds your call when it starts")
         }
     }
 
@@ -247,18 +207,6 @@ public struct PreCallView: View {
         .frame(minHeight: 46)
     }
 
-    private func switchRow(_ label: LocalizedStringKey, detail: LocalizedStringKey, isOn: Binding<Bool>) -> some View {
-        Toggle(isOn: isOn) {
-            VStack(alignment: .leading, spacing: 1) {
-                Text(label).font(.system(size: 13)).foregroundStyle(Theme.text)
-                Text(detail).font(.system(size: 11)).foregroundStyle(Theme.muted).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .toggleStyle(PillSwitchStyle())
-        .padding(.horizontal, 16).padding(.vertical, 8)
-        .frame(minHeight: 46)
-    }
-
     private var background: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Background notes").font(.system(size: 13)).foregroundStyle(Theme.text).accessibilityHidden(true)
@@ -271,7 +219,7 @@ public struct PreCallView: View {
                 .frame(height: 68)
                 .overlay(alignment: .topLeading) {
                     if setup.background.isEmpty {
-                        Text(actions.files == nil ? "What the call is about, numbers you may need…" : "What the call is about, numbers you may need, the path of a file…")
+                        Text(actions.files == nil ? "Who's on the call, what it's about, numbers you may need…" : "Who's on the call, what it's about, numbers you may need, the path of a file…")
                             .font(.system(size: 13)).foregroundStyle(Theme.muted)
                             .padding(.leading, 5)
                             .allowsHitTesting(false).accessibilityHidden(true)
@@ -310,6 +258,46 @@ public struct PreCallView: View {
         .buttonStyle(PillButtonStyle(kind: .primary, large: true))
         .keyboardShortcut(.defaultAction)
         .disabled(!canStart)
+        .accessibilityHint(Text(verbatim: "\(sourceName). \(appReason)"))
+    }
+
+    /// Which app is heard. Nearly always found by itself, so it stays out of the form, but in sight: the wrong one records nothing useful.
+    private var sourceMenu: some View {
+        Menu {
+            Picker("Meeting app", selection: source) {
+                Text("Automatic").tag(Source.automatic)
+                Label("Microphone only", systemImage: "mic").labelStyle(.titleAndIcon).tag(Source.microphone)
+                Divider()
+                ForEach(model.apps) { app in
+                    Label { Text(app.name) } icon: { app.icon.map { Image(nsImage: $0.resized(to: 16)) } }
+                        .labelStyle(.titleAndIcon)
+                        .tag(Source.app(app.id))
+                }
+            }
+            .pickerStyle(.inline).labelsHidden()
+            Divider()
+            Button("Refresh This List", action: actions.refreshApps)
+        } label: {
+            // Inside the menu, so it stays the same menu when another app is found while it is open.
+            ViewThatFits(in: .horizontal) {
+                sourceLabel(withReason: true)
+                sourceLabel(withReason: false)
+            }
+        }
+        .menuStyle(.button).menuIndicator(.hidden).buttonStyle(PillButtonStyle())
+        .disabled(model.isStarting)
+        .help("Choose the app your call is in")
+        .accessibilityLabel("Meeting app").accessibilityValue(Text(verbatim: "\(sourceName). \(appReason)"))
+    }
+
+    private func sourceLabel(withReason: Bool) -> some View {
+        Label {
+            Text("\(Text(verbatim: sourceName)) \(Text(verbatim: withReason ? "· \(appReason)" : "").foregroundStyle(Theme.muted)) \(Text(Image(systemName: "chevron.up.chevron.down")).foregroundStyle(Theme.muted))")
+                .truncationMode(.middle)
+        } icon: {
+            if setup.microphoneOnly { Image(systemName: "mic") } else { selectedApp?.icon.map { Image(nsImage: $0.resized(to: 16)) } }
+        }
+            .labelStyle(.titleAndIcon)
     }
 
     private var selectedApp: MeetingApp? { setup.microphoneOnly ? nil : model.apps.first { $0.id == setup.appID ?? model.automaticApp?.id } }

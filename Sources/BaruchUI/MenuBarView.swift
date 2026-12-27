@@ -6,12 +6,15 @@ public struct MenuBarView: View {
         var start, stop, openMain, quit: @MainActor () -> Void
         var pause, resume: (@MainActor () -> Void)?
         var open: @MainActor (PastCall.ID) -> Void
+        var settings: (@MainActor () -> Void)?
 
         /// `start` takes notes for the detected app, or opens the new-call screen when there is none.
         /// Without `pause` and `resume` there is no Pause button.
         public init(start: @escaping @MainActor () -> Void, stop: @escaping @MainActor () -> Void,
                     openMain: @escaping @MainActor () -> Void, quit: @escaping @MainActor () -> Void, open: @escaping @MainActor (PastCall.ID) -> Void,
-                    pause: (@MainActor () -> Void)? = nil, resume: (@MainActor () -> Void)? = nil) {
+                    pause: (@MainActor () -> Void)? = nil, resume: (@MainActor () -> Void)? = nil,
+                    settings: (@MainActor () -> Void)? = nil) {
+            self.settings = settings
             (self.start, self.pause, self.resume, self.stop) = (start, pause, resume, stop)
             (self.openMain, self.quit, self.open) = (openMain, quit, open)
         }
@@ -45,6 +48,7 @@ public struct MenuBarView: View {
             divider.padding(.vertical, 6)
             VStack(spacing: 0) {
                 Button { actions.openMain() } label: { Text("Open \(Brand.current.name)"); Spacer(); shortcut("⌘O") }.keyboardShortcut("o")
+                if let settings = actions.settings { Button { settings() } label: { Text("Settings…"); Spacer(); shortcut("⌘,") }.keyboardShortcut(",") }
                 Button { actions.quit() } label: { Text("Quit \(Brand.current.name)"); Spacer(); shortcut("⌘Q") }.keyboardShortcut("q")
             }
             .padding(.horizontal, 6).padding(.bottom, 6)
@@ -56,7 +60,7 @@ public struct MenuBarView: View {
     }
 
     private var divider: some View { Divider().overlay(Theme.border) }
-    private func shortcut(_ keys: String) -> some View { Text(keys).foregroundStyle(Theme.muted).accessibilityHidden(true) }
+    private func shortcut(_ keys: String) -> some View { Text(verbatim: "\u{2066}\(keys)\u{2069}").foregroundStyle(Theme.muted).accessibilityHidden(true) }
 
     private func current(_ call: LiveCall) -> some View {
         VStack(alignment: .leading, spacing: 10) {

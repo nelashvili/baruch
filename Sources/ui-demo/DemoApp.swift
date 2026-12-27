@@ -24,7 +24,7 @@ struct DemoApp: App {
         MenuBarExtra {
             MenuBarView(call: player.call, detectedApp: nil, recent: Samples.history,
                         actions: .init(start: { player.play() }, stop: { player.stop() }, openMain: {},
-                                       quit: { NSApp.terminate(nil) }, open: { _ in }, pause: { player.pause() }, resume: { player.resume() }))
+                                       quit: { NSApp.terminate(nil) }, open: { _ in }, pause: { player.pause() }, resume: { player.resume() }, settings: {}))
         } label: {
             MenuBarIcon(status: player.call?.status)
         }

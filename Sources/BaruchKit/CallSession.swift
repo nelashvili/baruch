@@ -97,9 +97,10 @@ public final class CallSession {
     /// Off in most tests, because every summary uses the Claude plan.
     package var takesNotes = true
     /// Whether questions from the other side get a suggested answer. Can be changed during the call.
-    public var answersAutomatically = true {
+    public var answersAutomatically = HostSettings.defaults.object(forKey: CallSession.proactiveKey) as? Bool ?? true {
         didSet {
             notes?.answersAutomatically = answersAutomatically
+            dropUnwantedBriefing()
             if answersAutomatically != oldValue { onAnswersSwitch() }
         }
     }
@@ -109,13 +110,20 @@ public final class CallSession {
     /// On unless the user turned it off. Set before the call; a host that gives its own background turns it off.
     public var writesBriefing = HostSettings.defaults.object(forKey: CallSession.briefingKey) as? Bool ?? true
     static let briefingKey = "briefsBeforeCall"
+    /// Nobody asks for a briefing, so it needs both choices that let Baruch look by itself.
+    var wantsBriefing: Bool { writesBriefing && looksThingsUp && answersAutomatically }
     /// Whether things are looked up during the call, read-only, by an assistant that can; and whether also on the web. Both
     /// can change during the call. `AppModel.setup` has the same choices for the user.
-    public var looksThingsUp = HostSettings.defaults.object(forKey: CallSession.lookupsKey) as? Bool ?? true { didSet { notes?.lookups.allowed = lookupKinds } }
+    public var looksThingsUp = HostSettings.defaults.object(forKey: CallSession.lookupsKey) as? Bool ?? true {
+        didSet {
+            notes?.lookups.allowed = lookupKinds
+            dropUnwantedBriefing()
+        }
+    }
     public var searchesWeb = HostSettings.defaults.object(forKey: CallSession.webKey) as? Bool ?? true { didSet { notes?.lookups.allowed = lookupKinds } }
     /// What the user gave for the call.
     package var files: [CallFile] = [] { didSet { if state != .idle { notes?.files = files } } }
-    static let lookupsKey = "looksThingsUp", webKey = "searchesWeb"
+    static let lookupsKey = "looksThingsUp", webKey = "searchesWeb", proactiveKey = "proactiveMode"
     private var lookupKinds: Set<LookupKind> { !looksThingsUp ? [] : searchesWeb ? [.accounts, .web] : [.accounts] }
     /// What was looked up for this call. It is added to what Claude knows once it is ready; answers don't wait for it.
     private(set) var briefing: String?
@@ -470,7 +478,7 @@ public final class CallSession {
                 notes = call
                 for line in lines where line.isFinal && !heldBack.contains(line.id) { note(line) }
                 call.start()
-                if writesBriefing, assistant.canLookUp { startBriefing(using: assistant, for: call, language: language) }
+                if wantsBriefing, assistant.canLookUp { startBriefing(using: assistant, for: call, language: language) }
                 // The first summary shouldn't take the whole interval.
                 try await Task.sleep(for: .seconds(45))
                 await call.updateNotes()
@@ -478,6 +486,13 @@ public final class CallSession {
                 if !Task.isCancelled { self?.setupError = error as? ClaudeError ?? .failed(error.localizedDescription) }
             }
         }
+    }
+
+    /// One still being written when the user turns this off stops reading at once, and nothing of it is used.
+    private func dropUnwantedBriefing() {
+        guard !wantsBriefing else { return }
+        briefingRun?.cancel()
+        briefingRun = nil
     }
 
     /// Runs beside the notes and answers, which work without it.

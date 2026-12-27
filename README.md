@@ -29,7 +29,7 @@ You need a Mac with Apple silicon (M1 or later) and macOS 26 or later.
 3. Open Baruch from Applications. macOS says it was downloaded from the internet: click **Open**. The app is signed and notarized by Apple.
 4. Allow the microphone, and the recording of the screen and system audio, when macOS asks. Baruch uses the second one to hear the others on the call. If you missed it, turn Baruch on in **System Settings > Privacy & Security**, then quit Baruch and open it again.
 5. For notes and answers, install one of these and log in to it: [Claude Code](https://code.claude.com/docs/en/setup), Codex CLI, Antigravity CLI or GitHub Copilot CLI. [Notes and answers](#notes-and-answers) has the details. "About this call" needs Claude Code.
-6. Pick your meeting app and language, then click **Start listening**.
+6. Click **Start listening**. Baruch finds the app your call is in; to choose another, use the menu under that button.
 
 To update, quit Baruch, download the new version and drag it onto **Applications** again, replacing the old one. Your saved calls stay.
 
@@ -48,7 +48,7 @@ You only need this to change Baruch or run the newest code. It takes macOS 26 or
 open build/Baruch.app
 ```
 
-The first time, macOS asks for permission to use the microphone and to record the screen and system audio. Pick your meeting app and language, then click **Start listening**.
+The first time, macOS asks for permission to use the microphone and to record the screen and system audio. Click **Start listening**. Baruch finds the app your call is in; to choose another, use the menu under that button.
 
 The build uses your Apple Development certificate if you have one, so macOS remembers those permissions between builds. Set `SIGN_IDENTITY` to choose another.
 
@@ -56,7 +56,7 @@ To make a signed and notarized DMG for other Macs, run `./release.sh 0.2` with t
 
 ## With only the microphone
 
-For people talking in one room, choose **Microphone only** under **Meeting app**. If you don't want to allow recording the screen and system audio, **Start with the microphone only** works without it, but on a call with headphones the others aren't heard. Listening goes on until you stop it.
+For people talking in one room, choose **Microphone only** in the menu under **Start listening**. If you don't want to allow recording the screen and system audio, **Start with the microphone only** works without it, but on a call with headphones the others aren't heard. Listening goes on until you stop it.
 
 Baruch then tells people apart by voice alone. A line is "Me" only if Baruch knows your voice (see [Who is speaking](#who-is-speaking)); the rest are "Speaker 2", a name that was said, or "Someone". If it doesn't know your voice, nothing is credited to you by voice, and answers come only when you ask for one, because the question may have been yours.
 
@@ -87,7 +87,7 @@ On ivrit.ai's [public 5-minute benchmark](https://huggingface.co/datasets/ivrit-
 
 ## Briefing before the call
 
-With Claude Code selected, Claude may spend up to a minute looking things up with the connectors you already set up in Claude Code, such as your calendar, mail, Slack or Drive: the meeting, recent threads with the people on it, related documents. It may also read files on this Mac, except folders with keys and passwords. Its short briefing helps the answers during the call. Only tools whose names show they read are allowed; anything named for sending, creating, changing or deleting is refused, and so are web search, fetching web pages, file edits and shell commands. Live answers don't use tools, so they stay fast. To turn the briefing off:
+With Claude Code selected, Claude may spend up to a minute looking things up with the connectors you already set up in Claude Code, such as your calendar, mail, Slack or Drive: the meeting, recent threads with the people on it, related documents. It may also read files on this Mac, except folders with keys and passwords. Its short briefing helps the answers during the call. Only tools whose names show they read are allowed; anything named for sending, creating, changing or deleting is refused, and so are web search, fetching web pages, file edits and shell commands. Live answers don't use tools, so they stay fast. There is no briefing when **Proactive mode** or **Look things up** is off in **Settings** (⌘,). To turn off only the briefing:
 
 ```sh
 defaults write com.elashvili.baruch briefsBeforeCall -bool false
@@ -120,12 +120,12 @@ When someone asks something, or you or anyone else says they'll check or find it
 With Claude Code, Baruch also works out what a call is about, without a question and without anything filled in, such as the plans your architect owes you, the next round with a company or the daily. Every half minute at most, when there was enough new talk, a model without tools (Sonnet) gets what was said since the last time and its own short summary of what came before. If something from before the call would help, a side agent looks for it while the call goes on, for up to 75 seconds, and a card shows up to four facts. A call without such a history shows nothing. There is no limit on how many topics a call can have; one that was looked up comes up again only if the talk needs something new about it, such as the web, or if the first try failed.
 
 - **It looks** in your accounts and files as above, in the notes of your last 20 calls, and, if **Search the web too** is on and the talk names a company or other public name, on the web. If you have to present yourself, it also looks for your CV. The transcripts of those calls are put in temporary files that only you can read, while it runs. They are removed when it ends or Baruch quits, and after a crash the next time Baruch looks for its assistant.
-- **It gets** the topic, your name, the participants you entered, what the cards already show and the notes of those earlier calls, never the transcript of this one.
+- **It gets** the topic, your name, the participants if an app that embeds Baruch gave them, what the cards already show and the notes of those earlier calls, never the transcript of this one.
 - **Accounts and the web are in one run here**, unlike for something that comes up. It can only read and search: the connectors' tools are allowed one by one, by name, and others are refused when they are called. There is one gap: a connector that was slow to start has tools Baruch couldn't list. One of those is refused too, unless a rule in your own Claude Code settings allows it and its name has no word such as send or delete. Baruch stops the run if Claude Code gives it a built-in tool it shouldn't have, such as a shell. But that an email, a file or a past call can't get something private into a search rests on its instructions (search only for the public name of the organisation, and never for anything else it read), not on a lock. It may read your accounts first, because a name heard on a call is often clear only from there. Turn **Search the web too** off, and it has no web.
 - **It costs** more than the rest: about half a dollar a topic at API list prices with many connectors, or that much of your plan's limits.
 
 
-What was found is saved with the call under **Looked up during the call**, apart from the notes, because nobody said it. It is in the saved Markdown file, but not in what you email, copy or share. Turn lookups, or only those on the web, off in the form before a call or in the **…** menu during it.
+What was found is saved with the call under **Looked up during the call**, apart from the notes, because nobody said it. It is in the saved Markdown file, but not in what you email, copy or share. Turn lookups, or only those on the web, off in **Settings** (⌘,), or for one call only in its **…** menu. The next call follows Settings again.
 
 After updating one of the programs, `Tests/lookup-lock.sh claude`, `agy` or `codex` checks the limits with the real one and made-up accounts. `Tests/lookup-lock.sh side` checks the side agent alone, also with an email that asks it to search the web for a secret.
 
@@ -169,7 +169,7 @@ Files you add are read on your Mac and kept in memory for that call only. The pa
 
 A web search sends its query to your provider and the search service it uses. For what a call is about, the side agent writes it, in a run that can also read your accounts, files and past calls: see [What the call is about](#what-the-call-is-about). Otherwise the query is written from the transcript and your background, by a model told to leave private details out. Baruch refuses these queries, and a name it would give the side agent to search for, when they have an email address, a link or a long number. It doesn't check the searches the side agent then makes, and it can't recognise every private detail, so turn **Search the web too** off for calls where that matters. Because anyone on a call can ask a question, others can set off a lookup in your accounts, and what they talk about can too. Only you see the result, unless your screen shows it.
 
-Baruch's own windows are left out of screen sharing, recordings and screenshots. Its menu bar icon still shows. This was checked on macOS 27.2 with Apple's screen capture and `screencapture`, not on macOS 26 and not in each meeting app, so try it with yours before you rely on it. A camera or someone beside you still sees the screen. To show the windows, for example to take a screenshot of Baruch, turn on **Window > Show in Screen Sharing and Screenshots**.
+Baruch's own windows are left out of screen sharing, recordings and screenshots. Its menu bar icon still shows. This was checked on macOS 27.2 with Apple's screen capture and `screencapture`, not on macOS 26 and not in each meeting app, so try it with yours before you rely on it. A camera or someone beside you still sees the screen. To show the windows, for example to take a screenshot of Baruch, turn off **Hide from screen sharing** in **Settings** (⌘,).
 
 With Codex, Baruch turns off every feature it knows to bring tools, connectors of your ChatGPT account included. Versions of Baruch before this left those connectors within Codex's reach while it read a call.
 

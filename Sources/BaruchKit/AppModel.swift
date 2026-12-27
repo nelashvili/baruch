@@ -47,14 +47,9 @@ public final class AppModel {
     public var setup: CallSetup {
         didSet {
             remember()
-            if setup.looksThingsUp != oldValue.looksThingsUp {
-                defaults.set(setup.looksThingsUp, forKey: CallSession.lookupsKey)
-                session.looksThingsUp = setup.looksThingsUp
-            }
-            if setup.searchesWeb != oldValue.searchesWeb {
-                defaults.set(setup.searchesWeb, forKey: CallSession.webKey)
-                session.searchesWeb = setup.searchesWeb
-            }
+            choose(\.looksThingsUp, \.looksThingsUp, CallSession.lookupsKey, before: oldValue)
+            choose(\.searchesWeb, \.searchesWeb, CallSession.webKey, before: oldValue)
+            choose(\.isProactive, \.answersAutomatically, CallSession.proactiveKey, before: oldValue)
             if setup.provider != oldValue.provider {
                 defaults.set(setup.provider.rawValue, forKey: "provider")
                 account = .checking
@@ -125,7 +120,7 @@ public final class AppModel {
         setup = CallSetup(language: defaults.string(forKey: Key.language).flatMap(LanguageSetting.init).flatMap { HostSettings.languages.contains($0) ? $0 : nil } ?? HostSettings.languages.first ?? .automatic,
                           userName: defaults.string(forKey: Key.userName) ?? NSFullUserName())
         setup.provider = Self.picked
-        (setup.looksThingsUp, setup.searchesWeb) = (session.looksThingsUp, session.searchesWeb)
+        (setup.looksThingsUp, setup.searchesWeb, setup.isProactive) = (session.looksThingsUp, session.searchesWeb, session.answersAutomatically)
         shelf.onChange = { [weak session] in session?.files = $0 }
         session.onBegin = { [weak self] in self?.callBegan() }
         session.onLine = { [weak self] line in
@@ -150,8 +145,23 @@ public final class AppModel {
     /// The command in use. Nil is the host's assistant.
     private var command: ClaudeCLI.Provider? { .init(rawValue: setup.provider.rawValue) }
 
-    /// Empty for the host's assistant, which looks nothing up.
-    private var lookupPlaces: LookupPlaces { .init(command?.lookups ?? []) }
+    /// What the session had before the user changed it for the call going on.
+    @ObservationIgnored private var usual: [ReferenceWritableKeyPath<CallSession, Bool>: Bool] = [:]
+
+    /// A choice for every call, the one going on included.
+    private func choose(_ choice: KeyPath<CallSetup, Bool>, _ path: ReferenceWritableKeyPath<CallSession, Bool>, _ key: String, before: CallSetup) {
+        let value = setup[keyPath: choice]
+        guard value != before[keyPath: choice] else { return }
+        defaults.set(value, forKey: key)
+        usual[path] = nil
+        session[keyPath: path] = value
+    }
+
+    private func setForThisCall(_ path: ReferenceWritableKeyPath<CallSession, Bool>, _ value: Bool) {
+        guard isLive else { return }  // A menu can stay open after the call.
+        if usual[path] == nil { usual[path] = session[keyPath: path] }
+        session[keyPath: path] = value
+    }
 
     private func remember() {
         defaults.set(setup.language.rawValue, forKey: Key.language)
@@ -236,7 +246,6 @@ public final class AppModel {
             MeetingApp(id: app.bundleIdentifier, name: app.applicationName,
                        icon: NSRunningApplication(processIdentifier: app.processID)?.icon)
         }, automaticApp: automaticApp, account: account, problems: problems, hebrewModelReady: hebrew.hasWhisper && hebrew.download == .done, languages: HostSettings.languages, isStarting: session.state == .preparing, isWaiting: isWaiting)
-        form.lookupPlaces = lookupPlaces
         if !isLive { (form.files, form.typedFiles) = (shelf.shown, shelf.typed) }  // Then they are those of the call.
         return form
     }
@@ -415,16 +424,16 @@ public final class AppModel {
             stop: { [self] in Task { await stop() } },
             answerNow: { [self] in session.notes?.answerNow() },
             updateNotes: { [self] in Task { await session.notes?.updateNotes() } },
-            answerAutomatically: { [self] in session.answersAutomatically = $0 },
+            answerAutomatically: { [self] in setForThisCall(\.answersAutomatically, $0) },
             copy: { Self.copy($0) },
             fix: { [self] in fix($0) },
             keepListening: { [self] in session.keepListening() })
         actions.lookUp = { [self] in session.notes?.lookups.lookUpNow() }
-        actions.setLooksThingsUp = { [self] in setup.looksThingsUp = $0 }
+        actions.setLooksThingsUp = { [self] in setForThisCall(\.looksThingsUp, $0) }
         actions.files = fileActions
         actions.renameSpeaker = { [self] was, name in if let id = session.callID { renameSpeaker(was, to: name, in: id) } }
         actions.hideHelp = { [self] in hideHelp() }
-        actions.setSearchesWeb = { [self] in setup.searchesWeb = $0 }
+        actions.setSearchesWeb = { [self] in setForThisCall(\.searchesWeb, $0) }
         return actions
     }
 
@@ -506,6 +515,8 @@ public final class AppModel {
     private func callEnded() {
         shelf.clear(notes: setup.background)
         help = ""
+        for (path, value) in usual { session[keyPath: path] = value }
+        usual = [:]
         WindowPlace.callEnded()
         if let id = session.callID { events.ended(id) }
         guard library.call(session.callID) == nil else { return }

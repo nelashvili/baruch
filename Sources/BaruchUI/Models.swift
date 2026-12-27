@@ -200,8 +200,11 @@ public struct CallSetup: Equatable, Sendable {
     /// As typed: names separated by commas.
     public var participants: String
     public var background: String
-    /// Whether Baruch may look things up during the call, and also on the web. The user can change both during it.
+    /// Whether Baruch may look things up during calls, and also on the web. Remembered; what the user changes during a call
+    /// is for that call only.
     public var looksThingsUp = true, searchesWeb = true
+    /// Whether questions get an answer by themselves. Remembered in the same way.
+    public var isProactive = true
 
     public init(appID: String? = nil, microphoneOnly: Bool = false, windowID: String? = nil, language: LanguageSetting = .english, userName: String = "",
                 participants: String = "", background: String = "") {
@@ -222,8 +225,6 @@ public struct PreCall: Equatable {
     public var isStarting: Bool
     /// The user pressed Start before there was a call, so Baruch starts when one begins.
     public var isWaiting: Bool
-    /// What the picked assistant can look up during a call. Empty hides the choice.
-    public var lookupPlaces = LookupPlaces()
     public var files: [AttachedFile] = []
     /// What became of the paths in the background notes.
     public var typedFiles: [TypedFile] = []

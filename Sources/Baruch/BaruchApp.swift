@@ -13,6 +13,7 @@ struct BaruchApp: App {
         let model = AppModel(store: AutomatedRun.isRequested ? nil : FolderStore())
         model.isUnattended = AutomatedRun.isRequested
         _model = State(initialValue: model)
+        ScreenPrivacy.shared.isInSettings = true
         let session = model.session
         session.readsAnyTab = AutomatedRun.readsAnyTab
         CleanExit.willQuit = { session.save() }
@@ -34,8 +35,8 @@ struct BaruchApp: App {
         .defaultSize(width: 1120, height: 760)
         .commands {
             WindowPlaceCommands()
-            ScreenPrivacyCommands()
         }
+        Settings { SettingsView(setup: $model.setup).onAppear { ScreenPrivacy.shared.start() } }
         MenuBarExtra {
             MenuBarContent(model: model)
         } label: {
@@ -48,6 +49,7 @@ struct BaruchApp: App {
 private struct MenuBarContent: View {
     let model: AppModel
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openSettings) private var openSettings
 
     var body: some View {
         MenuBarView(call: model.liveCall, detectedApp: model.appOnCall, recent: model.pastCalls(matching: ""), actions: .init(
@@ -56,7 +58,8 @@ private struct MenuBarContent: View {
                 show(nil)
                 if isOnCall { Task { await model.pressStart() } }
             }, stop: { Task { await model.stop() } },
-            openMain: { show(model.ongoing?.id ?? model.selection) }, quit: { NSApp.terminate(nil) }, open: { show($0) }))
+            openMain: { show(model.ongoing?.id ?? model.selection) }, quit: { NSApp.terminate(nil) }, open: { show($0) },
+            settings: { openSettings(); NSApp.activate() }))
             .onAppear { ScreenPrivacy.shared.start() }
             .task { if !AutomatedRun.isRequested { await model.watchApps() } }
     }

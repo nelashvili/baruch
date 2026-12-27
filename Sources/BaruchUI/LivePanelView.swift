@@ -256,10 +256,11 @@ public struct LivePanelView: View {
             Button("Update the summary now", action: actions.updateNotes).disabled(!canAsk || call.isUpdatingNotes)
             if let pause = actions.pause { Button("Pause listening", action: pause).disabled(call.status != .listening) }
             if !call.lookupPlaces.isEmpty, let setLooksThingsUp = actions.setLooksThingsUp {
-                Divider()
-                Toggle("Look things up", isOn: Binding { call.looksThingsUp } set: { setLooksThingsUp($0) })
-                if call.lookupPlaces.web, let setSearchesWeb = actions.setSearchesWeb {
-                    Toggle("Search the web too", isOn: Binding { call.searchesWeb } set: { setSearchesWeb($0) }).disabled(!call.looksThingsUp)
+                Section("For this call only") {
+                    Toggle("Look things up", isOn: Binding { call.looksThingsUp } set: { setLooksThingsUp($0) })
+                    if call.lookupPlaces.web, let setSearchesWeb = actions.setSearchesWeb {
+                        Toggle("Search the web too", isOn: Binding { call.searchesWeb } set: { setSearchesWeb($0) }).disabled(!call.looksThingsUp)
+                    }
                 }
             }
             if let setLanguage = actions.setLanguage {

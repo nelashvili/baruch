@@ -179,7 +179,7 @@ public struct ProblemBanner: View {
 
     private var fix: LocalizedStringKey? {
         switch problem {
-        case .microphonePermission, .screenRecordingPermission: "Open Settings"
+        case .microphonePermission, .screenRecordingPermission: "Open System Settings"
         case .claudeNotInstalled, .claudeNotLoggedIn: "Check again"
         case .usageLimit, .transcriptOnly, .noSound, .noMicrophone, .notesFailed, .failure, .other: nil
         }

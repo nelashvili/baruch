@@ -24,6 +24,16 @@ struct Screen: Identifiable {
 }
 
 @MainActor enum Screens {
+    private static func settings(_ setup: CallSetup) -> some View {
+        // As in the app, or the first row isn't there. Only once it is on screen, because it hides every window of the demo.
+        SettingsView(setup: .constant(setup)).onAppear { ScreenPrivacy.shared.start() }
+    }
+    private static func edited(_ setup: CallSetup, _ edit: (inout CallSetup) -> Void) -> CallSetup {
+        var setup = setup
+        edit(&setup)
+        return setup
+    }
+
     static let all: [Screen] = ReadmeShots.screens + [
         // 1. Before a call
         Screen("1-before-call-ready", 620, 720) { pre(PreCall(apps: Samples.apps, account: Samples.account), CallSetup(appID: "chrome", userName: "Dana")) },
@@ -31,6 +41,13 @@ struct Screen: Identifiable {
         Screen("1-before-call-hebrew", 620, 740) { pre(PreCall(apps: Samples.apps, account: Samples.account, hebrewModelReady: false), CallSetup(appID: "chrome", language: .hebrew, userName: "דנה", participants: "מאיה, תומר", background: Samples.backgroundHebrew)) },
         Screen("1-before-call-language-set", 620, 720) { pre(PreCall(apps: Samples.apps, account: Samples.account), CallSetup(appID: "chrome", language: .hebrew, userName: "Dana")) },
         Screen("1-before-call-waiting", 360, 720) { pre(PreCall(apps: Samples.apps, account: Samples.account, isWaiting: true), CallSetup(userName: "Dana")) },
+        Screen("1-settings") { settings(CallSetup()) },
+        Screen("1-settings-lookups-off") { settings(edited(CallSetup()) { $0.looksThingsUp = false }) },
+        Screen("1-settings-codex") { settings(edited(CallSetup()) { $0.provider = .codex }) },
+        Screen("1-before-call-last-used", 340, 720) { pre(PreCall(apps: Samples.apps, automaticApp: .init(id: "chrome", reason: .lastTime), account: Samples.account), CallSetup(userName: "Dana")) },
+        Screen("1-before-call-found-narrow", 340, 720) { pre(PreCall(apps: Samples.apps, automaticApp: .init(id: "chrome", reason: .microphone), account: Samples.account), CallSetup(userName: "Dana")) },
+        Screen("1-before-call-long-name", 340, 720) { pre(PreCall(apps: [.init(id: "teams", name: "Microsoft Teams (work or school)", icon: nil)], automaticApp: .init(id: "teams", reason: .microphone), account: Samples.account), CallSetup(userName: "Dana")) },
+        Screen("1-before-call-app-closed", 620, 720) { pre(PreCall(apps: Samples.apps, account: Samples.account), CallSetup(appID: "gone", userName: "Dana")) },
         Screen("1-before-call-starting", 620, 720) { pre(PreCall(apps: Samples.apps, account: Samples.account, isStarting: true), CallSetup(appID: "chrome", userName: "Dana")) },
 
         Screen("1-before-call-microphone", 620, 720) { pre(PreCall(apps: Samples.apps, automaticApp: .init(id: "chrome", reason: .microphone), account: Samples.account, problems: [.screenRecordingPermission]), CallSetup(microphoneOnly: true, userName: "Dana")) },
@@ -91,7 +108,6 @@ struct Screen: Identifiable {
         Screen("3-after-call-files", 760, 980) { report(Samples.edited(Samples.report) { $0.lookups = [Samples.foundInFiles]; $0.files = Samples.files.map(\.name) }) },
         live("2-lookup-hebrew", Samples.edited(Samples.live(.hebrew)) { $0.lookupPlaces = .init(accounts: true, web: true); $0.lookups = [Samples.foundHebrew] }),
         Screen("2-lookup-window-side", 340, 820, chrome: true) { LiveWindowDemo(call: Samples.lookingUp([Samples.foundInAccounts])) },
-        Screen("1-before-call-lookups", 620, 800) { pre(Samples.edited(PreCall(apps: Samples.apps, account: Samples.account)) { $0.lookupPlaces = .init(accounts: true, web: true) }, CallSetup(appID: "chrome", userName: "Dana")) },
         Screen("3-after-call-lookups", 760, 980) { report(Samples.edited(Samples.report) { $0.lookups = [Samples.foundInAccounts, Samples.foundOnWeb] }) },
 
         // Help from the host's own AI, and naming a speaker. The first is meant for --host
@@ -196,7 +212,7 @@ struct Screen: Identifiable {
     private static func menu(_ name: String, call: LiveCall?, detected: MeetingApp? = nil) -> Screen {
         Screen(name) {
             MenuBarView(call: call, detectedApp: detected, recent: Samples.history,
-                        actions: .init(start: {}, stop: {}, openMain: {}, quit: {}, open: { _ in }))
+                        actions: .init(start: {}, stop: {}, openMain: {}, quit: {}, open: { _ in }, settings: {}))
         }
     }
 }
