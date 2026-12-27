@@ -6,6 +6,8 @@ import SwiftUI
 struct BaruchApp: App {
     @NSApplicationDelegateAdaptor(CleanExit.self) private var cleanExit
     @State private var model: AppModel
+    @State private var updater = Updater.shared
+    @Environment(\.openWindow) private var openWindow
 
     init() {
         EarlierSettings.take()  // Before anything reads a setting.
@@ -20,9 +22,11 @@ struct BaruchApp: App {
         CleanExit.timeLeft = { session.secondsBehind }
         // Not tied to the window: macOS may not open one when the app starts in the background.
         Task { await AutomatedRun.runIfRequested(session) }
+        Task { await Updater.shared.run(model) }
     }
 
     var body: some Scene {
+        let _ = CleanExit.openMain = { [openWindow] in openWindow(id: "main") }
         Window("Baruch", id: "main") {
             MainView(model: model).frame(minWidth: 340, minHeight: 480)
                 .onAppear { ScreenPrivacy.shared.start() }
@@ -33,10 +37,21 @@ struct BaruchApp: App {
                 }
         }
         .defaultSize(width: 1120, height: 760)
+        .defaultLaunchBehavior(Updater.staysInMenuBar ? .suppressed : .automatic)
+        .restorationBehavior(Updater.staysInMenuBar ? .disabled : .automatic)
         .commands {
             WindowPlaceCommands()
         }
-        Settings { SettingsView(setup: $model.setup, callUsesClaude: model.callUsesClaude).onAppear { ScreenPrivacy.shared.start() } }
+        Settings {
+            VStack(spacing: 0) {
+                SettingsView(setup: $model.setup, callUsesClaude: model.callUsesClaude)
+                if let version = updater.current {
+                    UpdateSettingsView(version: version.description, state: updater.state, isAutomatic: $updater.isAutomatic, canRestart: !model.isBusy,
+                                       check: { Task { await updater.check() } }, restart: { updater.restart() })
+                }
+            }
+            .onAppear { ScreenPrivacy.shared.start() }
+        }
         MenuBarExtra {
             MenuBarContent(model: model)
         } label: {
@@ -60,9 +75,15 @@ private struct MenuBarContent: View {
                 if isOnCall { Task { await model.pressStart() } }
             }, stop: { Task { await model.stop() } },
             openMain: { show(model.ongoing?.id ?? model.selection) }, quit: { NSApp.terminate(nil) }, open: { show($0) },
-            settings: { dismiss(); openSettings(); NSApp.activate() }))
+            settings: { dismiss(); openSettings(); NSApp.activate() }, update: update))
             .onAppear { ScreenPrivacy.shared.start() }
             .task { if !AutomatedRun.isRequested { await model.watchApps() } }
+    }
+
+    /// Nil unless an update is ready and nothing would be lost.
+    private var update: (@MainActor () -> Void)? {
+        guard case .ready = Updater.shared.state, !model.isBusy else { return nil }
+        return { Updater.shared.restart() }
     }
 
     private func show(_ selection: UUID?) {

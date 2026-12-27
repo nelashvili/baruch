@@ -58,7 +58,7 @@ class CallService : LifecycleService() {
     }
 
     private fun begin(roomOnly: Boolean) {
-        isRunning = true; isStopped = false; end = CallEnd(); next = null
+        isRunning = true; baruch.isInCall = true; isStopped = false; end = CallEnd(); next = null
         getSystemService(NotificationManager::class.java).apply {
             createNotificationChannel(NotificationChannel(CHANNEL, "During a call", NotificationManager.IMPORTANCE_LOW))
             cancel(CallNews.NOTE)
@@ -74,6 +74,7 @@ class CallService : LifecycleService() {
     private fun rest() {
         if (isRunning || writing.isNotEmpty()) return
         if (awake.isHeld) awake.release()
+        baruch.isInCall = false
         stopSelf()
     }
 

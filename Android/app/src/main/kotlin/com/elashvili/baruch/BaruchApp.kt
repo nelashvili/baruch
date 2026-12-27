@@ -11,6 +11,7 @@ class BaruchApp : Application() {
 
     val helper by lazy { Helper(this) }
     val models by lazy { Models(this) }
+    val updater by lazy { Updater(this) }
     /** First used on the main thread. */
     val baruch by lazy { Baruch(this) }
 }

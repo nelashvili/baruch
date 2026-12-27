@@ -33,6 +33,13 @@ class Baruch(private val context: Context) {
     var theirLevel by mutableFloatStateOf(0f)
     /** Baruch's own window is in front, so the panel would only cover it. */
     var isInFront by mutableStateOf(false)
+    /** From the start of a call until its notes are written. */
+    var isInCall = false
+    /** Something would be lost if Baruch ended now. */
+    val isWorking get() = isInCall || isWriting
+    private var isWriting = false
+    /** Something typed, added or chosen for the next call, which isn't saved anywhere. */
+    val hasDraft get() = participants.isNotEmpty() || background.isNotEmpty() || !live?.files.isNullOrEmpty() || recordings.keepsNext
     val recordings = Recordings(File(context.filesDir, "recordings"), { choices.keepsSoundFor }) { Recordings.SweepJob.schedule(context, it) }
     /** For the next call. */
     var participants by mutableStateOf("")
@@ -62,7 +69,7 @@ class Baruch(private val context: Context) {
         when (kind) {
             "live" -> live = Live(json)
             "lines" -> lines = json.list("lines") { Said(it.getString("id"), it.getBoolean("isMe"), java.time.Instant.ofEpochMilli((it.getDouble("time") * 1000).toLong()), it.getString("text"), it.text("name"), it.text("translation")) }
-            "calls" -> { calls = json.list("calls", ::PastCall); libraryProblem = json.text("problem") }
+            "calls" -> { calls = json.list("calls", ::PastCall); isWriting = json.getBoolean("isWriting"); libraryProblem = json.text("problem") }
             "report" -> report = Report(json)
             "shared" -> onShared(json)
             "fileProblem" -> notice = "${json.getString("name")}: ${json.getString("why")}"

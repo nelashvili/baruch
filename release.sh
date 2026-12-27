@@ -1,5 +1,7 @@
 #!/bin/bash
 # Makes build/Baruch-<version>.dmg, signed and notarized for other Macs: ./release.sh 0.2
+# Also makes build/Baruch-<version>-update.zip, the same app for Baruch's own updates. Put both on the GitHub release, with their
+# names unchanged: without the second, nobody is updated. ./downloads.sh counts them apart.
 # Publishes nothing. Needs, once:
 # - a "Developer ID Application" certificate: Xcode > Settings > Accounts > Manage Certificates
 # - xcrun notarytool store-credentials baruch --apple-id <you> --team-id <team>   (asks for an app-specific password)
@@ -28,4 +30,9 @@ xcrun notarytool submit "$dmg" --keychain-profile "$profile" --wait
 xcrun stapler staple "$dmg"
 spctl --assess --type open --context context:primary-signature -v "$dmg"
 spctl --assess --type execute -v build/Baruch.app
-echo "Ready: $PWD/$dmg"
+# The app has its own ticket from the same approval, so an update can be checked without asking Apple.
+xcrun stapler staple build/Baruch.app
+update="build/Baruch-$version-update.zip"
+rm -f "$update"
+ditto -c -k --keepParent build/Baruch.app "$update"
+echo "Ready: $PWD/$dmg and $PWD/$update"

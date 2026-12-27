@@ -20,6 +20,7 @@ with a stand-in app that plays made-up speech as the other side of an internet c
 | Microphone only | Same | No |
 | Settings, and switches for one call | Same rows, plus the key, a spending limit, the panel and the tile | Seen on the screen |
 | Noticing that a call began or ended | A notification asks. When the call ends there is a countdown | Yes |
+| Updating itself from GitHub | Installs when Baruch isn't in front, on Wi-Fi. Android may ask first | Yes, with a trial copy: by itself and with the button |
 | Hidden from screen sharing | Android's own switch for it | Yes, app and panel, also when switched during a call |
 
 ## Different

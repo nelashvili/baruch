@@ -6,15 +6,15 @@ public struct MenuBarView: View {
         var start, stop, openMain, quit: @MainActor () -> Void
         var pause, resume: (@MainActor () -> Void)?
         var open: @MainActor (PastCall.ID) -> Void
-        var settings: (@MainActor () -> Void)?
+        var settings, update: (@MainActor () -> Void)?
 
         /// `start` takes notes for the detected app, or opens the new-call screen when there is none.
-        /// Without `pause` and `resume` there is no Pause button.
+        /// Without `pause` and `resume` there is no Pause button. `update` restarts into a new version that is ready.
         public init(start: @escaping @MainActor () -> Void, stop: @escaping @MainActor () -> Void,
                     openMain: @escaping @MainActor () -> Void, quit: @escaping @MainActor () -> Void, open: @escaping @MainActor (PastCall.ID) -> Void,
                     pause: (@MainActor () -> Void)? = nil, resume: (@MainActor () -> Void)? = nil,
-                    settings: (@MainActor () -> Void)? = nil) {
-            self.settings = settings
+                    settings: (@MainActor () -> Void)? = nil, update: (@MainActor () -> Void)? = nil) {
+            (self.settings, self.update) = (settings, update)
             (self.start, self.pause, self.resume, self.stop) = (start, pause, resume, stop)
             (self.openMain, self.quit, self.open) = (openMain, quit, open)
         }
@@ -47,6 +47,7 @@ public struct MenuBarView: View {
             }
             divider.padding(.vertical, 6)
             VStack(spacing: 0) {
+                if let update = actions.update { Button { update() } label: { Text("Restart to update"); Spacer() } }
                 Button { actions.openMain() } label: { Text("Open \(Brand.current.name)"); Spacer(); shortcut("⌘O") }.keyboardShortcut("o")
                 if let settings = actions.settings { Button { settings() } label: { Text("Settings…"); Spacer(); shortcut("⌘,") }.keyboardShortcut(",") }
                 Button { actions.quit() } label: { Text("Quit \(Brand.current.name)"); Spacer(); shortcut("⌘Q") }.keyboardShortcut("q")

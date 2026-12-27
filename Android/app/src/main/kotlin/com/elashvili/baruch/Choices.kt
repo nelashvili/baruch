@@ -23,6 +23,11 @@ class Choices(private val saved: SharedPreferences) {
     /** In minutes after a call. Its recording is then deleted, unless the user kept it. */
     var keepsSoundFor by number("keepsSoundFor", 10)
     var showsPanel by flag("showsPanel", true)
+    var updatesAutomatically by flag("updatesAutomatically", true)
+    /** The version Android last wanted the user's word for. It is asked once; after that only the button installs it. */
+    var askedAboutUpdate by text("askedAboutUpdate", "")
+    /** Android's number for the last installation begun. */
+    var updateSession by number("updateSession", -1)
 
     /** First-time setup: whether the user has seen what Baruch does, and chose to go on without a key. */
     var hasBegun by flag("hasBegun", false)

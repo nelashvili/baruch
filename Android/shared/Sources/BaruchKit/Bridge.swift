@@ -63,6 +63,8 @@ private struct Calls: Encodable {
     var query: String
     var isLoaded: Bool
     var calls: [Call]
+    /// Notes of any call, whatever the search.
+    var isWriting: Bool
     var problem: String?
 }
 private struct Report: Encodable {
@@ -160,7 +162,7 @@ private struct FileProblem: Encodable { var name, why: String }
             return .init(id: saved.id, title: saved.title, appName: saved.appName, began: saved.began.timeIntervalSince1970, duration: saved.duration,
                          snippet: found.isEmpty ? nil : found,
                          status: library.writing.contains(saved.id) ? "Writing the notes…" : saved.final == nil ? "Final notes not written" : nil)
-        }, problem: library.problem)
+        }, isWriting: !library.writing.isEmpty, problem: library.problem)
     }
 
     private static func report(_ id: UUID, in library: CallLibrary) -> Report? {

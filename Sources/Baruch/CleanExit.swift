@@ -14,7 +14,15 @@ final class CleanExit: NSObject, NSApplicationDelegate {
 
     /// Closing the window must not end a call. Baruch stays in the menu bar.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
-    func applicationWillTerminate(_ notification: Notification) { Self.willQuit() }
+    /// Opens the main window.
+    @MainActor static var openMain: () -> Void = {}
+    /// From the Dock or Finder. SwiftUI does this itself, but not for a window that was kept from opening at launch.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        guard Updater.staysInMenuBar, !hasVisibleWindows, !sender.windows.contains(where: \.isMiniaturized) else { return true }
+        Self.openMain()
+        return false
+    }
+    func applicationWillTerminate(_ notification: Notification) { Self.willQuit(); Updater.shared.finish() }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         signals = [SIGTERM, SIGINT, SIGHUP].map(Self.quit(on:))

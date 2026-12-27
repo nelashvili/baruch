@@ -43,6 +43,12 @@ struct Screen: Identifiable {
         Screen("1-before-call-waiting", 360, 720) { pre(PreCall(apps: Samples.apps, account: Samples.account, isWaiting: true), CallSetup(userName: "Dana")) },
         Screen("1-settings") { settings(CallSetup()) },
         Screen("1-settings-lookups-off") { settings(edited(CallSetup()) { $0.looksThingsUp = false }) },
+        Screen("1-settings-update") {
+            VStack(spacing: 0) {
+                settings(CallSetup())
+                UpdateSettingsView(version: "0.4", state: .ready("0.5"), isAutomatic: .constant(true), canRestart: true, check: {}, restart: {})
+            }
+        },
         Screen("1-settings-codex") { settings(edited(CallSetup()) { $0.provider = .codex }) },
         Screen("1-before-call-last-used", 340, 720) { pre(PreCall(apps: Samples.apps, automaticApp: .init(id: "chrome", reason: .lastTime), account: Samples.account), CallSetup(userName: "Dana")) },
         Screen("1-before-call-found-narrow", 340, 720) { pre(PreCall(apps: Samples.apps, automaticApp: .init(id: "chrome", reason: .microphone), account: Samples.account), CallSetup(userName: "Dana")) },

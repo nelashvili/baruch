@@ -40,6 +40,7 @@ class MainActivity : ComponentActivity() {
         if (state == null) read(intent) else { opened = state.getString(CALL); showsSettings = state.getBoolean("settings") }
         val baruch = app.baruch
         opened?.let(baruch::open)
+        if (state == null) app.updater.begin()
         setContent {
             BaruchTheme {
                 val messages = remember { SnackbarHostState() }
@@ -78,6 +79,8 @@ class MainActivity : ComponentActivity() {
         if (app.helper.isPaired) thread { app.helper.ensureRunning() }
     }
 
+    override fun onStart() { super.onStart(); app.updater.cameBack() }
+    override fun onStop() { super.onStop(); app.updater.left() }
     override fun onPause() { super.onPause(); app.baruch.isInFront = false }
 
     private fun look() {

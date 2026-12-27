@@ -1,5 +1,8 @@
 #!/bin/bash
 # Makes build/Baruch-<version>.apk, signed for other phones: Android/release.sh 0.1
+# Also makes build/Baruch-<version>-update.apk, the same file for Baruch's own updates. Put both on the GitHub release, with their
+# names unchanged: without the second, nobody is updated. ../downloads.sh counts them apart. If the release has no DMG, don't let
+# GitHub mark it as the latest (gh release create --latest=false): the README sends Mac users there.
 # Publishes nothing. Needs, once, in Terminal:
 # - a key: keytool -genkeypair -keystore ~/.baruch-android.p12 -storetype PKCS12 -alias baruch -keyalg RSA -keysize 4096 -validity 10000 -dname CN=Baruch
 # - its password in the keychain: security add-generic-password -a "$USER" -s baruch-android-key -w
@@ -25,4 +28,5 @@ mkdir -p ../build
 "$signer" sign --ks "$key" --ks-key-alias baruch --ks-pass env:KEY_PASSWORD --out "$apk" app/build/outputs/apk/release/app-release-unsigned.apk
 rm -f "$apk.idsig"
 "$signer" verify --print-certs "$apk" | grep -i 'SHA-256 digest' | head -1
-echo "Ready: $(cd ../build && pwd)/Baruch-$version.apk"
+cp "$apk" "../build/Baruch-$version-update.apk"
+echo "Ready: $(cd ../build && pwd)/Baruch-$version.apk and Baruch-$version-update.apk"

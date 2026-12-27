@@ -262,6 +262,12 @@ public final class AppModel {
         return session.state != .idle || isWaiting || !library.writing.isEmpty || isDownloading
     }
 
+    /// Whether something was typed or added for the next call. It isn't saved anywhere.
+    package var hasDraft: Bool { !setup.participants.isEmpty || !setup.background.isEmpty || !shelf.shown.isEmpty }
+
+    /// Asked of macOS now, unlike `appOnCall`, which is only kept up to date while something shows it.
+    package static func isAnyAppUsingMicrophone() async -> Bool { await MeetingAppFinder.current().values.contains { $0.microphone } }
+
     /// Starts a call as if the user filled in the form and pressed Start. What is nil stays as the user has it; an `app`
     /// (bundle ID) of nil is the one that seems to be on a call, and waits for one if there is none. Returns once the call
     /// runs, failed (`session.error`) or was given up. Does nothing during a call. With `microphoneOnly` it hears the

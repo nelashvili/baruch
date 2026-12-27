@@ -93,6 +93,31 @@ import androidx.compose.ui.unit.sp
             SwitchRow("Tell voices apart", "Shows who is speaking when several people are on the other side.", choices.tellsVoicesApart) { change { choices.tellsVoicesApart = it }() }
             if (baruch.live?.knowsMyVoice == true) { Line(); FormRow("Your voice", "Learned from your calls, and kept only on this phone.") { SmallButton("Forget") { baruch.forgetMyVoice() } } }
         }
+        val updater = app.updater
+        if (updater.isPublished) {
+            SectionLabel("Updates")
+            Card {
+                SwitchRow("Update automatically", "Looks on GitHub at every start and once a day, and installs when you aren't using Baruch.", choices.updatesAutomatically) { choices.updatesAutomatically = it; updater.begin() }
+                Line()
+                val state = updater.state
+                FormRow(if (state is Updater.State.Ready) "Baruch ${state.version} is ready" else "New versions", when (state) {
+                    Updater.State.Idle -> null
+                    Updater.State.Checking -> "Checking…"
+                    Updater.State.Downloading -> "Downloading the update…"
+                    Updater.State.UpToDate -> "This is the newest version."
+                    Updater.State.Installing -> "Installing…"
+                    is Updater.State.Ready -> if (updater.isAllowed) null else "Allow Baruch to install its own updates. Android asks this once."
+                    is Updater.State.Failed -> state.why
+                }) {
+                    when {
+                        state == Updater.State.Checking || state == Updater.State.Downloading || state == Updater.State.Installing -> Busy()
+                        state !is Updater.State.Ready -> SmallButton("Check now") { kotlin.concurrent.thread { updater.check() } }
+                        updater.isAllowed -> SmallButton("Update now", isMain = true, onClick = updater::installNow)
+                        else -> SmallButton("Allow") { context.startActivity(updater.askToAllow()) }
+                    }
+                }
+            }
+        }
         var showsLicences by remember { mutableStateOf(false) }
         SectionLabel("About")
         Card { FormRow("Baruch ${remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName }}", "Free software, built with the work of others.") { SmallButton("Licences") { showsLicences = true } } }

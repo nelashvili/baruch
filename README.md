@@ -31,7 +31,9 @@ You need a Mac with Apple silicon (M1 or later) and macOS 26 or later.
 5. For notes and answers, install one of these and log in to it: [Claude Code](https://code.claude.com/docs/en/setup), Codex CLI, Antigravity CLI or GitHub Copilot CLI. [Notes and answers](#notes-and-answers) has the details. "About this call" needs Claude Code.
 6. Click **Start listening**. Baruch finds the app your call is in; to choose another, use the menu under that button.
 
-To update, quit Baruch, download the new version and drag it onto **Applications** again, replacing the old one. Your saved calls stay.
+Baruch updates itself. It looks for a new version on GitHub at every start and once a day, checks that it is signed by the same developer and notarized by Apple, and restarts into it when you aren't using it: right after a start, or when no window is open and nothing is typed for the next call. It never does so by itself during a call. **Update automatically** in Settings turns this off; **Check now** is there too.
+
+Version 0.3 and earlier can't do this. To update those, quit Baruch, download the new version and drag it onto **Applications** again, replacing the old one. Your saved calls stay.
 
 ## On Android
 
@@ -52,11 +54,13 @@ The call in the pictures is made up, and so is the bank.
 
 **You need** a phone with Android 14 or later and a processor from about 2022 on, 5 GB of free space, and Wi-Fi for setting up. It was tested on one phone, a Pixel 10 Pro XL with Android 17. Notes and answers need your own [Claude API key](https://platform.claude.com/settings/keys): you pay Anthropic for what you use, a few dollars for an hour of talk, and Baruch stops at the monthly limit you set. Without a key you get the transcript only.
 
-1. On the phone, open the [Android releases](https://github.com/nelashvili/baruch/releases?q=android) and download the newest file ending in `.apk`.
+1. On the phone, open the [Android releases](https://github.com/nelashvili/baruch/releases?q=android) and download the newest `Baruch-….apk`. The one with `-update` in its name is for updates.
 2. Open it. Android asks once whether your browser may install apps: allow it.
 3. Open Baruch and follow its steps. Android doesn't let apps hear calls, so Baruch gets that access through **Developer options**, and the steps show how. It takes about five minutes, plus a 2.4 GB download of the speech models.
 
 After a restart, the phone needs Wi-Fi once before Baruch can hear calls. It connects by itself.
+
+Baruch updates itself on the phone too. It looks for a new version at every start and once a day, and installs it on Wi-Fi about a minute after you leave the app, but not by itself during a call or with something typed or added for the next one. Android asks once whether Baruch may install apps, and may ask again before an update. **Update automatically** in Settings turns this off.
 
 **Privacy.** Sound is turned into words on the phone and never leaves it. The recording of a call stays on the phone for 10 minutes after it, or up to 72 hours if you choose so in Settings, and is then deleted unless you tap **Keep it**. With a key, the words go to Anthropic. In many places you must tell the others that you take notes, and need their agreement to record.
 
@@ -83,7 +87,7 @@ The first time, macOS asks for permission to use the microphone and to record th
 
 The build uses your Apple Development certificate if you have one, so macOS remembers those permissions between builds. Set `SIGN_IDENTITY` to choose another.
 
-To make a signed and notarized DMG for other Macs, run `./release.sh 0.2` with the new version. The top of that file says what it needs. It publishes nothing. The build is for Macs with Apple silicon.
+To make a signed and notarized DMG for other Macs, run `./release.sh 0.2` with the new version. The top of that file says what it needs. It publishes nothing. The build is for Macs with Apple silicon. It also makes a ZIP that installed copies update from; both belong on the GitHub release. `./downloads.sh` shows how often each file was downloaded, with updates apart from new installs.
 
 For the Android app you need its SDK with the NDK, JDK 21, and [Swift](https://www.swift.org/install/) with its SDK for Android, at the version in `Android/shared/build.sh`:
 
@@ -93,7 +97,7 @@ speech/fetch.sh && shared/build.sh
 ./gradlew installDebug
 ```
 
-`Android/release.sh 0.1` makes a signed APK. The top of that file says what it needs. It publishes nothing.
+`Android/release.sh 0.1` makes a signed APK, and a second copy of it for updates. The top of that file says what it needs. It publishes nothing.
 
 ## With only the microphone
 
@@ -211,6 +215,8 @@ On a podcast from YouTube (clean audio), voices were split correctly: Jason's 6 
 For names said aloud, on 20 AMI meetings with the voices already told apart, 29% of lines were named correctly and none wrongly; most of those meetings have no introductions. See [docs/speakers.md](docs/speakers.md).
 
 ## Privacy
+
+To look for updates, Baruch asks GitHub for its list of releases, at every start and once a day. GitHub sees your IP address and that it was Baruch asking. Nothing about you or your calls is sent. **Update automatically** in Settings turns it off.
 
 Audio is transcribed on your Mac, and voices are told apart there too. Translations are made there too, unless Claude Code is your provider: then each line to translate, and each question asked or suggested, is sent to Anthropic, which **Translate with Claude** in Settings turns off. The audio isn't uploaded or saved to disk, and neither are the pictures of the meeting window used to read names. To tell you from people in the room, Baruch keeps a description of your voice (192 numbers, no audio) in `~/Library/Application Support/Baruch/my-voice.json`; it never leaves your Mac, and you can delete it. Transcripts and notes are saved in `~/Library/Application Support/Baruch/Calls` until you delete them, which moves them to the Trash. For notes and answers, Baruch sends transcript text, call context and any included slide images to your selected provider. Codex runs in ephemeral mode. Antigravity CLI saves every conversation, so Baruch deletes each of its own right after the answer; if Baruch quits or crashes in the middle of one, that copy stays in `~/.gemini/antigravity-cli`. Baruch refuses every tool to Antigravity CLI, so it can't read or change files; `Tests/agy-lock.sh` checks that against the version you have. It gets the text of slides, not the pictures. GitHub Copilot CLI also saves every conversation, and by default copies it to your GitHub account. Baruch turns the copying off and gives each request a temporary folder of its own, removed right after the answer; if Baruch quits or crashes in the middle of one, the folder is removed the next time Baruch looks for its assistant. Copilot gets no tools; `Tests/copilot-lock.sh` checks that against the version you have. On the Free, Pro and Pro+ plans, GitHub [may use what is sent to Copilot to train its models](https://blog.github.com/news-insights/company-news/updates-to-github-copilot-interaction-data-usage-policy/) unless you turn that off in [your Copilot settings](https://github.com/settings/copilot); GitHub's announcement doesn't mention the CLI by name. Baruch removes temporary slide files after each request. With Claude Code, the optional briefing and the lookups during a call can also read connected services and local files as described above; what they read goes to Anthropic, like the transcript.
 
