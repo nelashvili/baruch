@@ -2,7 +2,9 @@
 
 A live notetaker for calls on your Mac. Baruch listens to the meeting app you're using and your microphone, and writes down who said what. It works with Zoom, Google Meet, Teams, Slack or anything else, because it uses the Mac's sound instead of joining the call as a bot.
 
-**[Download Baruch for Mac](https://github.com/nelashvili/baruch/releases/latest)** · [How to install it](#install) · [Baruch for Android](#on-android)
+**[Download Baruch 0.4 for Mac](https://github.com/nelashvili/baruch/releases/tag/v0.4)** · **[Baruch 0.1 for Android](https://github.com/nelashvili/baruch/releases/tag/android-v0.1)** · [How to install it](#install)
+
+**New, 27 December 2026:** Baruch updates itself, translates calls between English and Hebrew, and has its first release for Android.
 
 ## Why "Baruch"?
 
