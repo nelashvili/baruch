@@ -4,6 +4,14 @@ A live notetaker for calls on your Mac. Baruch listens to the meeting app you're
 
 **[Download Baruch for Mac](https://github.com/nelashvili/baruch/releases/latest)** · [How to install it](#install) · [Baruch for Android](#on-android)
 
+## Why "Baruch"?
+
+Baruch ben Neriah (ברוך בן נריה) was the scribe of the prophet Jeremiah. In chapter 36 of the Book of Jeremiah, the prophet dictates and Baruch writes every word on a scroll. The king burns the scroll, so Baruch takes a new one and writes it all down again, with more added.
+
+That's the job here: listen, write it down faithfully, and don't lose it.
+
+## What it looks like
+
 **During a call,** Baruch sits beside the meeting. It suggests an answer to what you were asked, and shows facts it found in your email and earlier calls, with their sources:
 
 <picture>
@@ -95,12 +103,6 @@ speech/fetch.sh && shared/build.sh
 ```
 
 `release.sh` and `Android/release.sh` make the files for a release, and say at their top what they need. `downloads.sh` counts downloads.
-
-## Why "Baruch"?
-
-Baruch ben Neriah (ברוך בן נריה) was the scribe of the prophet Jeremiah. In chapter 36 of the Book of Jeremiah, the prophet dictates and Baruch writes every word on a scroll. The king burns the scroll, so Baruch takes a new one and writes it all down again, with more added.
-
-That's the job here: listen, write it down faithfully, and don't lose it.
 
 ## License
 
