@@ -2,6 +2,7 @@
 import BaruchNotes
 import BaruchUI
 import Foundation
+import Synchronization
 import Testing
 @testable import BaruchKit
 
@@ -24,13 +25,18 @@ final class CallSessionTests {
         END
         """
 
-    private func make() throws -> (session: CallSession, library: CallLibrary) {
+    /// Claude is found once `isReady`, or turns out not to be installed.
+    private func make(_ translator: any Translating = FakeTranslator(), hasClaude: Bool = true, isReady: @escaping @Sendable () -> Bool = { true }) throws -> (session: CallSession, library: CallLibrary) {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let file = folder.appending(path: "claude")
         try Self.script.write(to: file, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
-        let library = CallLibrary(store: FolderStore(folder: callsFolder), findAssistant: { ClaudeCLI(executable: file, environment: ["HOME": "/nowhere"]) })
-        return (CallSession(library: library), library)
+        let library = CallLibrary(store: FolderStore(folder: callsFolder), findAssistant: {
+            while !isReady() { try await Task.sleep(for: .milliseconds(5)) }
+            guard hasClaude else { throw ClaudeError.notInstalled }
+            return ClaudeCLI(executable: file, environment: ["HOME": "/nowhere"])
+        })
+        return (CallSession(library: library, translator: translator), library)
     }
 
     private func onDisk() async -> [SavedCall] {
@@ -242,6 +248,81 @@ final class CallSessionTests {
         #expect(model.pastCalls.map(\.title) == ["Call with Maya"])
         #expect(model.report(id)?.state == .ready)
         #expect(await onDisk().first?.final?.decisions == ["Ship it"])
+    }
+
+    @Test func claudeTranslatesFromWhenItIsReadyToTheEndOfTheCall() async throws {
+        let key = CallSession.translationKey, stored = HostSettings.defaults.object(forKey: key)
+        defer { HostSettings.defaults.set(stored, forKey: key) }
+        let isReady = Mutex(false)
+        let (session, library) = try make(isReady: { isReady.withLock { $0 } }), model = AppModel(session: session, library: library)
+        model.setup.translatesWithAssistant = true
+        session.languageChoice = .hebrew
+        func translation(_ text: String) async -> String? {
+            say(text, .them, in: session)
+            _ = await eventually { session.transcript.last?.translation != nil }
+            return session.transcript.last?.translation
+        }
+        session.beginCall()
+        #expect(await translation("We start on Monday.") == "he: We start on Monday.")
+        isReady.withLock { $0 = true }
+        #expect(await eventually { session.notes != nil })
+        #expect(await translation("The beta went very well.") == "About 340 people.")
+
+        model.setup.translatesWithAssistant = false
+        #expect(!session.translatesWithAssistant && HostSettings.defaults.object(forKey: key) as? Bool == false)
+        #expect(await translation("Let's talk about the budget.") == "he: Let's talk about the budget.")
+        model.setup.translatesWithAssistant = true
+        #expect(session.translatesWithAssistant && HostSettings.defaults.object(forKey: key) as? Bool == true)
+        #expect(await translation("Send me the plan tomorrow.") == "About 340 people.")
+        await session.stop()
+
+        session.takesNotes = false
+        session.beginCall()
+        #expect(await translation("This is the next call.") == "he: This is the next call.")
+        await session.stop()
+    }
+
+    /// Claude may make the download needless, so nobody is asked for it before that is known.
+    @Test(arguments: [true, false]) func aDownloadIsAskedForOnlyWithoutClaude(hasClaude: Bool) async throws {
+        let isReady = Mutex(false)
+        let (session, library) = try make(FakeTranslator(.needsDownload), hasClaude: hasClaude, isReady: { isReady.withLock { $0 } })
+        let model = AppModel(session: session, library: library)
+        model.setup.provider = .claude
+        session.translatesWithAssistant = true
+        session.languageChoice = .hebrew
+        session.beginCall()
+        say("We start on Monday.", .them, in: session)
+        #expect(await eventually { session.translator.neededDownload != nil })
+        let needed = LiveTranslation.State.needsDownload(from: "en", to: "he")
+        #expect(model.liveCall?.translation.state == .ready)
+        session.translatesWithAssistant = false
+        #expect(model.liveCall?.translation.state == needed)
+        session.translatesWithAssistant = true
+        isReady.withLock { $0 = true }
+        if hasClaude {
+            var wasAsked = false
+            for _ in 0..<5000 where session.transcript.last?.translation == nil {
+                wasAsked = wasAsked || model.liveCall?.translation.state == needed
+                try await Task.sleep(for: .milliseconds(1))
+            }
+            #expect(!wasAsked && session.transcript.last?.translation == "About 340 people.")
+        } else {
+            #expect(await eventually { model.liveCall?.translation.state == needed })
+        }
+        await session.stop()
+    }
+
+    @Test func theCallKeepsClaudeWhateverIsPickedForTheNext() async throws {
+        let (session, library) = try make(), model = AppModel(session: session, library: library)
+        session.takesNotes = false
+        model.setup.provider = .claude
+        #expect(!model.callUsesClaude)
+        session.beginCall()
+        model.setup.provider = .codex
+        #expect(model.callUsesClaude)
+        model.setup.provider = .claude
+        await session.stop()
+        #expect(!model.callUsesClaude)
     }
 
     @Test func aNewCallDoesNotLoseTheNotesOfTheLast() async throws {

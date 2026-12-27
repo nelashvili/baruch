@@ -32,6 +32,7 @@ with a stand-in app that plays made-up speech as the other side of an internet c
 
 - **Accounts other than the calendar:** mail, Slack, Drive. On the Mac they come from Claude Code. Here each needs its own sign-in, which has to be registered with Google and Slack first.
 - **Names from the tiles in Zoom and Meet, and slides on a shared screen.**
+- **Translation of a call:** the Translation tab, and the translated questions. The phone has the Summary and Transcript tabs.
 
 ## Not known yet
 

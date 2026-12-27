@@ -1,0 +1,75 @@
+import BaruchCore
+import BaruchNotes
+import Foundation
+import os
+import Synchronization
+
+/// Asks the user's AI where it translates and the user lets it, because it gets idioms and jargon right far more often. macOS
+/// translates otherwise, and whenever the AI fails.
+final class CallTranslator: Translating {
+    private struct State {
+        var assistant: (any Assistant)?
+        var isAllowed = true
+        var failures = 0
+        /// The AI is left alone until then, so not every line first waits for it to fail.
+        var restsUntil: ContinuousClock.Instant?
+
+        var active: (any Assistant)? { isAllowed && restsUntil.map { $0 < .now } ?? true ? assistant : nil }
+    }
+
+    private let state = Mutex(State())
+    private let macOS: any Translating
+
+    init(macOS: any Translating) { self.macOS = macOS }
+
+    /// The AI of the call going on. Nil once it is over.
+    func use(_ assistant: (any Assistant)?) {
+        state.withLock { $0 = State(assistant: assistant?.translatesLines == true ? assistant : nil, isAllowed: $0.isAllowed) }
+    }
+
+    func allow(_ isAllowed: Bool) { state.withLock { $0.isAllowed = isAllowed } }
+
+    private var active: (any Assistant)? { state.withLock { $0.active } }
+
+    func availability(from: Locale.Language, to: Locale.Language) async -> TranslationAvailability {
+        guard let assistant = active, let pair = Self.names(from, to) else { return await macOS.availability(from: from, to: to) }
+        assistant.prepareToTranslate(from: pair.from, to: pair.to)
+        return .installed
+    }
+
+    func translate(_ text: String, from: Locale.Language, to: Locale.Language) async throws -> String {
+        if let assistant = active, let pair = Self.names(from, to) {
+            do {
+                let translation = try await assistant.translate(text, from: pair.from, to: pair.to)
+                state.withLock { $0.failures = 0 }
+                active?.prepareToTranslate(from: pair.from, to: pair.to)  // Not once the call is over: nobody would stop it.
+                return translation
+            } catch {
+                try Task.checkCancellation()
+                rest(after: error)
+            }
+        }
+        return try await macOS.translate(text, from: from, to: to)
+    }
+
+    private func rest(after error: any Error) {
+        let pause: Duration? = state.withLock {
+            $0.failures += 1
+            let pause: Duration? = switch error as? ClaudeError {
+            case .usageLimit, .notLoggedIn, .notInstalled, .unavailable: .seconds(600)
+            default: $0.failures > 1 ? .seconds(120) : nil
+            }
+            if let pause { $0.restsUntil = .now + pause }
+            return pause
+        }
+        Logger.kit("translation").notice("The AI didn't translate a line, so macOS does\(pause == nil ? "" : ", and the next ones for a while", privacy: .public)")
+    }
+
+    private static func names(_ from: Locale.Language, _ to: Locale.Language) -> (from: NotesLanguage, to: NotesLanguage)? {
+        func name(_ language: Locale.Language) -> NotesLanguage? {
+            CallLanguage.allCases.first { $0.forTranslation == language }.flatMap { NotesLanguage(rawValue: $0.rawValue) }
+        }
+        guard let from = name(from), let to = name(to) else { return nil }
+        return (from, to)
+    }
+}

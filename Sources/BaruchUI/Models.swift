@@ -53,12 +53,17 @@ public struct TranscriptLine: Identifiable, Equatable, Sendable {
     public var language: SpokenLanguage?
     /// Who said it, when Baruch could tell: a name, or "Speaker 2". On the user's side only for someone else in the room.
     public var speaker: String?
+    /// The text in the language the user reads in. Nil when it is in that language already, or isn't translated.
+    public var translation: String?
 
     public init(id: UUID = UUID(), side: Side, time: Date, text: String, isFinal: Bool = true, language: SpokenLanguage? = nil,
                 speaker: String? = nil) {
         (self.id, self.side, self.time, self.text, self.isFinal, self.language) = (id, side, time, text, isFinal, language)
         self.speaker = speaker
     }
+
+    /// Whether a line heard in another language is reason enough for a Translation tab. A word or two may only have sounded like one.
+    public static func isSurelyAnotherLanguage(_ text: String) -> Bool { text.split(whereSeparator: \.isWhitespace).count >= 3 }
 
     /// What the line is shown under.
     public var label: String {
@@ -205,6 +210,8 @@ public struct CallSetup: Equatable, Sendable {
     public var looksThingsUp = true, searchesWeb = true
     /// Whether questions get an answer by themselves. Remembered in the same way.
     public var isProactive = true
+    /// Whether the AI translates the call, where it can, rather than macOS. Remembered.
+    public var translatesWithAssistant = true
 
     public init(appID: String? = nil, microphoneOnly: Bool = false, windowID: String? = nil, language: LanguageSetting = .english, userName: String = "",
                 participants: String = "", background: String = "") {
@@ -301,6 +308,29 @@ public struct LiveNotes: Equatable, Sendable {
     }
 
     var isEmpty: Bool { followUps.isEmpty && summary.isEmpty && decisions.isEmpty }
+}
+
+/// Reading the call in another language than the one spoken.
+public struct LiveTranslation: Equatable, Sendable {
+    public enum State: Equatable, Sendable {
+        case ready
+        /// macOS can translate these, once the user has downloaded them. Language codes such as "en".
+        case needsDownload(from: String, to: String)
+    }
+
+    /// What the call is translated to. Nil while nothing is.
+    public var language: LanguageSetting?
+    /// Whether there is anything to read in another language, so there is a tab for it.
+    public var isShown: Bool
+    /// What the user can choose to read in. Empty when that is settled by the language picked before the call.
+    public var choices: [LanguageSetting]
+    public var state: State
+    /// Translations of the questions asked and of those the user could ask, by the original.
+    public var questions: [String: String]
+
+    public init(language: LanguageSetting? = nil, isShown: Bool = false, choices: [LanguageSetting] = [], state: State = .ready, questions: [String: String] = [:]) {
+        (self.language, self.isShown, self.choices, self.state, self.questions) = (language, isShown, choices, state, questions)
+    }
 }
 
 /// A window or display the user may be presenting.
@@ -433,6 +463,7 @@ public struct LiveCall: Equatable, Sendable {
     public var help = ""
     /// What the user gave for this call. They are used also when lookups are off.
     public var files: [AttachedFile] = []
+    public var translation = LiveTranslation()
 
     /// Whether a lookup has anywhere to go.
     var canLookUp: Bool { files.contains { if case .ready = $0.state { true } else { false } } || looksThingsUp && (lookupPlaces.accounts || lookupPlaces.web && searchesWeb) }
@@ -544,6 +575,8 @@ public struct CallReport: Identifiable, Equatable, Sendable {
     public var lookups: [LookedUp] = []
     /// The names of the files the user gave.
     public var files: [String] = []
+
+    var hasTranslation: Bool { transcript.contains { $0.translation != nil && TranscriptLine.isSurelyAnotherLanguage($0.text) } }
 
     public init(id: UUID = UUID(), title: String, appName: String, date: Date, duration: TimeInterval?,
                 state: State = .ready, problem: Problem? = nil, summary: String = "", decisions: [String] = [], actionItems: [ActionItem] = [], transcript: [TranscriptLine] = []) {

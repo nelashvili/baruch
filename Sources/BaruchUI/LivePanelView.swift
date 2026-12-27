@@ -1,4 +1,5 @@
 import SwiftUI
+import Translation
 
 /// What the live view can do. A nil action hides its control.
 public struct LiveCallActions {
@@ -19,6 +20,10 @@ public struct LiveCallActions {
     public var renameSpeaker: RenameSpeaker?
     /// The user put the host's help away. What is in it now shouldn't come back.
     public var hideHelp: (@MainActor () -> Void)?
+    /// Translates this call to another language, or stops with nil.
+    public var translate: (@MainActor (LanguageSetting?) -> Void)?
+    /// The languages that `LiveTranslation.State.needsDownload` asked for are there now.
+    public var translationDownloaded: (@MainActor () -> Void)?
 
     /// `share(nil)` means the user stopped presenting.
     public init(stop: @escaping @MainActor () -> Void, answerNow: @escaping @MainActor () -> Void, updateNotes: @escaping @MainActor () -> Void,
@@ -35,13 +40,18 @@ public struct LiveCallActions {
 }
 
 /// The call while it runs, with what to say now at the top: the answer while a question is open, then questions to ask.
-/// Once answered, the answer folds to one line. The summary comes last. Everything else is in the menu or behind the last line heard. The answer is at the top and grows downwards, so its lines stay put while it is
-/// written. Notes hold still while scrolled.
+/// Once answered, the answer folds to one line. Below are the tabs: the summary, the transcript, and the transcript in the
+/// user's language when others speak another. Everything else is in the menu. The answer is at the top and grows downwards, so
+/// its lines stay put while it is written. Each tab holds still while scrolled, and is as it was when the user comes back to it.
 public struct LivePanelView: View {
     let call: LiveCall
     let levels: @MainActor () -> AudioLevels
     let actions: LiveCallActions
     @State private var tab: Tab
+    /// Tabs opened before. They stay in place, unseen, so each keeps where it was scrolled to.
+    @State private var opened: Set<Tab> = []
+    /// The user asked for a translation, so its tab opens once there is one.
+    @State private var awaitsTranslation = false
     /// The earlier answer being looked at; nil follows the latest.
     @State private var heldAnswer: SuggestedAnswer.ID?
     @State private var height: CGFloat = 740
@@ -56,7 +66,7 @@ public struct LivePanelView: View {
     private struct FoldKey: Equatable { let id: UUID, isSpent: Bool }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    public enum Tab: Sendable { case notes, transcript }
+    public enum Tab: Sendable { case notes, transcript, translation }
 
     /// `levels` is a closure because it changes many times a second: only the meters read it, so only they redraw.
     public init(_ call: LiveCall, levels: @escaping @MainActor () -> AudioLevels, tab: Tab = .notes, foldDelay: Double = 5, actions: LiveCallActions) {
@@ -92,7 +102,7 @@ public struct LivePanelView: View {
                                 if foldedAnswer == answer.id, heldAnswer == nil {
                                     FoldedAnswer(answer: answer) { foldedAnswer = nil; openedAnswer = answer.id }
                                 } else {
-                                    AnswerCard(answer: answer, isCurrent: index == currentIndex, maxHeight: height * 0.5, copy: actions.copy) { heldAnswer = nil }
+                                    AnswerCard(answer: answer, translation: answer.question.flatMap { call.translation.questions[$0] }, isCurrent: index == currentIndex, maxHeight: height * 0.5, copy: actions.copy) { heldAnswer = nil }
                                 }
                             }
                             .padding(.horizontal, 12).padding(.bottom, 12)
@@ -111,12 +121,25 @@ public struct LivePanelView: View {
                             HelpCard(text: call.help, maxHeight: height * (showsLookup ? 0.16 : 0.3), hide: actions.hideHelp)
                                 .padding(.horizontal, 12).padding(.bottom, 12)
                         }
-                        if tab == .notes, !call.notes.followUps.isEmpty { FollowUps(items: Array(call.notes.followUps.prefix(2))) }
+                        if !call.notes.followUps.isEmpty { FollowUps(items: Array(call.notes.followUps.prefix(2)), translations: call.translation.questions) }
                     }
                 }
                 .layoutPriority(1)
-                Group {
-                    if tab == .notes { NotesTab(call: call) } else { TranscriptTab(lines: call.transcript, rename: actions.renameSpeaker) }
+                tabs
+                ZStack {
+                    page(.notes) { NotesTab(call: call) }
+                    page(.transcript) { TranscriptTab(lines: call.transcript, rename: actions.renameSpeaker) }
+                    if call.translation.isShown {
+                        page(.translation) {
+                            VStack(spacing: 0) {
+                                if case .needsDownload(let from, let to) = call.translation.state {
+                                    LanguageDownload(from: from, to: to, done: actions.translationDownloaded).id(from + to)
+                                        .padding(.horizontal, 12).padding(.bottom, 10)
+                                }
+                                TranscriptTab(lines: call.transcript, isTranslated: true, rename: actions.renameSpeaker)
+                            }
+                        }
+                    }
                 }
                 .frame(minHeight: 100, maxHeight: .infinity)
             }
@@ -131,6 +154,16 @@ public struct LivePanelView: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height = $0 }
         .background(Theme.window)
         .background { shortcuts }
+        .onChange(of: tab) { old, _ in
+            opened.insert(old)
+            awaitsTranslation = false
+        }
+        .onChange(of: call.translation.isShown) {
+            if !call.translation.isShown {
+                opened.remove(.translation)
+                if tab == .translation { tab = .transcript }
+            } else if awaitsTranslation { tab = .translation }
+        }
         .modifier(TakesFiles(actions: takesFiles ? actions.files : nil, isPicking: $isPicking))
         .tint(Theme.accent)
     }
@@ -144,6 +177,45 @@ public struct LivePanelView: View {
     private var takesFiles: Bool { ![.preparing, .finishing].contains(call.status) }
     /// One at a time.
     private var canLookUpNow: Bool { canAsk && call.canLookUp && call.lookups.last?.state != .looking }
+
+    // MARK: Tabs
+
+    private var shownTab: Tab { tab == .translation && !call.translation.isShown ? .transcript : tab }
+
+    private var tabs: some View {
+        HStack(spacing: 8) {
+            PillTabs(title: "Show", options: [(String(localized: "Summary"), .notes), (String(localized: "Transcript"), .transcript)]
+                + (call.translation.isShown ? [(String(localized: "Translation"), Tab.translation)] : []),
+                     selection: Binding { shownTab } set: { tab = $0 })
+                .fixedSize()
+            Spacer(minLength: 0)
+            if call.translation.language == nil, !call.translation.choices.isEmpty, actions.translate != nil {
+                Menu {
+                    Section("Read the call in") {
+                        ForEach(call.translation.choices) { choice in Button(choice.label) { translate(to: choice) } }
+                    }
+                } label: { Label("Translate", systemImage: "translate") }
+                    .menuStyle(.button).menuIndicator(.hidden).buttonStyle(PillButtonStyle(kind: .quiet)).fixedSize()
+                    .help("Read this call in another language")
+            }
+        }
+        .padding(.horizontal, 12).padding(.top, 2).padding(.bottom, 10)
+    }
+
+    private func translate(to language: LanguageSetting?) {
+        awaitsTranslation = language != nil
+        actions.translate?(language)
+        if language != nil, call.translation.isShown { tab = .translation }
+    }
+
+    @ViewBuilder private func page(_ page: Tab, @ViewBuilder content: () -> some View) -> some View {
+        if shownTab == page || opened.contains(page) {
+            content()
+                .opacity(shownTab == page ? 1 : 0)
+                .allowsHitTesting(shownTab == page)
+                .accessibilityHidden(shownTab != page)
+        }
+    }
 
     private func stepAnswer(by step: Int) {
         guard let index = answerIndex, call.answers.indices.contains(index + step) else { return }
@@ -270,6 +342,12 @@ public struct LivePanelView: View {
                     }
                 }
             }
+            if !call.translation.choices.isEmpty, actions.translate != nil {
+                Picker("Translate to", selection: Binding { call.translation.language } set: { translate(to: $0) }) {
+                    Text("None").tag(LanguageSetting?.none)
+                    ForEach(call.translation.choices) { Text($0.label).tag(Optional($0)) }
+                }
+            }
             if let share = actions.share {
                 Picker("I'm sharing", selection: Binding { call.sharingID } set: { share($0) }) {
                     Text("Nothing").tag(ShareSource.ID?.none)
@@ -299,6 +377,9 @@ public struct LivePanelView: View {
             Button(String()) { if canLookUpNow { actions.lookUp?() } }.keyboardShortcut("k")
             Button(String()) { stepAnswer(by: -1) }.keyboardShortcut("[")
             Button(String()) { stepAnswer(by: 1) }.keyboardShortcut("]")
+            Button(String()) { tab = .notes }.keyboardShortcut("1")
+            Button(String()) { tab = .transcript }.keyboardShortcut("2")
+            Button(String()) { if call.translation.isShown { tab = .translation } }.keyboardShortcut("3")
             if let toggle = call.status == .paused ? actions.resume : call.status == .listening ? actions.pause : nil {
                 Button(String(), action: toggle).keyboardShortcut("p")
             }
@@ -308,30 +389,22 @@ public struct LivePanelView: View {
 
     // MARK: Footer
 
-    /// The last line heard shows that Baruch is keeping up, and opens the transcript.
+    /// The last line heard and the meters show that Baruch is keeping up.
     private var footer: some View {
-        Button { tab = tab == .notes ? .transcript : .notes } label: {
-            let line = call.transcript.last
-            HStack(spacing: 6) {
-                if tab == .transcript {
-                    Text("Back to the summary").foregroundStyle(Theme.brandText)
-                    Spacer()
-                    LevelMeters(active: call.status == .listening, microphoneOnly: call.microphoneOnly != nil, levels: levels)
-                } else {
-                    Text(line?.text ?? String(localized: "Nothing heard yet")).foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.head)
-                        .directed(by: line?.text ?? "").environment(\.blockLanguage, line?.language)
-                    Text("Transcript").foregroundStyle(Theme.brandText).fixedSize()
-                }
+        let line = call.transcript.last, translation = shownTab == .translation ? line?.translation : nil
+        let text = translation ?? line?.text
+        return HStack(spacing: 10) {
+            Text(text ?? String(localized: "Nothing heard yet")).font(.system(size: 11)).foregroundStyle(Theme.muted).lineLimit(1).truncationMode(.head)
+                .directed(by: text ?? "").environment(\.blockLanguage, translation == nil ? line?.language : nil)
+                .accessibilityLabel(text.map { String(localized: "Last heard: \($0)") } ?? String(localized: "Nothing heard yet"))
+            HStack(spacing: 8) {
+                LevelMeters(active: call.status == .listening, microphoneOnly: call.microphoneOnly != nil, levels: levels)
             }
-            .font(.system(size: 11))
-            .padding(.horizontal, 16)
-            .frame(height: 36)
-            .contentShape(.rect)
+            .fixedSize()
         }
-        .buttonStyle(.plain)
+        .padding(.horizontal, 16)
+        .frame(height: 36)
         .overlay(alignment: .top) { Divider().overlay(Theme.border) }
-        .help(tab == .notes ? "Show the transcript" : "Show the summary")
-        .accessibilityLabel(tab == .notes ? "Show transcript" : "Show summary")
     }
 }
 
@@ -376,6 +449,8 @@ private struct FoldedAnswer: View {
 /// As tall as what it says, up to `maxHeight`: one line for a quick question, a list of hints for a big one.
 private struct AnswerCard: View {
     let answer: SuggestedAnswer
+    /// Of the question.
+    let translation: String?
     let isCurrent: Bool
     let maxHeight: CGFloat
     let copy: @MainActor (String) -> Void
@@ -385,13 +460,16 @@ private struct AnswerCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .top, spacing: 8) {
-                Text(answer.question ?? String(localized: "Suggested answer"))
-                    .font(.system(size: 11)).foregroundStyle(Theme.muted)
-                    .lineLimit(2)
-                    .directed(by: answer.question ?? "")
-                    .help(answer.question ?? "")
-                    .accessibilityLabel(answer.question.map { String(localized: "They asked: \($0)") } ?? String(localized: "Suggested answer"))
-                    .padding(.top, 7)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(answer.question ?? String(localized: "Suggested answer"))
+                        .font(.system(size: 11)).foregroundStyle(Theme.muted)
+                        .lineLimit(2)
+                        .directed(by: answer.question ?? "")
+                        .help(answer.question ?? "")
+                        .accessibilityLabel(answer.question.map { String(localized: "They asked: \($0)") } ?? String(localized: "Suggested answer"))
+                    if let translation { SmallTranslation(text: translation).lineLimit(2).help(translation) }
+                }
+                .padding(.top, 7)
                 if !isCurrent { Button("Back to current", action: showCurrent).buttonStyle(PillButtonStyle(kind: .quiet)).fixedSize() }
                 CopyButton { copy(answer.hints.isEmpty ? answer.text : answer.hints.map { "- \($0.text)" }.joined(separator: "\n")) }
                     .buttonStyle(IconButtonStyle()).help("Copy this answer")
@@ -595,16 +673,20 @@ private struct NotesTab: View {
 /// Questions the user could ask, right under the answer, since both are things to say.
 private struct FollowUps: View {
     let items: [String]
+    let translations: [String: String]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             SectionLabel("You could ask")
             ForEach(Array(items.enumerated()), id: \.offset) { _, text in
-                Text(text)
-                    .font(.system(size: 13)).foregroundStyle(Theme.text).lineSpacing(2)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .textSelection(.enabled)
-                    .directed(by: text)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(text)
+                        .font(.system(size: 13)).foregroundStyle(Theme.text).lineSpacing(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .textSelection(.enabled)
+                        .directed(by: text)
+                    if let translation = translations[text] { SmallTranslation(text: translation).fixedSize(horizontal: false, vertical: true) }
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -613,10 +695,79 @@ private struct FollowUps: View {
     }
 }
 
+/// What a question means, under the question, which is there to be said or answered as it is.
+private struct SmallTranslation: View {
+    let text: String
+
+    var body: some View {
+        Text(text).font(.system(size: 11)).foregroundStyle(Theme.muted).textSelection(.enabled)
+            .directed(by: text)
+            .environment(\.blockLanguage, nil)  // The block is in the other language.
+    }
+}
+
+// MARK: Translation
+
+/// macOS downloads a language only after asking the user, in a sheet of its own.
+private struct LanguageDownload: View {
+    let from, to: String
+    let done: (@MainActor () -> Void)?
+    @State private var request: TranslationSession.Configuration?
+    @State private var isRunning = false
+    @State private var failure: String?
+
+    var body: some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Translation needs a download").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.text)
+                Group {
+                    if let failure { Text(failure).foregroundStyle(Theme.redText) } else {
+                        Text("macOS translates \(name(from)) to \(name(to)) on this Mac once it has both languages.").foregroundStyle(Theme.muted)
+                    }
+                }
+                .font(.system(size: 11)).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+            if isRunning { ProgressView().controlSize(.small) } else {
+                Button(failure == nil ? "Download" : "Try again", action: start).buttonStyle(PillButtonStyle()).fixedSize()
+            }
+        }
+        .padding(.leading, 14).padding(.trailing, 8).padding(.vertical, 8)
+        .card()
+        .accessibilityElement(children: .contain)
+        .translationTask(request) { session in
+            nonisolated(unsafe) let session = session  // Nothing else has it.
+            do {
+                try await session.prepareTranslation()
+                finish(nil)
+            } catch { finish(error) }
+        }
+    }
+
+    private func name(_ code: String) -> String { Locale.current.localizedString(forIdentifier: code) ?? code }
+
+    private func start() {
+        (isRunning, failure) = (true, nil)
+        guard request == nil else { request?.invalidate(); return }
+        let (from, to) = (Locale.Language(identifier: from), Locale.Language(identifier: to))
+        // The engine that will translate, or macOS may download for its other one.
+        if #available(macOS 26.4, *) { request = .init(source: from, target: to, preferredStrategy: .highFidelity) }
+        else { request = .init(source: from, target: to) }
+    }
+
+    private func finish(_ error: (any Error)?) {
+        isRunning = false
+        guard let error else { done?(); return }
+        if error is CancellationError || (error as? CocoaError)?.code == .userCancelled { return }
+        failure = error.localizedDescription
+    }
+}
+
 // MARK: Transcript
 
 private struct TranscriptTab: View {
     let lines: [TranscriptLine]
+    var isTranslated = false
     let rename: RenameSpeaker?
     /// Typing a name: the line it belongs to must not move away.
     @State private var isNaming = false
@@ -632,7 +783,7 @@ private struct TranscriptTab: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             ScrollView {
-                TranscriptList(lines: lines, rename: rename) { isNaming = $0 }.padding(.horizontal, 16).padding(.bottom, 16)
+                TranscriptList(lines: lines, isTranslated: isTranslated, rename: rename) { isNaming = $0 }.padding(.horizontal, 16).padding(.bottom, 16)
             }
             .scrollPosition($scroll)
             .defaultScrollAnchor(.bottom, for: .initialOffset)

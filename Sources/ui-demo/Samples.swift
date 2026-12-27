@@ -112,6 +112,42 @@ import SwiftUI
         (.me, "We'll keep it. It tested well."),
     ], pendingLast: false)
 
+    // MARK: Translated
+
+    private static let english: [String] = [
+        "Thanks for joining. I went over the beta numbers yesterday and they look better than I expected.",
+        "Great. Anything you want to check before we talk about dates?",
+        "Mainly the mobile flow. People drop off at the address step.",
+        "Tom thinks it's because of the postcode API.",
+        "We saw it too. There is a timeout on slow connections, so we'll let people type their address by hand.",
+        "Works for me. Then let's run both versions side by side for two weeks.",
+        "OK.",
+        "So how did conversion change in the beta, and what about moving to PostgreSQL 17 before launch?",
+    ]
+
+    /// Read in Hebrew, though all but the user's own words are in English; or the other way round.
+    static func translated(to language: SpokenLanguage, state: LiveTranslation.State = .ready) -> LiveCall {
+        let hebrew = language == .hebrew
+        return edited(live(hebrew ? .english : .hebrew, notes: hebrew ? notesHebrew : notes, setting: hebrew ? .hebrew : .english)) {
+            $0.transcript = zip(transcriptHebrew, english).map { line, english in
+                var line = line
+                let isSame = hebrew && line.side == .me
+                if !isSame { (line.text, line.translation) = hebrew ? (english, line.text) : (line.text, english) }
+                line.language = hebrew && !isSame ? .english : .hebrew
+                if state != .ready { line.translation = nil }
+                return line
+            }
+            let said = hebrew ? notes.followUps : notesHebrew.followUps, read = hebrew ? notesHebrew.followUps : notes.followUps
+            $0.notes.followUps = said
+            $0.answers = [SuggestedAnswer(question: hebrew ? question : questionHebrew, text: hebrew ? answer : answerHebrew, state: .done)]
+            $0.translation = LiveTranslation(language: hebrew ? .hebrew : .english, isShown: true, state: state)
+            if state == .ready {
+                $0.translation.questions = Dictionary(uniqueKeysWithValues: zip(said, read))
+                $0.translation.questions[hebrew ? question : questionHebrew] = hebrew ? questionHebrew : english.last
+            }
+        }
+    }
+
     static let shareSources = [
         ShareSource(id: "s1", name: "Checkout results - Keynote", kind: .window),
         ShareSource(id: "s2", name: "Terminal", kind: .window),

@@ -3,9 +3,16 @@ import SwiftUI
 /// What holds for every call. The switches in the window during a call change that call only.
 public struct SettingsView: View {
     @Binding var setup: CallSetup
+    /// The call going on keeps the AI it began with, whatever is picked for the next.
+    let callUsesClaude: Bool
     @Bindable private var privacy = ScreenPrivacy.shared
 
-    public init(setup: Binding<CallSetup>) { _setup = setup }
+    public init(setup: Binding<CallSetup>, callUsesClaude: Bool = false) {
+        _setup = setup
+        self.callUsesClaude = callUsesClaude
+    }
+
+    var offersClaudeTranslation: Bool { setup.provider == .claude || callUsesClaude }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -21,6 +28,10 @@ public struct SettingsView: View {
                     Divider().overlay(Theme.border)
                     row("Search the web too", detail: Text("The search words go to your AI provider and a search service."), isOn: $setup.searchesWeb)
                         .disabled(!setup.looksThingsUp)
+                }
+                if offersClaudeTranslation {
+                    Divider().overlay(Theme.border)
+                    row("Translate with Claude", detail: Text("Better with idioms and jargon. The lines and questions to translate go to Claude during the call. Otherwise macOS translates, on this Mac."), isOn: $setup.translatesWithAssistant)
                 }
             }
             .card()

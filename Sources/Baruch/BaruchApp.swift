@@ -36,7 +36,7 @@ struct BaruchApp: App {
         .commands {
             WindowPlaceCommands()
         }
-        Settings { SettingsView(setup: $model.setup).onAppear { ScreenPrivacy.shared.start() } }
+        Settings { SettingsView(setup: $model.setup, callUsesClaude: model.callUsesClaude).onAppear { ScreenPrivacy.shared.start() } }
         MenuBarExtra {
             MenuBarContent(model: model)
         } label: {

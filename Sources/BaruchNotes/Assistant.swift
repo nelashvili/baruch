@@ -13,6 +13,8 @@ public protocol Assistant: Sendable {
     /// What it can look up during a call. A kind belongs here only once a test with the real program showed that its run can
     /// use nothing else: see `AssistantRequest.Tools`.
     var lookups: Set<LookupKind> { get }
+    /// Whether it is quick and good enough to translate each line of a call.
+    var translatesLines: Bool { get }
     /// Whether it can read the user's own calendar, email and files, which the briefing needs.
     var canLookUp: Bool { get }
     /// The tools it may use for that, all of them read-only.
@@ -21,6 +23,7 @@ public protocol Assistant: Sendable {
 
 extension Assistant {
     public var lookups: Set<LookupKind> { [] }
+    public var translatesLines: Bool { false }
 
     public func run(_ request: AssistantRequest) async throws -> AssistantReply {
         for try await part in stream(request) {

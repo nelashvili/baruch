@@ -283,6 +283,8 @@ struct SummaryText: View {
 struct TranscriptList: View {
     let lines: [TranscriptLine]
     var size: CGFloat = 13
+    /// Lines that have a translation show it, with what was said below it.
+    var isTranslated = false
     /// Nil when names aren't the user's to change.
     var rename: RenameSpeaker?
     /// Told while the user types a name, so the list can hold still.
@@ -294,7 +296,7 @@ struct TranscriptList: View {
                 // Consecutive lines from one side read as a paragraph group under a single name.
                 // Without names there is only the time to tell them apart.
                 let first = index == 0 || lines[index - 1].label != line.label || line.label.isEmpty && lines[index - 1].time != line.time
-                TranscriptRow(line: line, isFirst: first, size: size, names: { Set(lines.compactMap(\.changeableName)) }, rename: rename, isNaming: isNaming)
+                TranscriptRow(line: line, translation: isTranslated && line.translation != line.text ? line.translation : nil, isFirst: first, size: size, names: { Set(lines.compactMap(\.changeableName)) }, rename: rename, isNaming: isNaming)
                     .padding(.top, index == 0 ? 0 : first ? 14 : 4)
             }
         }
@@ -306,6 +308,8 @@ public typealias RenameSpeaker = @MainActor (_ was: String, _ name: String) -> V
 
 private struct TranscriptRow: View {
     let line: TranscriptLine
+    /// Shown in place of the text, which goes below it.
+    let translation: String?
     let isFirst: Bool
     let size: CGFloat
     /// Everyone's in the call.
@@ -344,17 +348,27 @@ private struct TranscriptRow: View {
                     if let naming { SpeakerNameField(was: naming, others: names().subtracting([naming]), rename: rename ?? { _, _ in }) { self.naming = nil } }
                 }
             }
-            Text(line.text)
+            Text(translation ?? line.text)
                 .font(.system(size: size))
                 .foregroundStyle(line.isFinal ? Theme.body : Theme.muted)
                 .lineSpacing(2)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
+            if translation != nil {
+                Text(line.text)
+                    .font(.system(size: size - 2))
+                    .foregroundStyle(Theme.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+                    .directed(by: line.text)
+                    .environment(\.blockLanguage, line.language)
+                    .padding(.bottom, 4)
+            }
         }
-        .directed(by: line.text)
-        .environment(\.blockLanguage, line.language)
+        .directed(by: translation ?? line.text)
+        .environment(\.blockLanguage, translation == nil ? line.language : nil)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(verbatim: line.label.isEmpty ? line.text : "\(line.label): \(line.text)"))
+        .accessibilityLabel(Text(verbatim: (line.label.isEmpty ? "" : "\(line.label): ") + (translation.map { "\($0)\n" } ?? "") + line.text))
         .accessibilityActions { if isFirst, let changeable { Button("Rename “\(changeable)”…") { naming = changeable } } }
         .onChange(of: naming != nil) { isNaming(naming != nil) }
         .onDisappear { if naming != nil { isNaming(false) } }

@@ -192,7 +192,24 @@ public final class CallSession {
     /// About how many seconds until everything heard is written down. Ask before quitting.
     public var secondsBehind: Double { backlog.timeLeft }
 
-    init(library: CallLibrary) { self.library = library }
+    /// What is said, in the language the user reads in.
+    let translator: LineTranslator
+    private let callTranslator: CallTranslator
+    /// Whether the assistant translates, if it can, rather than macOS. The lines go to its provider then.
+    public var translatesWithAssistant = HostSettings.defaults.object(forKey: CallSession.translationKey) as? Bool ?? true {
+        didSet {
+            callTranslator.allow(translatesWithAssistant)
+            translator.recheck()
+        }
+    }
+    static let translationKey = "translatesWithAssistant"
+
+    init(library: CallLibrary, translator: any Translating = AppleTranslator()) {
+        self.library = library
+        callTranslator = CallTranslator(macOS: translator)
+        self.translator = LineTranslator(callTranslator)
+        callTranslator.allow(translatesWithAssistant)
+    }
 
     private static var needsRecordingPermission: String {
         String(localized: "\(permissionName) needs Screen & System Audio Recording permission. Turn it on in System Settings > Privacy & Security, then reopen the app.")
@@ -222,6 +239,8 @@ public final class CallSession {
         (error, stoppedEarly) = (nil, false)
         lines = []
         heldBack = []
+        translator.start(into: nil)
+        callTranslator.use(nil)
         notes = nil
         briefing = nil
         finalNotes = nil
@@ -355,6 +374,9 @@ public final class CallSession {
         callID = UUID()
         began = Date()
         state = .listening
+        translator.start(into: languageChoice.fixed)
+        isTranslationChosen = false
+        awaitsAssistant = false
         keepSaving()
         if takesNotes { startNotes() }
         onBegin()
@@ -382,9 +404,12 @@ public final class CallSession {
         briefingRun?.cancel()
         briefingRun = nil
         heldBack.forEach(release)  // The final notes need the last words.
+        await translator.finish(within: translationPatience)
+        callTranslator.use(nil)
         saving?.cancel()
         saving = nil
         save()
+        translator.stop()  // Nothing that comes later would be saved.
         notes?.letGoOfFiles()
         state = .idle
         onEnd()
@@ -409,14 +434,67 @@ public final class CallSession {
         return true
     }
 
+    // MARK: Translation
+
+    /// The user chose what to read this call in, rather than before it.
+    private var isTranslationChosen = false
+    /// How long the end of a call waits for the last translations. Shorter in tests.
+    @ObservationIgnored var translationPatience = Duration.seconds(5)
+
+    /// Whether there is anything to read in another language. What was translated stays, also when nobody can go on with it.
+    var showsTranslation: Bool {
+        guard translator.into != nil else { return false }
+        if isTranslationChosen, !translator.isUnsupported { return true }
+        return lines.contains {
+            $0.isFinal && (translator.translates($0.language) || translator.lines[$0.id] != nil)
+                && (isTranslationChosen || BaruchUI.TranscriptLine.isSurelyAnotherLanguage($0.text))
+        }
+    }
+
+    /// The assistant is still being looked for, so it isn't known yet whether it will translate.
+    private var awaitsAssistant = false
+    var mayGetTranslator: Bool { awaitsAssistant && translatesWithAssistant }
+
+    /// Translates this call, with what was said so far, or stops with nil.
+    func translate(to language: CallLanguage?) {
+        guard state == .listening || state == .stopping, language != translator.into else { return }
+        translator.start(into: language)
+        isTranslationChosen = language != nil
+        for line in lines where line.isFinal && !heldBack.contains(line.id) {
+            translator.add(line.id, line.text, in: line.language, isEarlier: true)
+        }
+        if let notes { translator.setQuestions(Self.questions(in: notes)) }
+    }
+
+    /// Those on screen: the one asked last, what the user could ask, and then earlier ones.
+    private static func questions(in notes: CallNotes) -> [String] {
+        let asked = Array(notes.answers.compactMap(\.question).reversed())
+        return asked.prefix(1) + notes.notes.followUps + asked.dropFirst()
+    }
+
+    private func watchQuestions(of call: CallNotes) {
+        let questions = withObservationTracking { Self.questions(in: call) } onChange: { [weak self] in
+            Task { @MainActor in
+                guard let self, self.notes === call else { return }
+                self.watchQuestions(of: call)
+            }
+        }
+        // Answers change with every word written; most of the time their questions don't.
+        if questions != knownQuestions { translator.setQuestions(questions) }
+        knownQuestions = questions
+    }
+    @ObservationIgnored private var knownQuestions: [String] = []
+
     // MARK: For the host
 
     /// Every line so far, in the order they were said. Who said a line can become known, or change, later in the call.
     public var transcript: [BaruchUI.TranscriptLine] { lines.map(shown) }
 
     func shown(_ line: Line) -> BaruchUI.TranscriptLine {
-        .init(id: line.id, side: side(of: line) == .me ? .me : .them, time: line.time, text: line.text, isFinal: line.isFinal,
-              speaker: speakerNames[line.id])
+        var shown = BaruchUI.TranscriptLine(id: line.id, side: side(of: line) == .me ? .me : .them, time: line.time, text: line.text, isFinal: line.isFinal,
+                                            speaker: speakerNames[line.id])
+        shown.translation = translator.lines[line.id]?.text
+        return shown
     }
 
     /// Whose line it is. With only the microphone, that is told by voice: lines without a name are the user's.
@@ -470,7 +548,7 @@ public final class CallSession {
         call.language = notesLanguage
         call.background = background
         let names = speakerNames
-        call.transcript = lines.map { .init(id: $0.id, isMe: side(of: $0) == .me, time: $0.time, text: $0.text, name: names[$0.id]) }
+        call.transcript = lines.map { .init(id: $0.id, isMe: side(of: $0) == .me, time: $0.time, text: $0.text, name: names[$0.id], translation: translator.lines[$0.id]?.text) }
         if let notes {
             call.notes = .init(notes.notes)
             let found = notes.lookups.shown.compactMap(SavedCall.Lookup.init)
@@ -484,6 +562,7 @@ public final class CallSession {
 
     /// Finds Claude in the background, so a slow or missing Claude never delays the transcript.
     private func startNotes() {
+        awaitsAssistant = true
         notesSetup = Task { [weak self] in
             do {
                 guard let assistant = try await self?.library.findAssistant() else { return }
@@ -504,8 +583,16 @@ public final class CallSession {
                 // Stopped while this was getting ready: the last words are still to come, and nothing is looked up for them.
                 if state != .listening { call.lookups.stop() }
                 self.assistant = assistant
+                callTranslator.use(assistant)
+                let recheck = translator.recheck()
+                Task {
+                    await recheck.value
+                    if self.notes === call { self.awaitsAssistant = false }
+                }
                 watchNotes(of: call)
                 notes = call
+                knownQuestions = []
+                watchQuestions(of: call)
                 for line in lines where line.isFinal && !heldBack.contains(line.id) { note(line) }
                 call.start()
                 if wantsBriefing, assistant.canLookUp { startBriefing(using: assistant, for: call, language: language) }
@@ -513,7 +600,9 @@ public final class CallSession {
                 try await Task.sleep(for: .seconds(45))
                 await call.updateNotes()
             } catch {
-                if !Task.isCancelled { self?.setupError = error as? ClaudeError ?? .failed(error.localizedDescription) }
+                guard !Task.isCancelled else { return }
+                self?.setupError = error as? ClaudeError ?? .failed(error.localizedDescription)
+                self?.awaitsAssistant = false
             }
         }
     }
@@ -557,6 +646,16 @@ public final class CallSession {
             return "[\(line.time.formatted(date: .omitted, time: .standard))] \(who): \(line.text)"
         }
             .joined(separator: "\n")
+    }
+
+    /// For tests: each translated line, with how many seconds after the words were final it came.
+    package var translationReport: String {
+        lines.compactMap { line in
+            translator.lines[line.id].map { result in
+                "[\(line.finishedAt.map { String(format: "%.1f s", result.at.timeIntervalSince($0)) } ?? "?")] \(line.text) => \(result.text)"
+            }
+        }
+        .joined(separator: "\n") + "\n\(lines.count { translator.lines[$0.id] != nil }) of \(lines.count) lines translated"
     }
 
     // MARK: Voices
@@ -849,6 +948,7 @@ public final class CallSession {
     /// To Claude and the host.
     private func handOn(_ line: Line) {
         note(line)
+        translator.add(line.id, line.text, in: line.language)
         onLine(line)
     }
 
@@ -868,7 +968,10 @@ public final class CallSession {
     /// Removes the user's lines that turned out to be the other side heard from the speakers.
     private func dropEchoes(of text: String) {
         let now = Date()
-        lines.removeAll { $0.speaker == .me && now.timeIntervalSince($0.time) < 30 && Self.repeats($0.text, text) }
+        let echoes = Set(lines.filter { $0.speaker == .me && now.timeIntervalSince($0.time) < 30 && Self.repeats($0.text, text) }.map(\.id))
+        guard !echoes.isEmpty else { return }
+        lines.removeAll { echoes.contains($0.id) }
+        translator.drop(echoes)
     }
 
     /// Whether most of a line's words are in the other. Short lines such as "yes" are never treated as echoes.

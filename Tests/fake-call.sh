@@ -2,6 +2,8 @@
 # End-to-end test: Baruch records a fake meeting app. No real call or microphone needed.
 # Usage: Tests/fake-call.sh [english|hebrew]
 #    or: Tests/fake-call.sh <english|hebrew> <them audio> <me audio> <seconds>
+# TEST_ARGS="-test-translations YES" adds more of Baruch's own arguments; see AutomatedRun.swift. An English call read in Hebrew
+# is the second form with hebrew and English audio.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 language=${1:-english}; script=""
@@ -20,6 +22,6 @@ until pid=$(pgrep -f "MacOS/FakeMeeting $them $start"); do sleep 0.1; done
 trap 'kill "$pid" 2>/dev/null' EXIT
 sleep 2
 open -g -n -W build/Baruch.app --args -test-app local.baruch.fakemeeting -test-language "$language" \
-  -test-mic "$me" -test-start-file "$start" -test-seconds "$((seconds + 2))" -test-output "$out"
+  -test-mic "$me" -test-start-file "$start" -test-seconds "$((seconds + 2))" -test-output "$out" ${TEST_ARGS:-}
 cat "$out"
 [ -z "$script" ] || Tests/check-transcript.sh "$script" "$out"

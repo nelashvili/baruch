@@ -50,6 +50,7 @@ public final class AppModel {
             choose(\.looksThingsUp, \.looksThingsUp, CallSession.lookupsKey, before: oldValue)
             choose(\.searchesWeb, \.searchesWeb, CallSession.webKey, before: oldValue)
             choose(\.isProactive, \.answersAutomatically, CallSession.proactiveKey, before: oldValue)
+            choose(\.translatesWithAssistant, \.translatesWithAssistant, CallSession.translationKey, before: oldValue)
             if setup.provider != oldValue.provider {
                 defaults.set(setup.provider.rawValue, forKey: "provider")
                 account = .checking
@@ -117,10 +118,13 @@ public final class AppModel {
         (self.session, self.library, self.hostCalls) = (session, library, hostCalls)
         let defaults = HostSettings.defaults
         WindowPlace.defaults = defaults
-        setup = CallSetup(language: defaults.string(forKey: Key.language).flatMap(LanguageSetting.init).flatMap { HostSettings.languages.contains($0) ? $0 : nil } ?? HostSettings.languages.first ?? .automatic,
+        // Whole before it is assigned: a later change would be saved as the user's choice, also when it came from a launch argument.
+        var setup = CallSetup(language: defaults.string(forKey: Key.language).flatMap(LanguageSetting.init).flatMap { HostSettings.languages.contains($0) ? $0 : nil } ?? HostSettings.languages.first ?? .automatic,
                           userName: defaults.string(forKey: Key.userName) ?? NSFullUserName())
         setup.provider = Self.picked
         (setup.looksThingsUp, setup.searchesWeb, setup.isProactive) = (session.looksThingsUp, session.searchesWeb, session.answersAutomatically)
+        setup.translatesWithAssistant = session.translatesWithAssistant
+        self.setup = setup
         shelf.onChange = { [weak session] in session?.files = $0 }
         session.onBegin = { [weak self] in self?.callBegan() }
         session.onLine = { [weak self] line in
@@ -369,6 +373,8 @@ public final class AppModel {
 
     // MARK: During a call
 
+    /// For `SettingsView`: the call going on has Claude Code, whatever is picked for the next.
+    public var callUsesClaude: Bool { isLive && callProvider == .claude }
     var isLive: Bool { session.callID != nil && (session.state == .listening || session.state == .stopping) }
 
     private var status: CallStatus {
@@ -413,6 +419,12 @@ public final class AppModel {
         call.help = shownHelp
         call.usesHostAssistant = callProvider == .host
         call.files = shelf.shown
+        call.translation = LiveTranslation(
+            language: session.translator.into.flatMap { LanguageSetting(rawValue: $0.rawValue) }, isShown: session.showsTranslation,
+            choices: session.languageChoice == .automatic && HostSettings.languages.contains(.hebrew) ? [.hebrew, .english] : [],
+            // Claude may make the download needless, so nobody is asked for it before that is known.
+            state: (callProvider == .claude && session.mayGetTranslator ? nil : session.translator.neededDownload).map { .needsDownload(from: $0.from, to: $0.to) } ?? .ready,
+            questions: session.translator.questions)
         (call.looksThingsUp, call.searchesWeb) = (session.looksThingsUp, session.searchesWeb)
         return call
     }
@@ -434,6 +446,8 @@ public final class AppModel {
         actions.renameSpeaker = { [self] was, name in if let id = session.callID { renameSpeaker(was, to: name, in: id) } }
         actions.hideHelp = { [self] in hideHelp() }
         actions.setSearchesWeb = { [self] in setForThisCall(\.searchesWeb, $0) }
+        actions.translate = { [self] in session.translate(to: $0.flatMap { CallLanguage(rawValue: $0.rawValue) }) }
+        actions.translationDownloaded = { [self] in session.translator.downloaded() }
         return actions
     }
 
@@ -450,7 +464,7 @@ public final class AppModel {
     /// What the user put away in this call, and the last of it, which may have been half written.
     private var hiddenHelp: (items: Set<String>, last: String?) = ([], nil)
     /// Of the call going on, whatever is picked for the next.
-    @ObservationIgnored private var callProvider = AssistantProvider.claude
+    private var callProvider = AssistantProvider.claude
     @ObservationIgnored private var toldHelpWanted: Bool?
 
     /// What the host found that helps in the call going on, as Markdown: all of it each time, in place of what it said before.
@@ -577,6 +591,8 @@ public final class AppModel {
             return report
         }
         guard let call = library.call(id) else { return nil }
+        // Of the lines as they were said: joined, a few single words would look like more than they are.
+        let hasTranslation = call.transcript.contains { $0.translation != nil && BaruchUI.TranscriptLine.isSurelyAnotherLanguage($0.text) }
         let state: CallReport.State = if library.writing.contains(id) { .writing }
             else if call.final != nil { .ready }
             else if let failure = library.failures[id] { .failed(Problem(failure, from: command)) }
@@ -590,7 +606,11 @@ public final class AppModel {
                 BaruchUI.ActionItem(id: UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, UInt8(index >> 8 & 255), UInt8(index & 255))),
                                     task: item.task, owner: item.owner, due: item.due)
             },
-            transcript: call.readable.map { .init(id: $0.id, side: $0.isMe ? .me : .them, time: $0.time, text: $0.text, speaker: $0.name) })
+            transcript: call.readable.map {
+                var line = BaruchUI.TranscriptLine(id: $0.id, side: $0.isMe ? .me : .them, time: $0.time, text: $0.text, speaker: $0.name)
+                line.translation = hasTranslation ? $0.translation : nil
+                return line
+            })
         report.lookups = (call.lookups ?? []).map { lookup in
             .init(id: lookup.id, query: lookup.query, place: lookup.isAboutCall == true ? .call : lookup.isFile == true ? .files : lookup.isWeb ? .web : .accounts, facts: lookup.facts.map { .init(text: $0.text, source: $0.source) })
         }
@@ -624,6 +644,7 @@ public final class AppModel {
             switch tab {
             case .notes: if let notes = calls.notes(id) { Self.copy(notes.plain, html: notes.html) }
             case .transcript: Self.copy(calls.transcript(id))
+            case .translation: Self.copy(calls.transcript(id, translated: true))
             case .ask: Self.copy(calls.answers(id))
             }
         }

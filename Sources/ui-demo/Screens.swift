@@ -65,6 +65,17 @@ struct Screen: Identifiable {
         live("2-live-hebrew-streaming", Samples.live(.hebrew, answers: [SuggestedAnswer(question: Samples.questionHebrew, text: String(Samples.answerHebrew.prefix(60)), state: .streaming)])),
         live("2-live-hebrew-transcript", Samples.live(.hebrew), tab: .transcript),
 
+        // Read in another language than the one spoken
+        live("2-translation-to-hebrew", Samples.translated(to: .hebrew), tab: .translation),
+        live("2-translation-to-hebrew-summary", Samples.translated(to: .hebrew)),
+        live("2-translation-to-english", Samples.translated(to: .english), tab: .translation),
+        live("2-translation-to-hebrew-narrow", Samples.translated(to: .hebrew), tab: .translation, width: 320),
+        live("2-translation-to-english-narrow", Samples.translated(to: .english), tab: .translation, width: 320),
+        live("2-translation-short", Samples.translated(to: .hebrew), tab: .translation, width: 340, height: 480),
+        live("2-translation-lines-only", Samples.edited(Samples.translated(to: .hebrew)) { $0.answers = []; $0.notes.followUps = [] }, tab: .translation),
+        live("2-translation-offered", Samples.edited(Samples.live()) { $0.translation.choices = [.english, .hebrew] }, tab: .transcript, width: 320),
+        live("2-translation-download", Samples.edited(Samples.translated(to: .hebrew, state: .needsDownload(from: "en", to: "he"))) { $0.answers = [] }, tab: .translation, width: 340),
+
         live("2-live-detecting-language", Samples.live(answers: [], notes: LiveNotes(), detecting: true, transcript: [])),
         live("2-live-language-corrected", Samples.live(.hebrew, setting: .hebrew)),
         live("2-live-mixed-transcript", Samples.live(transcript: Samples.transcriptMixed), tab: .transcript),
@@ -138,6 +149,8 @@ struct Screen: Identifiable {
         Screen("3-after-call-hebrew", 760, 780) { report(Samples.reportHebrew) },
         Screen("3-after-call-hebrew-transcript", 760, 780) { report(Samples.reportHebrew, tab: .transcript) },
 
+        Screen("3-after-call-translation", 760, 780) { report(Samples.edited(Samples.report) { $0.transcript = Samples.translated(to: .hebrew).transcript }, tab: .translation) },
+
         // 4. History
         Screen("4-history", 1060, 760, chrome: true) { HistoryDemo(calls: Samples.history, selection: [Samples.report.id]) },
         Screen("4-history-search", 1060, 760, chrome: true) { HistoryDemo(calls: Samples.searchResults, search: "postcode", selection: [Samples.report.id]) },
@@ -191,14 +204,16 @@ struct Screen: Identifiable {
         actions.setSearchesWeb = { _ in }
         actions.renameSpeaker = { _, _ in }
         actions.hideHelp = {}
+        actions.translate = { _ in }
+        actions.translationDownloaded = {}
         return actions
     }()
     static let reportActions = CallReportActions(copy: {}, email: {}, shared: { "" }, exportMarkdown: {}, retry: {}, delete: {}, rename: { _ in }, fix: { _ in })
 
     private static func pre(_ model: PreCall, _ setup: CallSetup) -> PreCallDemo { PreCallDemo(model: model, setup: setup) }
 
-    private static func live(_ name: String, _ call: LiveCall, tab: LivePanelView.Tab = .notes) -> Screen {
-        Screen(name, 400, 760) { LivePanelView(call, levels: { Samples.levels }, tab: tab, actions: liveActions).environment(\.openAssistantSettings, {}) }
+    private static func live(_ name: String, _ call: LiveCall, tab: LivePanelView.Tab = .notes, width: CGFloat = 400, height: CGFloat = 760) -> Screen {
+        Screen(name, width, height) { LivePanelView(call, levels: { Samples.levels }, tab: tab, actions: liveActions).environment(\.openAssistantSettings, {}) }
     }
 
     private static func report(_ report: CallReport, tab: CallReportView.Tab = .notes) -> CallReportView {

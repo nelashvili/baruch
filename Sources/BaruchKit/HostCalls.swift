@@ -114,8 +114,12 @@ public final class HostCalls {
                 "<meta charset=\"utf-8\"><div dir=\"\(content.language == .hebrew ? "rtl" : "ltr")\"><h2>\(NotesMarkdown.safe(title(call)))</h2><p>\(NotesMarkdown.safe(day))</p>\(notes.html)</div>")
     }
 
-    func transcript(_ id: UUID) -> String {
-        (contents[id]?.transcript ?? []).map { $0.label.isEmpty ? $0.text : "\($0.label): \($0.text)" }.joined(separator: "\n")
+    func transcript(_ id: UUID, translated: Bool = false) -> String {
+        (contents[id]?.transcript ?? []).map { line in
+            let text = translated ? line.translation ?? line.text : line.text
+            return line.label.isEmpty ? text : "\(line.label): \(text)"
+        }
+        .joined(separator: "\n")
     }
 
     func answers(_ id: UUID) -> String {

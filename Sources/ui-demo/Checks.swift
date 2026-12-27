@@ -48,6 +48,36 @@ import SwiftUI
         try await settle()
         expect("notes hold still when scrolled (offset \(notes.offset))", try notes.pixels(top: 200, height: 180) == read)
 
+        let translation = try await Panel(tab: .translation) { call in
+            call = Samples.translated(to: .hebrew)
+            (call.answers, call.notes.followUps) = ([], [])
+            for i in 0..<20 { call.transcript.append(line("Earlier line \(i), so there is something to scroll.", "שורה קודמת \(i), כדי שיהיה מה לגלול.")) }
+        }
+        expect("translation opens at the newest line", translation.gap < 4)
+        translation.box.call.transcript.append(line("A new line while following."))
+        try await settle()
+        translation.box.call.transcript[translation.box.call.transcript.count - 1].translation = "שורה חדשה שמתורגמת אחרי שנאמרה."
+        try await settle()
+        expect("translation follows new lines and their translations", translation.gap < 4)
+        try await translation.scroll(to: 40)
+        let translated = try translation.pixels(top: 160, height: 400), kept = translation.offset
+        translation.box.call.transcript.append(line("A line that arrives while reading back.", "שורה שמגיעה תוך כדי קריאה."))
+        try await settle()
+        expect("translation holds still when scrolled up", try translation.pixels(top: 160, height: 400) == translated && translation.gap > 4)
+
+        try translation.press("2")
+        try await settle()
+        expect("the transcript opens at its newest line (\(translation.gap))", translation.gap < 4 && translation.offset != kept)
+        translation.box.call.transcript.append(line("A line while the translation is out of sight.", "שורה כשהתרגום לא נראה."))
+        try await settle()
+        expect("the transcript follows after a switch", translation.gap < 4)
+        try translation.press("3")
+        try await settle()
+        expect("translation is where it was left (\(kept) to \(translation.offset))", try translation.pixels(top: 160, height: 400) == translated)
+        translation.box.call.translation.isShown = false
+        try await settle()
+        expect("without a translation, the transcript shows", translation.gap < 4)
+
         let answer = try await Panel(tab: .notes)
         var growing = SuggestedAnswer(question: Samples.question, text: String(Samples.answer.prefix(80)), state: .streaming)
         answer.box.call.answers = [growing]
@@ -64,7 +94,11 @@ import SwiftUI
 
     struct ScrollFailed: Error { let wanted, got: CGFloat }
 
-    private static func line(_ text: String) -> TranscriptLine { TranscriptLine(side: .them, time: Date(), text: text) }
+    private static func line(_ text: String, _ translation: String? = nil) -> TranscriptLine {
+        var line = TranscriptLine(side: .them, time: Date(), text: text)
+        line.translation = translation
+        return line
+    }
     private static func settle() async throws { try await Task.sleep(for: .milliseconds(500)) }
 
     @MainActor private final class Panel {
@@ -84,10 +118,21 @@ import SwiftUI
             try await settle()
         }
 
-        /// The lowest scroll view: the notes or the transcript, not what is above them.
+        /// The lowest scroll view in sight: that of the tab, not what is above it or a tab opened before.
         private var scrollView: NSScrollView {
             func find(_ view: NSView) -> [NSScrollView] { ((view as? NSScrollView).map { [$0] } ?? []) + view.subviews.flatMap(find) }
-            return find(host).min { $0.convert($0.bounds, to: nil).minY < $1.convert($1.bounds, to: nil).minY }!
+            return find(host).filter(isSeen).min { $0.convert($0.bounds, to: nil).minY < $1.convert($1.bounds, to: nil).minY }!
+        }
+
+        private func isSeen(_ view: NSView) -> Bool {
+            sequence(first: view, next: \.superview).allSatisfy { $0.alphaValue > 0 && ($0.layer?.opacity ?? 1) > 0 }
+        }
+
+        /// ⌘ and a key.
+        func press(_ key: String) throws {
+            guard let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command, timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                                               characters: key, charactersIgnoringModifiers: key, isARepeat: false, keyCode: 0),
+                  window.performKeyEquivalent(with: event) else { throw CocoaError(.featureUnsupported) }
         }
 
         var offset: CGFloat { scrollView.contentView.bounds.minY }

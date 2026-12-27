@@ -351,6 +351,9 @@ public struct ClaudeCLI: Assistant {
 
     public var lookups: Set<LookupKind> { provider.lookups }
 
+    /// Only tried with Haiku. The others have no small model set, so each line would take a big one.
+    public var translatesLines: Bool { provider == .claude }
+
     static let webTool = "WebSearch"
 
     /// For quick choices (`AssistantRequest.isSmall`). Tests/decision-check.sh tries others.

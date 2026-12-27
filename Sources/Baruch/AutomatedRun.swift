@@ -10,6 +10,7 @@ import BaruchUI
 /// -test-exit quit|term|kill ends Baruch while its recording is starting, -test-exit-delay <ms> after that began.
 /// -test-name, -test-participants "A, B" and -test-background are what the user would fill in before the call.
 /// -test-my-voice <file> is the user's stored voice, to test telling people in the room apart (see MyVoice).
+/// -test-translations YES adds the translated lines, and how long after its words were final each came.
 /// -test-side left|right sends the window to that side of the screen.
 /// -test-stay-open YES leaves Baruch open at the end, to look at the result.
 /// Once Baruch is listening it writes a time to the start file. Both sides of the fake call start talking then.
@@ -66,7 +67,8 @@ enum AutomatedRun {
         }
         let notes = session.finalNotes.map { "\n\n" + $0.markdown(title: "Final notes", date: Date(), language: session.notesLanguage) } ?? ""
         let problem = session.notesProblem.map { "\nNOTES PROBLEM: \($0)" } ?? ""
-        let result = session.plainText + warnings.map { "\nWARNING: \($0)" }.joined() + notes + problem + (session.error.map { "\nERROR: \($0)" } ?? "") + "\n"
+        let translations = options.bool(forKey: "test-translations") ? "\n\nTRANSLATIONS\n" + session.translationReport : ""
+        let result = session.plainText + translations + warnings.map { "\nWARNING: \($0)" }.joined() + notes + problem + (session.error.map { "\nERROR: \($0)" } ?? "") + "\n"
         try? result.write(toFile: output, atomically: true, encoding: .utf8)
         if !options.bool(forKey: "test-stay-open") { NSApplication.shared.terminate(nil) }
     }

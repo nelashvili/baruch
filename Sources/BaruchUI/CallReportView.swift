@@ -34,7 +34,7 @@ public struct CallReportActions {
 }
 
 public struct CallReportView: View {
-    public enum Tab: Sendable { case notes, transcript, ask }
+    public enum Tab: Sendable { case notes, transcript, translation, ask }
 
     let report: CallReport
     let actions: CallReportActions
@@ -63,7 +63,8 @@ public struct CallReportView: View {
                         PillTabs(title: "Show", options: tabs, selection: $tab)
                         switch tab {
                         case .notes: notes
-                        case .transcript: transcript
+                        case .transcript: transcript()
+                        case .translation: transcript(isTranslated: true)
                         case .ask: questions
                         }
                     }
@@ -86,7 +87,8 @@ public struct CallReportView: View {
     private static let page = "page"
 
     private var tabs: [(label: String, value: Tab)] {
-        [(String(localized: "Notes"), .notes), (String(localized: "Transcript"), .transcript)]
+        [(String(localized: "Summary"), .notes), (String(localized: "Transcript"), .transcript)]
+            + (report.hasTranslation ? [(String(localized: "Translation"), .translation)] : [])
             + (actions.ask != nil && !report.transcript.isEmpty ? [(String(localized: "Ask"), .ask)] : [])
     }
 
@@ -147,7 +149,7 @@ public struct CallReportView: View {
         guard actions.copyTab != nil else { return true }
         return switch tab {
         case .notes: hasNotes
-        case .transcript: !report.transcript.isEmpty
+        case .transcript, .translation: !report.transcript.isEmpty
         case .ask: report.questions.contains { $0.state == .done }
         }
     }
@@ -330,11 +332,11 @@ public struct CallReportView: View {
         Text(text).font(.system(size: 13)).foregroundStyle(Theme.muted)
     }
 
-    @ViewBuilder private var transcript: some View {
+    @ViewBuilder private func transcript(isTranslated: Bool = false) -> some View {
         if report.transcript.isEmpty {
             none("Nothing was said.").padding(.vertical, 40).frame(maxWidth: .infinity)
         } else {
-            TranscriptList(lines: report.transcript, size: 13, rename: actions.renameSpeaker)
+            TranscriptList(lines: report.transcript, size: 13, isTranslated: isTranslated, rename: actions.renameSpeaker)
         }
     }
 }

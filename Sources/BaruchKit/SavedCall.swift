@@ -14,6 +14,8 @@ public struct SavedCall: Codable, Equatable, Identifiable, Sendable {
         public var text: String
         /// Who on the other side said it, when Baruch could tell. Missing in calls saved before it could.
         public var name: String?
+        /// In the language the user read the call in. Missing for a line that was in it already, or wasn't translated.
+        public var translation: String?
     }
 
     public struct Item: Codable, Equatable, Sendable {
@@ -139,13 +141,16 @@ extension SavedCall {
         return participants.isEmpty ? String(localized: "\(app) call") : String(localized: "Call with \(participants.formatted())")
     }
 
-    /// The transcript as it is shown, which is also how a host should keep it: misheard words put right, and one side's lines joined until it pauses.
+    /// The transcript as it is shown, which is also how a host should keep it: misheard words put right, and one side's lines joined until it pauses
+    /// or changes language: a line with a translation is never joined to one without.
     public var readable: [Line] {
         let fixes = (final?.corrections ?? []).map { Correction(heard: $0.heard, meant: $0.meant) }
         var result: [Line] = [], lastTime = Date.distantPast
         for var line in transcript {
             line.text = fixes.reduce(line.text) { $1.applied(to: $0) }
-            if let last = result.last, last.isMe == line.isMe, last.name == line.name, line.time.timeIntervalSince(lastTime) < 12, last.text.count < 350 {
+            if let last = result.last, last.isMe == line.isMe, last.name == line.name, line.time.timeIntervalSince(lastTime) < 12, last.text.count < 350,
+               (last.translation == nil) == (line.translation == nil) {
+                if let before = last.translation, let translation = line.translation { result[result.count - 1].translation = before + " " + translation }
                 result[result.count - 1].text += " " + line.text
             } else { result.append(line) }
             lastTime = line.time
