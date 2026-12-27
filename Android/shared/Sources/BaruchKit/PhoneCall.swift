@@ -1,3 +1,4 @@
+import BaruchCore
 import BaruchNotes
 import BaruchVoices
 import Foundation
@@ -15,6 +16,8 @@ final class PhoneCall {
         var searchesWeb = true
         var writesBriefing = true
         var tellsVoicesApart = true
+        /// Nobody else translates on the phone.
+        var translatesWithAssistant = true
         var hasKey = false
         /// Read-only tools of the accounts the user connected.
         var accountTools: [String] = []
@@ -51,7 +54,7 @@ final class PhoneCall {
 
     enum State: String, Encodable { case idle, listening, stopping }
 
-    var settings = Settings() { didSet { if settings != oldValue { settingsChanged() } } }
+    var settings = Settings() { didSet { if settings != oldValue { settingsChanged(from: oldValue) } } }
     private(set) var state = State.idle
     private(set) var lines: [Line] = []
     private(set) var speakerNames: [Line.ID: String] = [:]
@@ -82,6 +85,13 @@ final class PhoneCall {
     private(set) var files: [CallFile] = []
     /// Called when a call is over: whether anything of it is saved, and whether its final notes are written.
     @ObservationIgnored var onDone: (UUID, _ isSaved: Bool, _ isWritten: Bool) -> Void = { _, _, _ in }
+
+    /// What is said, in the language the user reads in. Each call has its own, so the last lines of one can still be translated when the next begins.
+    private(set) var translator = LineTranslator(NoTranslator())
+    @ObservationIgnored private var callTranslator = CallTranslator(macOS: NoTranslator())
+    /// The user chose what to read this call in, rather than before it.
+    private var isTranslationChosen = false
+    @ObservationIgnored private var knownQuestions: [String] = []
 
     let library: CallLibrary
     private let myVoiceFile: URL
@@ -123,6 +133,11 @@ final class PhoneCall {
         (callID, began, state, notes, assistant) = (start.id, Date(), .listening, nil, nil)
         pickedLanguage = start.language
         language = start.language ?? .english
+        callTranslator = CallTranslator(macOS: NoTranslator(), pause: .seconds(20))
+        callTranslator.allow(settings.translatesWithAssistant)
+        translator = LineTranslator(callTranslator)
+        translator.start(into: pickedLanguage.flatMap { CallLanguage(rawValue: $0.rawValue) })
+        isTranslationChosen = false
         startNotes()
         keepUp()
     }
@@ -143,6 +158,10 @@ final class PhoneCall {
         }
         let notes = CallNotes(assistant: assistant, configuration: configuration)
         (self.assistant, self.notes) = (assistant, notes)
+        callTranslator.use(assistant)
+        translator.recheck()
+        knownQuestions = []
+        watchQuestions(of: notes)
         for line in lines where !heldBack.contains(line.id) { note(line) }
         notes.start()
         if settings.writesBriefing, settings.looksThingsUp, settings.isProactive, assistant.canLookUp { brief(notes, using: assistant) }
@@ -169,11 +188,14 @@ final class PhoneCall {
 
     private var lookupKinds: Set<LookupKind> { !settings.looksThingsUp ? [] : settings.searchesWeb ? [.accounts, .web] : [.accounts] }
 
-    private func settingsChanged() {
+    private func settingsChanged(from old: Settings) {
         if !(settings.writesBriefing && settings.looksThingsUp && settings.isProactive) {
             briefingRun?.cancel()
             isBriefing = false
         }
+        callTranslator.allow(settings.translatesWithAssistant)
+        if settings.hasKey != old.hasKey { callTranslator.use(settings.hasKey ? assistant : nil) }  // A new key is tried at once.
+        translator.recheck()
         notes?.answersAutomatically = settings.isProactive
         notes?.lookups.allowed = lookupKinds
         if state == .listening, notes == nil, settings.hasKey { startNotes() }
@@ -196,6 +218,12 @@ final class PhoneCall {
         notes?.letGoOfFiles()
         files = []
         state = .idle
+        let translated = Task { [translator, callTranslator] in
+            await translator.finish(within: .seconds(5))
+            callTranslator.use(nil)
+            keep(translator.lines, in: id)
+            translator.stop()
+        }
         guard library.call(id) != nil else { return onDone(id, false, false) }  // Nobody spoke, so nothing is kept.
         guard settings.hasKey else { return onDone(id, true, false) }
         // As it is now: another call may start before this is used.
@@ -203,6 +231,7 @@ final class PhoneCall {
         Task { [notes] in
             // The final notes should know who said what, or someone else's promise becomes the user's.
             let summary = await library.writeNotes(for: id, using: notes, after: names)
+            await translated.value
             onDone(id, true, summary != nil)
         }
     }
@@ -224,6 +253,8 @@ final class PhoneCall {
                 listenForNames()
                 updateNames()
                 shareNames()
+                // Nobody may say anything more that would have it tried again.
+                if isTranslationPaused { translator.recheck() }
                 save()
             }
         }
@@ -237,7 +268,7 @@ final class PhoneCall {
             duration: 0, isHebrew: notesLanguage == .hebrew, userName: settings.userName, participants: participants, background: background,
             microphoneOnly: microphoneOnly ? true : nil)
         (call.isHebrew, call.language) = (notesLanguage == .hebrew, notesLanguage)
-        call.transcript = lines.map { .init(id: $0.id, isMe: isMe($0), time: $0.time, text: $0.text, name: speakerNames[$0.id]) }
+        call.transcript = lines.map { .init(id: $0.id, isMe: isMe($0), time: $0.time, text: $0.text, name: speakerNames[$0.id], translation: translator.lines[$0.id]?.text) }
         if let notes {
             call.notes = .init(notes.notes)
             let found = notes.lookups.shown.compactMap(SavedCall.Lookup.init)
@@ -269,10 +300,12 @@ final class PhoneCall {
         nameVoices()
         updateNames()
         if side == .them {
-            lines.removeAll { $0.side == .me && line.time.timeIntervalSince($0.time) < 30 && Self.repeats($0.text, text) }
-            return note(line)
+            let echoes = Set(lines.filter { $0.side == .me && line.time.timeIntervalSince($0.time) < 30 && Self.repeats($0.text, text) }.map(\.id))
+            lines.removeAll { echoes.contains($0.id) }
+            translator.drop(echoes)
+            return handOn(line)
         }
-        guard !microphoneOnly else { return note(line) }
+        guard !microphoneOnly else { return handOn(line) }
         heldBack.insert(line.id)
         Task { [weak self] in
             try? await Task.sleep(for: .seconds(3))
@@ -282,7 +315,13 @@ final class PhoneCall {
 
     private func release(_ id: Line.ID) {
         guard heldBack.remove(id) != nil, let line = lines.first(where: { $0.id == id }) else { return }
-        if isEcho(line) { lines.removeAll { $0.id == id } } else { note(line) }
+        if isEcho(line) { lines.removeAll { $0.id == id } } else { handOn(line) }
+    }
+
+    /// Once it is sure to stay.
+    private func handOn(_ line: Line) {
+        note(line)
+        if let language = CallLanguage(rawValue: line.language.rawValue) { translator.add(line.id, line.text, in: language) }
     }
 
     private func note(_ line: Line) {
@@ -307,6 +346,55 @@ final class PhoneCall {
 
     /// With only the microphone that is told by voice: lines without a name are the user's.
     func isMe(_ line: Line) -> Bool { microphoneOnly ? speakerNames[line.id] == nil : line.side == .me }
+
+    // MARK: Translation
+
+    private var canTranslate: Bool { settings.hasKey && settings.translatesWithAssistant }
+    /// Whether the user can choose what to read in. With a language picked before the call that is settled.
+    var offersTranslation: Bool { canTranslate && pickedLanguage == nil && state == .listening }
+
+    /// Whether there is anything to read in another language. What was translated stays, also when nobody can go on with it.
+    var showsTranslation: Bool {
+        guard translator.into != nil else { return false }
+        if isTranslationChosen, canTranslate { return true }
+        return lines.contains { line in
+            guard let language = CallLanguage(rawValue: line.language.rawValue) else { return false }
+            return (translator.translates(language) || translator.lines[line.id] != nil) && (isTranslationChosen || isSurelyAnotherLanguage(line.text))
+        }
+    }
+
+    /// Claude failed, and is asked again a little later.
+    var isTranslationPaused: Bool { translator.into != nil && canTranslate && translator.isUnsupported }
+
+    /// Translates this call, with what was said so far, or stops with nil.
+    func translate(to language: CallLanguage?) {
+        guard state == .listening, language != translator.into else { return }
+        translator.start(into: language)
+        isTranslationChosen = language != nil
+        for line in lines where !heldBack.contains(line.id) {
+            if let spoken = CallLanguage(rawValue: line.language.rawValue) { translator.add(line.id, line.text, in: spoken, isEarlier: true) }
+        }
+        if let notes { translator.setQuestions(notes.questionsOnScreen) }
+    }
+
+    private func watchQuestions(of call: CallNotes) {
+        let questions = withObservationTracking { call.questionsOnScreen } onChange: { [weak self] in
+            Task { @MainActor in
+                guard let self, self.notes === call, self.state == .listening else { return }
+                self.watchQuestions(of: call)
+            }
+        }
+        // Answers change with every word written; most of the time their questions don't.
+        if questions != knownQuestions { translator.setQuestions(questions) }
+        knownQuestions = questions
+    }
+
+    /// The last translations come after the call was saved.
+    private func keep(_ translations: [UUID: LineTranslator.Result], in id: UUID) {
+        guard var call = library.call(id) else { return }
+        for i in call.transcript.indices { call.transcript[i].translation = translations[call.transcript[i].id]?.text ?? call.transcript[i].translation }
+        if call != library.call(id) { library.save(call) }
+    }
 
     // MARK: Who is speaking
 

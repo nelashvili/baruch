@@ -6,7 +6,9 @@ import java.time.Instant
 
 // What the shared code tells, for the screens. Bridge.swift writes it.
 
-class Said(val id: String, val isMe: Boolean, val at: Instant, val text: String, val name: String?) {
+class Said(val id: String, val isMe: Boolean, val at: Instant, val text: String, val name: String?, private val translated: String? = null) {
+    /** In the language the user reads in, or null if it was said in that or isn't translated. */
+    val translation: String? get() = translated?.takeIf { it != text }
     /** As the user sees it, and what a new name replaces. Null for the user's own lines. */
     val changeableName: String? get() = name ?: if (isMe) null else "Them"
     val label: String get() = when { name == null -> if (isMe) "Me" else "Them"; isMe -> "$name (in the room)"; else -> name }
@@ -39,6 +41,14 @@ class Live(json: JSONObject) {
     val isLooking = json.getBoolean("isLooking")
     val isBriefing = json.getBoolean("isBriefing")
     val briefing = json.text("briefing")
+    /** What the call is read in: "english", "hebrew", or null while nothing is translated. */
+    val translatesTo = json.getJSONObject("translation").text("into")
+    val showsTranslation = json.getJSONObject("translation").getBoolean("isShown")
+    val isTranslationPaused = json.getJSONObject("translation").getBoolean("isPaused")
+    /** Whether the user can choose what to read in. */
+    val offersTranslation = json.getJSONObject("translation").getBoolean("isOffered")
+    /** Of questions, by the original. */
+    val translations = json.getJSONObject("translation").getJSONObject("questions").let { all -> all.keys().asSequence().associateWith(all::getString) }
     val files = json.list("files") { Added(it.getString("id"), it.getString("name")) }
     val isOn get() = state == "listening"
 }
@@ -70,7 +80,8 @@ class Report(json: JSONObject) {
     val summary: String = notes.getString("summary")
     val decisions = notes.texts("decisions")
     val tasks = final?.list("actionItems") { Task(it.getString("task"), it.text("owner"), it.text("due")) } ?: emptyList()
-    val lines = json.list("readable") { Said(it.getString("id"), it.getBoolean("isMe"), date(it.getDouble("time")), it.getString("text"), it.text("name")) }
+    val hasTranslation = json.getBoolean("hasTranslation")
+    val lines = json.list("readable") { Said(it.getString("id"), it.getBoolean("isMe"), date(it.getDouble("time")), it.getString("text"), it.text("name"), it.text("translation").takeIf { hasTranslation }) }
     val lookups = call.list("lookups") {
         LookedUp(it.getString("id"), it.getString("query"), if (it.optBoolean("isAboutCall")) "call" else if (it.optBoolean("isFile")) "files" else if (it.getBoolean("isWeb")) "web" else "accounts",
             "found", null, it.facts())

@@ -463,17 +463,11 @@ public final class CallSession {
         for line in lines where line.isFinal && !heldBack.contains(line.id) {
             translator.add(line.id, line.text, in: line.language, isEarlier: true)
         }
-        if let notes { translator.setQuestions(Self.questions(in: notes)) }
-    }
-
-    /// Those on screen: the one asked last, what the user could ask, and then earlier ones.
-    private static func questions(in notes: CallNotes) -> [String] {
-        let asked = Array(notes.answers.compactMap(\.question).reversed())
-        return asked.prefix(1) + notes.notes.followUps + asked.dropFirst()
+        if let notes { translator.setQuestions(notes.questionsOnScreen) }
     }
 
     private func watchQuestions(of call: CallNotes) {
-        let questions = withObservationTracking { Self.questions(in: call) } onChange: { [weak self] in
+        let questions = withObservationTracking { call.questionsOnScreen } onChange: { [weak self] in
             Task { @MainActor in
                 guard let self, self.notes === call else { return }
                 self.watchQuestions(of: call)

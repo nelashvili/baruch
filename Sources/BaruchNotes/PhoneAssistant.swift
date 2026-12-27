@@ -54,6 +54,7 @@ public struct PhoneAssistant: Assistant {
     public func prepare(_ request: AssistantRequest) {}
     public func stopWaiting() {}
     public var lookups: Set<LookupKind> { setup.accountTools.isEmpty ? [.web] : [.accounts, .web] }
+    public var translatesLines: Bool { true }
     public var canLookUp: Bool { !setup.accountTools.isEmpty }
     public func lookUpTools(timeout: Duration) async throws -> ClaudeCLI.LookUp { ClaudeCLI.LookUp(mcpTools: setup.accountTools) }
 

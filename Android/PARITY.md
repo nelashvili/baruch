@@ -11,6 +11,7 @@ with a stand-in app that plays made-up speech as the other side of an internet c
 | Telling voices apart, and names from what is said | Same method, another copy of the model | Yes, two voices, English |
 | Live summary, questions to ask, decisions | Same code | Yes |
 | Suggested answers, by themselves or when asked | Same code. In the app and in a floating panel | Yes |
+| Reading a call in the other language: the Translation tab, and translated questions | Same code, with Claude only | Yes, with typed talks in both directions, also with the network gone for 20 seconds |
 | Looking things up on the web | Same code | Yes, with a typed talk |
 | Looking in files and past calls | Same code, and a search through past calls that needs no account | Yes, with a typed talk |
 | Briefing | Same code, with past calls and the phone's calendar | Yes, with a real meeting in the calendar |
@@ -23,6 +24,7 @@ with a stand-in app that plays made-up speech as the other side of an internet c
 
 ## Different
 
+- **Only Claude translates.** On the Mac, macOS takes over when Claude can't be reached. Android's own translator has no Hebrew (asked on this phone), so lines stay as they were said and are translated once Claude answers again. What still waits a few seconds after the call stays in the original.
 - **Claude only**, with your own API key and a monthly limit. The Mac uses Claude Code, Codex, Antigravity or Copilot, which don't run on a phone.
 - **Setup.** Developer options and wireless debugging, once. After a restart the phone needs Wi-Fi once before Baruch can hear calls.
 - **The sound of a call is on the phone's disk** during the call and for 10 minutes to 72 hours after it, as chosen in Settings. Until then it can be played, shared, saved, or kept for good. The Mac never writes it.
@@ -32,7 +34,6 @@ with a stand-in app that plays made-up speech as the other side of an internet c
 
 - **Accounts other than the calendar:** mail, Slack, Drive. On the Mac they come from Claude Code. Here each needs its own sign-in, which has to be registered with Google and Slack first.
 - **Names from the tiles in Zoom and Meet, and slides on a shared screen.**
-- **Translation of a call:** the Translation tab, and the translated questions. The phone has the Summary and Transcript tabs.
 
 ## Not known yet
 

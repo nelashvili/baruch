@@ -41,6 +41,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -60,10 +61,14 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.Instant
 
+enum class Tab(val label: String) { SUMMARY("Summary"), TRANSCRIPT("Transcript"), TRANSLATION("Translation") }
+
 @Composable fun LiveScreen() {
     val context = LocalContext.current; val baruch = context.app.baruch
     val live = baruch.live ?: return
-    var showsTranscript by remember { mutableStateOf(false) }
+    var picked by remember { mutableStateOf(Tab.SUMMARY) }
+    // The translation can go away, as when the user stops it.
+    val tab = if (picked == Tab.TRANSLATION && !live.showsTranslation) Tab.TRANSCRIPT else picked
     Column(Modifier.fillMaxSize().background(theme.window).safeDrawingPadding().padding(horizontal = 16.dp), Arrangement.spacedBy(12.dp)) {
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
             Clock(live, Modifier.weight(1f))
@@ -76,8 +81,19 @@ import java.time.Instant
             if (baruch.inCall.looksThingsUp) SmallButton("Look it up", enabled = baruch.hasKey && !live.isLooking) { baruch.lookUp() }
         }
         Warnings(live)
-        Tabs(listOf("Summary" to false, "Transcript" to true), showsTranscript) { showsTranscript = it }
-        if (showsTranscript) Transcript(baruch.lines, Modifier.weight(1f), live.id!!, follows = true)
+        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+            Tabs(Tab.entries.filter { it != Tab.TRANSLATION || live.showsTranslation }.map { it.label to it }, tab) { picked = it }
+            if (live.offersTranslation && live.translatesTo == null) Box {
+                var isOpen by remember { mutableStateOf(false) }
+                TextLink("Translate") { isOpen = true }
+                DropdownMenu(isOpen, { isOpen = false }, containerColor = theme.card) {
+                    Note("Read the call in", Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+                    for ((name, language) in LANGUAGES) DropdownMenuItem({ Text(name) }, { isOpen = false; baruch.translate(language); picked = Tab.TRANSLATION })
+                }
+            }
+        }
+        if (tab == Tab.TRANSLATION && live.isTranslationPaused) Note("Claude can't translate right now. Baruch keeps trying.")
+        if (tab != Tab.SUMMARY) key(tab) { Transcript(baruch.lines, Modifier.weight(1f), live.id!!, follows = true, isTranslated = tab == Tab.TRANSLATION) }
         else Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), Arrangement.spacedBy(12.dp)) {
             LiveHelp(live)
             if (live.briefing != null && live.answers.isEmpty()) Card { Column(Modifier.padding(16.dp), Arrangement.spacedBy(8.dp)) { SectionLabel("Before you start"); SelectionContainer { Summary(live.briefing) } } }
@@ -100,14 +116,14 @@ import java.time.Instant
     if (shown != null) {
         // The user may still be reading it out, so it waits a little after they start talking.
         LaunchedEffect(shown.id, shown.isSpent) { if (shown.isSpent) { delay(5_000); folded = shown.id } }
-        AnswerCard(shown, folded == shown.id && held == null, live.answers, { folded = null; held = it }) { held = null; folded = null }
+        AnswerCard(shown, live.translations[shown.question], folded == shown.id && held == null, live.answers, { folded = null; held = it }) { held = null; folded = null }
     }
     val lookup = live.lookups.lastOrNull()
     if (lookup != null && lookup.id != hidden) LookupCard(lookup) { hidden = lookup.id }
-    if (live.followUps.isNotEmpty()) Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) { SectionLabel("You could ask"); for (text in live.followUps.take(2)) Words(text, Modifier.fillMaxWidth()) }
+    if (live.followUps.isNotEmpty()) Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) { SectionLabel("You could ask"); for (text in live.followUps.take(2)) Column { Words(text, Modifier.fillMaxWidth()); live.translations[text]?.let { Note(it, Modifier.fillMaxWidth()) } } }
 }
 
-@Composable private fun AnswerCard(answer: Answer, isFolded: Boolean, all: List<Answer>, open: (String) -> Unit, current: () -> Unit) {
+@Composable private fun AnswerCard(answer: Answer, translation: String?, isFolded: Boolean, all: List<Answer>, open: (String) -> Unit, current: () -> Unit) {
     val context = LocalContext.current
     if (isFolded) return Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(theme.fill).clickable(onClickLabel = "Show this answer again") { open(answer.id) }.padding(12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
         Icon(Icons.Default.Check, null, Modifier.size(16.dp), theme.accentText)
@@ -116,6 +132,7 @@ import java.time.Instant
     Card(fill = theme.wash, border = theme.washBorder) {
         Column(Modifier.padding(16.dp), Arrangement.spacedBy(8.dp)) {
             Words(answer.question ?: "Suggested answer", Modifier.fillMaxWidth(), 13.sp, theme.muted, lines = 2)
+            if (translation != null) Words(translation, Modifier.fillMaxWidth(), 13.sp, theme.muted, lines = 2)
             when {
                 answer.error != null -> Words(answer.error.sentence(), color = theme.red)
                 answer.hints.isNotEmpty() -> {
@@ -176,6 +193,12 @@ import java.time.Instant
             val set = baruch.inCall
             item("Answer what was just said", baruch.hasKey) { baruch.answerNow() }
             item("Update the summary now", baruch.hasKey && !live.isUpdatingNotes) { baruch.updateNotes() }
+            // Beside the tabs until one is chosen.
+            if (live.offersTranslation && live.translatesTo != null) {
+                Line()
+                Note("Translate to", Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+                for ((name, language) in listOf("None" to null) + LANGUAGES) item(name, isOn = live.translatesTo == language) { baruch.translate(language) }
+            }
             Line()
             Note("For this call only", Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
             item("Keep the recording", isOn = baruch.recordings.keepsNext) { baruch.recordings.keepsNext = !baruch.recordings.keepsNext }
@@ -204,14 +227,14 @@ import java.time.Instant
 }
 
 /** The lines, each speaker's together. A name can be changed by tapping it. */
-@Composable fun Transcript(lines: List<Said>, modifier: Modifier, call: String, follows: Boolean = false) {
+@Composable fun Transcript(lines: List<Said>, modifier: Modifier, call: String, follows: Boolean = false, isTranslated: Boolean = false) {
     val baruch = LocalContext.current.app.baruch; val list = rememberLazyListState(); val scope = rememberCoroutineScope()
     var renaming by remember { mutableStateOf<String?>(null) }
     if (lines.isEmpty()) return Note("What people say appears here.", modifier)
     val isAtEnd by remember { derivedStateOf { !list.canScrollForward } }
     var stays by remember { mutableStateOf(true) }
     LaunchedEffect(list.isScrollInProgress) { if (list.isScrollInProgress || isAtEnd) stays = isAtEnd }
-    if (follows) LaunchedEffect(lines.size, lines.last().text) { if (stays) list.scrollToItem(lines.lastIndex, 100_000) }
+    if (follows) LaunchedEffect(lines.size, lines.last().text, if (isTranslated) lines.count { it.translation != null } else 0) { if (stays) list.scrollToItem(lines.lastIndex, 100_000) }
     Box(modifier) {
         LazyColumn(Modifier.fillMaxSize(), list, verticalArrangement = Arrangement.spacedBy(4.dp)) {
             items(lines.size, key = { lines[it].id }) { i ->
@@ -222,7 +245,11 @@ import java.time.Instant
                         Words(line.label, if (name != null) Modifier.clickable(onClickLabel = "Change this name") { renaming = name } else Modifier, 13.sp, if (line.isMe) theme.accentText else theme.muted, FontWeight.SemiBold)
                         Note(time(line.at))
                     }
-                    SelectionContainer { Words(line.text, Modifier.fillMaxWidth()) }
+                    val translation = line.translation.takeIf { isTranslated }
+                    SelectionContainer { Column {
+                        Words(translation ?: line.text, Modifier.fillMaxWidth())
+                        if (translation != null) Note(line.text, Modifier.fillMaxWidth().padding(bottom = 4.dp))
+                    } }
                 }
             }
         }
@@ -237,5 +264,6 @@ import java.time.Instant
         confirmButton = { TextButton({ save(text); close() }, enabled = text.isNotBlank()) { Text("Save") } }, dismissButton = { TextButton(close) { Text("Cancel") } })
 }
 
+private val LANGUAGES = listOf("Hebrew" to "hebrew", "English" to "english")
 fun String.sentence() = replaceFirstChar(Char::uppercase)
 fun Context.copy(text: String) = getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Baruch", text))

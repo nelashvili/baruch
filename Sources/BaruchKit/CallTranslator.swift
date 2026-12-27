@@ -19,8 +19,11 @@ final class CallTranslator: Translating {
 
     private let state = Mutex(State())
     private let macOS: any Translating
+    /// How long the AI is left alone after it failed twice in a row.
+    private let pause: Duration
 
-    init(macOS: any Translating) { self.macOS = macOS }
+    /// The phone, where nobody else translates Hebrew, gives one that can't translate and a short pause.
+    init(macOS: any Translating, pause: Duration = .seconds(120)) { (self.macOS, self.pause) = (macOS, pause) }
 
     /// The AI of the call going on. Nil once it is over.
     func use(_ assistant: (any Assistant)?) {
@@ -57,7 +60,7 @@ final class CallTranslator: Translating {
             $0.failures += 1
             let pause: Duration? = switch error as? ClaudeError {
             case .usageLimit, .notLoggedIn, .notInstalled, .unavailable: .seconds(600)
-            default: $0.failures > 1 ? .seconds(120) : nil
+            default: $0.failures > 1 ? self.pause : nil
             }
             if let pause { $0.restsUntil = .now + pause }
             return pause

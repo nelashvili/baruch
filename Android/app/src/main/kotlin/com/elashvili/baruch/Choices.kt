@@ -15,6 +15,7 @@ class Choices(private val saved: SharedPreferences) {
     var isProactive by flag("proactiveMode", true)
     var looksThingsUp by flag("looksThingsUp", true)
     var searchesWeb by flag("searchesWeb", true)
+    var translatesCalls by flag("translatesWithAssistant", true)
     var writesBriefing by flag("briefsBeforeCall", true)
     var tellsVoicesApart by flag("tellsVoicesApart", true)
     var hidesFromSharing by flag("hidesFromSharing", true)

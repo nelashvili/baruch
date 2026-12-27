@@ -1,3 +1,4 @@
+import BaruchCore
 import BaruchNotes
 import CBridge
 import Dispatch
@@ -9,7 +10,7 @@ import Observation
 private struct Command: Decodable {
     enum Kind: String, Decodable {
         case setUp, settings, start, line, stop, answerNow, updateNotes, lookUp, renameSpeaker, renameCall, delete, writeNotes, open, search, share
-        case addFile, removeFile, forgetVoice
+        case addFile, removeFile, forgetVoice, translate
     }
     var kind: Kind
     var folder, text, was, name: String?
@@ -28,6 +29,13 @@ private struct Live: Encodable {
     struct Fact: Encodable { var text, source: String }
     struct Lookup: Encodable { var id: UUID; var query, place, state: String; var error: String?; var facts: [Fact] }
     struct File: Encodable { var id: UUID; var name: String }
+    struct Translation: Encodable {
+        /// "english" or "hebrew". Missing while nothing is translated.
+        var into: String?
+        var isShown, isPaused, isOffered: Bool
+        /// By the original.
+        var questions: [String: String]
+    }
     var id: UUID?
     var state: PhoneCall.State
     var appName: String
@@ -44,9 +52,10 @@ private struct Live: Encodable {
     var briefing: String?
     var files: [File]
     var usd: Double
+    var translation: Translation
 }
 private struct Lines: Encodable {
-    struct Line: Encodable { var id: UUID; var isMe: Bool; var time: Double; var text: String; var name: String? }
+    struct Line: Encodable { var id: UUID; var isMe: Bool; var time: Double; var text: String; var name, translation: String? }
     var lines: [Line]
 }
 private struct Calls: Encodable {
@@ -59,6 +68,7 @@ private struct Calls: Encodable {
 private struct Report: Encodable {
     var call: SavedCall
     var readable: [SavedCall.Line]
+    var hasTranslation: Bool
     /// "ready", "writing", "failed" or "missing".
     var state: String
     var error: String?
@@ -82,7 +92,7 @@ private struct FileProblem: Encodable { var name, why: String }
         call.onDone = { send("done", 0, Done(id: $0, isSaved: $1, isWritten: $2)) }
         watch("live") { [call] in Self.live(call) }
         watch("lines") { [call] in
-            Lines(lines: call.lines.map { .init(id: $0.id, isMe: call.isMe($0), time: $0.time.timeIntervalSince1970, text: $0.text, name: call.speakerNames[$0.id]) })
+            Lines(lines: call.lines.map { .init(id: $0.id, isMe: call.isMe($0), time: $0.time.timeIntervalSince1970, text: $0.text, name: call.speakerNames[$0.id], translation: call.translator.lines[$0.id]?.text) })
         }
         watch("calls") { [call, shown] in Self.calls(call, matching: shown.query, isLoaded: shown.isLoaded) }
         watch("report") { [call, shown] in shown.open.flatMap { Self.report($0, in: call.library) } }
@@ -137,7 +147,9 @@ private struct FileProblem: Encodable { var name, why: String }
                              facts: lookup.facts.map { .init(text: $0.text, source: $0.source) })
             },
             isLooking: notes?.lookups.isLooking ?? false, isBriefing: call.isBriefing, briefing: call.briefing,
-            files: call.files.map { .init(id: $0.id, name: $0.name) }, usd: notes?.usage.listPriceUSD ?? 0)
+            files: call.files.map { .init(id: $0.id, name: $0.name) }, usd: notes?.usage.listPriceUSD ?? 0,
+            translation: .init(into: call.translator.into?.rawValue, isShown: call.showsTranslation, isPaused: call.isTranslationPaused, isOffered: call.offersTranslation,
+                               questions: call.translator.questions))
     }
 
     /// Every saved call that matches the search, newest first, without the one in progress.
@@ -155,6 +167,8 @@ private struct FileProblem: Encodable { var name, why: String }
         guard let call = library.call(id) else { return nil }
         let failure = library.failures[id]
         return Report(call: call, readable: call.readable,
+                      // Of the lines as they were said: joined, a few single words would look like more than they are.
+                      hasTranslation: call.transcript.contains { $0.translation != nil && isSurelyAnotherLanguage($0.text) },
                       state: library.writing.contains(id) ? "writing" : call.final != nil ? "ready" : failure != nil ? "failed" : "missing",
                       error: failure?.message(for: nil))
     }
@@ -190,6 +204,7 @@ private struct FileProblem: Encodable { var name, why: String }
                 }
             }
         case .removeFile: if let id = command.id { call.removeFile(id) }
+        case .translate: call.translate(to: command.text.flatMap(CallLanguage.init))
         case .forgetVoice: call.forgetMyVoice()
         }
     }

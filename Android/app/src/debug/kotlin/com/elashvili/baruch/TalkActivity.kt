@@ -9,7 +9,7 @@ import java.io.File
 
 /**
  * Plays a made-up talk through the shared code and Claude, without sound. files/talk.json has "start", "lines" (each with
- * "after" seconds) and "end" seconds, and "shows" to see it on the live screen, for pictures; news goes to files/talk-news.txt. files/test-key, if there, becomes the key and is removed.
+ * "after" seconds) and "end" seconds, and "shows" to see it on the live screen, for pictures, "language" picked for the call, and "translate" with "after" and "to"; news goes to files/talk-news.txt. files/test-key, if there, becomes the key and is removed.
  */
 class TalkActivity : Activity() {
     override fun onCreate(state: Bundle?) {
@@ -24,8 +24,12 @@ class TalkActivity : Activity() {
         talk.optJSONObject("start")?.let { baruch.participants = it.optString("participants"); baruch.background = it.optString("background") }
         val nameBefore = baruch.choices.userName
         if (talk.has("userName")) baruch.choices.userName = talk.getString("userName")
+        val languageBefore = baruch.choices.language
+        if (talk.has("language")) baruch.choices.language = talk.getString("language")
         for (path in talk.texts("files")) baruch.addFile(Documents.read(this, android.net.Uri.fromFile(File(filesDir, path))))
         baruch.begin(java.util.UUID.randomUUID().toString().uppercase(), talk.optString("app", "Zoom"), talk.optBoolean("microphoneOnly"))
+        baruch.choices.language = languageBefore
+        talk.optJSONObject("translate")?.let { main.postDelayed({ baruch.translate(it.text("to")) }, (it.getDouble("after") * 1000).toLong()) }
         if (talk.optBoolean("shows")) {
             baruch.listening = Baruch.Listening(Baruch.Listening.State.ON); baruch.myLevel = 0.15f; baruch.theirLevel = 0.7f
             startActivity(android.content.Intent(this, MainActivity::class.java))

@@ -60,7 +60,9 @@ After a restart, the phone needs Wi-Fi once before Baruch can hear calls. It con
 
 **Privacy.** Sound is turned into words on the phone and never leaves it. The recording of a call stays on the phone for 10 minutes after it, or up to 72 hours if you choose so in Settings, and is then deleted unless you tap **Keep it**. With a key, the words go to Anthropic. In many places you must tell the others that you take notes, and need their agreement to record.
 
-**Not there yet:** translation of a call, email, Slack and Drive (the calendar and past calls are), and names read from the Zoom or Meet window. [Android/PARITY.md](Android/PARITY.md) compares the two apps.
+**Another language.** With a key, you can read an English call in Hebrew, or a Hebrew call in English, in the **Translation** tab. It appears when someone speaks the language you didn't pick. With **Automatic**, tap **Translate** during the call. Claude does it, so each line to translate goes to Anthropic. **Translate with Claude** in Settings turns it off.
+
+**Not there yet:** email, Slack and Drive (the calendar and past calls are), and names read from the Zoom or Meet window. [Android/PARITY.md](Android/PARITY.md) compares the two apps.
 
 ## Why "Baruch"?
 

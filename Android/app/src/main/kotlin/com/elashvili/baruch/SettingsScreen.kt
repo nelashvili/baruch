@@ -59,6 +59,8 @@ import androidx.compose.ui.unit.sp
             Line()
             SwitchRow("Search the web too", "The search words go to Anthropic and a search service. Baruch is told to keep private things out of them, but that isn't certain.", choices.searchesWeb, choices.looksThingsUp) { change { choices.searchesWeb = it }() }
             Line()
+            SwitchRow("Translate with Claude", "When someone speaks another language than the one you picked for the call. The lines and questions to translate go to Claude as people talk.", choices.translatesCalls) { change { choices.translatesCalls = it }() }
+            Line()
             SwitchRow("Floating panel", "Shows answers on top of the app your call is in.", choices.showsPanel) { choices.showsPanel = it }
             Line()
             SwitchRow("Hide from screen sharing", "Also from recordings and screenshots.", choices.hidesFromSharing) { choices.hidesFromSharing = it }

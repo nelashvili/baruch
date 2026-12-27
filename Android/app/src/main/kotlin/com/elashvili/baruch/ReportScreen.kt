@@ -33,6 +33,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -47,7 +48,7 @@ import kotlin.concurrent.thread
 
 @Composable fun ReportScreen(id: String, close: () -> Unit) {
     val context = LocalContext.current; val baruch = context.app.baruch
-    var showsTranscript by remember { mutableStateOf(false) }
+    var picked by remember { mutableStateOf(Tab.SUMMARY) }
     var isRenaming by remember { mutableStateOf(false) }
     var isDeletingSound by remember { mutableStateOf(false) }
     var isDeleting by remember { mutableStateOf(false) }
@@ -99,8 +100,10 @@ import kotlin.concurrent.thread
         Words(report.title, Modifier.fillMaxWidth().clickable(onClickLabel = "Rename the call") { isRenaming = true }, 22.sp, weight = FontWeight.SemiBold)
         Note("${date(report.began)} · ${length(report.seconds)} · ${report.appName}")
         RecordingCard(id)
-        Tabs(listOf("Notes" to false, "Transcript" to true), showsTranscript) { showsTranscript = it }
-        if (showsTranscript) Transcript(report.lines, Modifier.weight(1f), id)
+        // Another call can be opened from a notification, and it may have no translation.
+        val tab = if (picked == Tab.TRANSLATION && !report.hasTranslation) Tab.TRANSCRIPT else picked
+        Tabs(Tab.entries.filter { it != Tab.TRANSLATION || report.hasTranslation }.map { it.label to it }, tab) { picked = it }
+        if (tab != Tab.SUMMARY) key(tab) { Transcript(report.lines, Modifier.weight(1f), id, isTranslated = tab == Tab.TRANSLATION) }
         else SelectionContainer(Modifier.weight(1f)) { Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(12.dp)) { Notes(report) { baruch.writeNotes(id) } } }
         if (isRenaming) NameDialog("Rename the call", report.title, null, { isRenaming = false }) { baruch.rename(id, it) }
     }

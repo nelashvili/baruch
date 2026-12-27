@@ -61,7 +61,7 @@ class Baruch(private val context: Context) {
         spy(kind, json)
         when (kind) {
             "live" -> live = Live(json)
-            "lines" -> lines = json.list("lines") { Said(it.getString("id"), it.getBoolean("isMe"), java.time.Instant.ofEpochMilli((it.getDouble("time") * 1000).toLong()), it.getString("text"), it.text("name")) }
+            "lines" -> lines = json.list("lines") { Said(it.getString("id"), it.getBoolean("isMe"), java.time.Instant.ofEpochMilli((it.getDouble("time") * 1000).toLong()), it.getString("text"), it.text("name"), it.text("translation")) }
             "calls" -> { calls = json.list("calls", ::PastCall); libraryProblem = json.text("problem") }
             "report" -> report = Report(json)
             "shared" -> onShared(json)
@@ -74,6 +74,7 @@ class Baruch(private val context: Context) {
 
     private fun settings(): JSONObject = JSONObject().put("userName", choices.userName).put("isProactive", choices.isProactive).put("looksThingsUp", choices.looksThingsUp)
         .put("searchesWeb", choices.searchesWeb).put("writesBriefing", choices.writesBriefing).put("tellsVoicesApart", choices.tellsVoicesApart)
+        .put("translatesWithAssistant", choices.translatesCalls)
         .put("hasKey", secrets["claude"] != null).put("accountTools", org.json.JSONArray(accounts.tools().map { it.name }))
 
     /** After any choice changed. */
@@ -111,6 +112,8 @@ class Baruch(private val context: Context) {
     fun end() = shared.send("stop")
     fun answerNow() = shared.send("answerNow")
     fun lookUp() = shared.send("lookUp")
+    /** "english", "hebrew", or null to stop. For the call going on. */
+    fun translate(language: String?) = shared.send("translate", "text" to language)
     fun updateNotes() = shared.send("updateNotes")
     fun addFile(file: Documents.Read) = shared.send("addFile", "name" to file.name, "pages" to file.pages, "isPaged" to file.isPaged, "isMarkdown" to file.isMarkdown)
     fun removeFile(id: String) = shared.send("removeFile", "id" to id)

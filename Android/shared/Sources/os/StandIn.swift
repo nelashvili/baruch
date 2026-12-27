@@ -3,6 +3,7 @@
 public struct Logger: Sendable {
     public init() {}
     public func error(_ message: Message) {}
+    public func notice(_ message: Message) {}
     public func info(_ message: Message) {}
 
     public enum Privacy: Sendable { case `public`, `private` }
