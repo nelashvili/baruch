@@ -16,6 +16,7 @@ final class Updater {
     var isAutomatic = UserDefaults.standard.object(forKey: "updatesAutomatically") as? Bool ?? true {
         didSet {
             UserDefaults.standard.set(isAutomatic, forKey: "updatesAutomatically")
+            if isAutomatic != oldValue { Usage.tell(.settingChanged, [.setting: .name(UsageSetting.updatesAutomatically), .isOn: .flag(isAutomatic)]) }
             if isAutomatic, !oldValue { Task { await check() } }
         }
     }
@@ -96,17 +97,28 @@ final class Updater {
                 return state = .needsDownload(release.version.description, Release.page)
             }
             state = .downloading
+            Usage.tell(.update, [.step: .name(UsageStep.found)])
             let new = try await Self.stage(release, for: app, id: Bundle.main.bundleIdentifier ?? "")
             discard()
             staged = (new.app, new.folder, release.version)
             state = .ready(release.version.description)
         } catch {
-            log.error("Update failed: \(String(describing: error), privacy: .public)")
+            Usage.tell(.update, [.step: .name(UsageStep.failed)])
+            Usage.problem(.update, error)
+            log.error("Update failed: \(String(describing: error), privacy: .private)")
             state = staged.map { .ready($0.version.description) } ?? .failed((error as? Problem)?.text ?? String(localized: "GitHub couldn't be reached."))
         }
     }
 
-    enum Problem: Error, Equatable {
+    enum Problem: Error, Equatable, UsageCoded {
+        var usageCode: UsageCode {
+            switch self {
+            case .damaged: .damaged
+            case .notGenuine: .notGenuine
+            case .wrongVersion: .wrongVersion
+            case .needsMacOS: .needsNewerMacOS
+            }
+        }
         case damaged, notGenuine, wrongVersion
         case needsMacOS(String)
         var text: String {
@@ -186,12 +198,15 @@ final class Updater {
 
     /// As the last thing before Baruch ends.
     func finish() {
-        if let staged, isAutomatic || isWanted {
+        if let staged, isAutomatic || isWanted, !Uninstall.isWanted {
             do { try Self.swap(staged.app, with: Bundle.main.bundleURL) }
-            catch { log.error("The update couldn't be put in place: \(String(describing: error), privacy: .public)") }
+            catch {
+                Usage.problem(.update, .notReplaced)
+                log.error("The update couldn't be put in place: \(String(describing: error), privacy: .private)")
+            }
         }
         discard()
-        guard let opensAgain else { return }
+        guard let opensAgain, !Uninstall.isWanted else { return }
         // Waits for this one to end. In the menu bar only, it also stays behind what the user is doing.
         let open = Process()
         open.executableURL = URL(filePath: "/bin/sh")

@@ -30,6 +30,10 @@ final class CallTranslator: Translating {
         state.withLock { $0 = State(assistant: assistant?.translatesLines == true ? assistant : nil, isAllowed: $0.isAllowed) }
     }
 
+    /// Why the AI didn't translate some lines, since this was last asked.
+    func takeFailures() -> [any Error] { failed.withLock { let all = $0; $0 = []; return all } }
+    private let failed = Mutex<[any Error]>([])
+
     func allow(_ isAllowed: Bool) { state.withLock { $0.isAllowed = isAllowed } }
 
     private var active: (any Assistant)? { state.withLock { $0.active } }
@@ -49,6 +53,7 @@ final class CallTranslator: Translating {
                 return translation
             } catch {
                 try Task.checkCancellation()
+                failed.withLock { if $0.count < 10 { $0.append(error) } }
                 rest(after: error)
             }
         }

@@ -220,7 +220,7 @@ class Recordings(private val folder: File, private val minutes: () -> Int, priva
             Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
                 val minutes = maxOf(1, (left + 59_999) / 60_000)
                 Note("The recording is deleted in " + if (minutes < 60) "$minutes min." else "${(minutes + 30) / 60} h.", Modifier.weight(1f))
-                SmallButton("Keep it", isMain = true) { if (!recordings.keep(call)) baruch.notice = "The recording couldn't be kept." }
+                SmallButton("Keep it", isMain = true) { Usage.used(UsageAction.KEEP_RECORDING); if (!recordings.keep(call)) baruch.notice = "The recording couldn't be kept." }
             }
         }
     }

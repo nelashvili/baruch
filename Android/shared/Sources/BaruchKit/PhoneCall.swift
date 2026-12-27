@@ -109,6 +109,7 @@ final class PhoneCall {
     @ObservationIgnored private var given = GivenNames()
     @ObservationIgnored private var sharedNames: [Line.ID: String] = [:]
     @ObservationIgnored private var heldBack: Set<Line.ID> = []
+    @ObservationIgnored private(set) var tally = CallTally()
     @ObservationIgnored private var saving: Task<Void, Never>?
     @ObservationIgnored private var firstNotes: Task<Void, Never>?
     @ObservationIgnored private var briefingRun: Task<Void, Never>?
@@ -125,6 +126,8 @@ final class PhoneCall {
 
     func start(_ start: Start) {
         guard state == .idle else { return }
+        tally = CallTally()
+        Usage.forgetProblems()
         (lines, speakerNames, foundNames, sharedNames, spokenNames, voiceNumbers, groups) = ([], [:], [:], [:], [:], [:], [:])
         spoken.cancel()
         (spoken, given, heldBack, setupError, briefing) = (SpokenNames(), GivenNames(), [], nil, nil)
@@ -177,7 +180,8 @@ final class PhoneCall {
         isBriefing = true
         briefingRun = Task { [weak self] in
             // One that fails or finds nothing just isn't there.
-            let text = try? await briefing.write(using: assistant).text
+            var text: String?
+            do { text = try await briefing.write(using: assistant).text } catch { if !Task.isCancelled { Usage.problem(.briefing, error) } }
             guard let self, self.notes === notes else { return }
             isBriefing = false
             guard let text, !Task.isCancelled else { return }
@@ -202,7 +206,7 @@ final class PhoneCall {
     }
 
     /// Another call can start as soon as this returns. The final notes of this one follow.
-    func stop() {
+    func stop(_ ending: CallTally.Ending = .user) {
         guard state == .listening, let id = callID else { return }
         state = .stopping
         notes?.lookups.stop()
@@ -215,6 +219,10 @@ final class PhoneCall {
         updateNames()
         learnMyVoice()
         save()
+        countUp()
+        var values = tally.values(ending: ending, began: began, isKept: library.call(id) != nil)
+        values[.fellBehind] = nil  // Nothing measures that on the phone.
+        Usage.tell(.callEnded, values)
         notes?.letGoOfFiles()
         files = []
         state = .idle
@@ -256,9 +264,12 @@ final class PhoneCall {
                 // Nobody may say anything more that would have it tried again.
                 if isTranslationPaused { translator.recheck() }
                 save()
+                countUp()
             }
         }
     }
+
+    private func countUp() { tally.look(at: notes, translated: translator.lines.count, translationProblems: callTranslator.takeFailures()) }
 
     private func save() {
         guard state != .idle, let callID, let began, !lines.isEmpty else { return }
@@ -508,7 +519,10 @@ final class PhoneCall {
 
     /// Why it can't be used, or nil.
     func addFile(_ name: String, pages: [String], isPaged: Bool, isMarkdown: Bool) async -> String? {
-        guard files.count + beingRead < CallFile.maximumCount else { return "Only \(CallFile.maximumCount) files fit in one call." }
+        guard files.count + beingRead < CallFile.maximumCount else {
+            Usage.problem(.files, .tooMany)
+            return "Only \(CallFile.maximumCount) files fit in one call."
+        }
         beingRead += 1
         defer { beingRead -= 1 }
         let result = await Task.detached { Result { () throws(CallFile.Failure) in try CallFile(name: name, pages: pages, isPaged: isPaged, isMarkdown: isMarkdown) } }.value
@@ -518,6 +532,7 @@ final class PhoneCall {
             notes?.files = files
             return nil
         case .failure(let failure):
+            Usage.problem(.files, failure)
             return switch failure {
             case .unsupported: "Only PDF, Word (.docx), Markdown and text files can be read."
             case .tooBig: "This file is too long. The limit is 50 MB, or about 700 full pages of text."

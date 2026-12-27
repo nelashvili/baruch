@@ -22,10 +22,10 @@ public enum HebrewModel {
         let (temporary, response) = try await URLSession.shared.download(from: source, delegate: delegate)
         defer { try? FileManager.default.removeItem(at: temporary) }
         guard (response as? HTTPURLResponse)?.statusCode == 200 else {
-            throw TranscriberError(String(localized: "The Hebrew model could not be downloaded."))
+            throw TranscriberError(.modelNotDownloaded, String(localized: "The Hebrew model could not be downloaded."))
         }
         guard try checksum(of: temporary) == sha256 else {
-            throw TranscriberError(String(localized: "The downloaded Hebrew model is damaged. Please try again."))
+            throw TranscriberError(.modelDamaged, String(localized: "The downloaded Hebrew model is damaged. Please try again."))
         }
         let fileURL = fileURL
         try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)

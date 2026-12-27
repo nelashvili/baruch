@@ -65,9 +65,11 @@ import java.time.format.FormatStyle
         }
         when (missing) {
             SetupStep.DEVELOPER, SetupStep.WIFI, SetupStep.CONNECT -> item(key = "missing") { Banner("Baruch can't hear calls", "Its connection to the phone is gone.", "Connect", repair) }
-            SetupStep.MODELS -> item(key = "missing") { Banner("A speech model is missing", "Baruch needs it to write down what is said.", "Get it", repair) }
-            else -> {}
+            else -> if (!context.app.models.isReady) item(key = "missing") { Banner("A speech model is missing", "Baruch needs it to write down what is said.", "Get it", repair) }
         }
+        if (baruch.choices.heardHebrew && !baruch.choices.saidNoToHebrew && !context.app.models.includesHebrew) item(key = "hebrew") { QuestionBanner("Was someone speaking Hebrew?", "Baruch can write it down too, with a 1.6 GB download on Wi-Fi.", "Settings", { baruch.choices.saidNoToHebrew = true }, openSettings) }
+        // Asked for, but the download failed or the model was damaged. Calls go on without it.
+        if (context.app.models.lacksHebrew) item(key = "no hebrew") { Banner("The Hebrew model is missing", "Baruch needs it to write down Hebrew, with a 1.6 GB download on Wi-Fi.", "Get it") { context.app.models.fetch() } }
         if (!baruch.hasKey) item(key = "key") { Banner("No Claude key", "Baruch writes down what is said, without notes or answers.", "Add key", openSettings) }
         if (baruch.hasKey && baruch.spending.isOver) item(key = "limit") { Banner("This month's limit is used up", "Baruch writes down what is said, without notes or answers.", "Change", openSettings) }
         (context.app.updater.state as? Updater.State.Ready)?.let { item(key = "update") { UpdateBanner(it.version) } }
@@ -159,7 +161,7 @@ import java.time.format.FormatStyle
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { files: List<Uri> ->
         for (file in files) scope.launch {
             val read = withContext(Dispatchers.IO) { runCatching { Documents.read(context, file) } }
-            read.onSuccess(baruch::addFile).onFailure { baruch.notice = if (it is Documents.Problem) it.message else "This file can't be opened." }
+            read.onSuccess(baruch::addFile).onFailure { Usage.problem(UsageArea.FILES, (it as? Documents.Problem)?.code ?: UsageCode.UNREADABLE); baruch.notice = if (it is Documents.Problem) it.message else "This file can't be opened." }
         }
     }
     SmallButton("Add…") { pick.launch(Documents.TYPES) }

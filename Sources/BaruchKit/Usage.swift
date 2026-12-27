@@ -1,0 +1,168 @@
+import BaruchNotes
+import Foundation
+
+// What Baruch can say about how it is used. Every kind of event and value is in this file, and docs/details.md lists them all.
+
+/// A name from a list in the code.
+package protocol UsageName: RawRepresentable, CaseIterable, Sendable where RawValue == String {}
+
+/// A number, yes or no, or a name from a list in the code. There is no way to make one from other text, so nothing that was
+/// said, written or read can end up in it. Keep it that way.
+public struct UsageValue: Equatable, Sendable {
+    package enum Kind: Equatable, Sendable { case flag(Bool), number(Int), name(String) }
+    package let kind: Kind
+    private init(_ kind: Kind) { self.kind = kind }
+
+    package static func flag(_ value: Bool) -> UsageValue { .init(.flag(value)) }
+    package static func number(_ value: Int) -> UsageValue { .init(.number(value)) }
+    package static func name(_ value: some UsageName) -> UsageValue { .init(.name(value.rawValue)) }
+    /// For anything the user did or has: the exact number could help tell a call or a person from others.
+    package static func rough(_ count: Int) -> UsageValue { .name(UsageAmount(count)) }
+}
+
+/// How many, roughly.
+enum UsageAmount: String, UsageName {
+    case none = "0", few = "1_to_5", some = "6_to_20", many = "over_20"
+    init(_ count: Int) { self = switch count { case 0: .none; case ...5: .few; case ...20: .some; default: .many } }
+}
+
+public struct UsageEvent: Equatable, Sendable {
+    package enum Name: String, UsageName {
+        case appOpened = "app_opened", endedBadly = "ended_badly"
+        case hebrewOffer = "hebrew_offer", hebrewDownload = "hebrew_download"
+        case settingChanged = "setting_changed", update
+        case callStarted = "call_started", callEnded = "call_ended", notesWritten = "notes_written"
+        case reportUsed = "report_used", pastCallOpened = "past_call_opened", searchUsed = "search_used"
+        case error
+    }
+
+    package enum Key: String, UsageName {
+        case isFirst = "first_time", savedCalls = "saved_calls", hebrewKeyboard = "hebrew_keyboard", hebrewModel = "hebrew_model"
+        case mayRecordApps = "may_record_apps", mayUseMicrophone = "may_use_microphone"
+        case provider, signedIn = "signed_in"
+        case step, minutes, setting, isOn = "on", duringCall = "during_call"
+        case app, language, secondsToStart = "seconds_to_start"
+        case proactive, looksThingsUp = "looks_things_up", searchesWeb = "searches_web", translatesWithAI = "translates_with_ai"
+        case hasNames = "has_names", hasBackground = "has_background", files
+        case ended, length, isKept = "kept", fellBehind = "fell_behind"
+        case answersSuggested = "answers_suggested", answersAsked = "answers_asked", answersFailed = "answers_failed"
+        case accountLookups = "lookups_accounts", webLookups = "lookups_web", fileLookups = "lookups_files", lookupsFound = "lookups_found", lookupsFailed = "lookups_failed"
+        case isTranslated = "translated", problems
+        case seconds, isRetry = "retry"
+        case action
+        case area, code, goesOn = "goes_on", system, systemCode = "system_code"
+    }
+
+    package let name: Name
+    package let values: [Key: UsageValue]
+}
+
+package enum UsageStep: String, UsageName { case shown, dismissed, started, finished, cancelled, failed, found, installed }
+
+package enum UsageArea: String, UsageName {
+    case start, sound, speech, hebrewDownload = "hebrew_download", files, saving, update
+    // The AI, by what it was doing.
+    case account, notes, liveNotes = "live_notes", answer, lookup, translation, names, briefing
+}
+
+/// Every failure Baruch knows. The words shown for one can hold names, paths or what an AI wrote, so only this is ever reported.
+package enum UsageCode: String, UsageName {
+    case noRecordingPermission = "no_recording_permission", noMicrophonePermission = "no_microphone_permission"
+    case noMicrophone = "no_microphone", microphoneNotStarted = "microphone_not_started", noDisplay = "no_display"
+    case appNotRunning = "app_not_running", appQuit = "app_quit", noSound = "no_sound"
+    case unsupportedFormat = "unsupported_format", appleSpeechUnavailable = "apple_speech_unavailable", wordsLost = "words_lost"
+    case whisperMissing = "whisper_missing", whisperNotStarted = "whisper_not_started", whisperStopped = "whisper_stopped"
+    case whisperClipFailed = "whisper_clip_failed", noPort = "no_port", hebrewFellBack = "hebrew_fell_back"
+    case modelNotDownloaded = "model_not_downloaded", modelDamaged = "model_damaged"
+    case notInstalled = "not_installed", notSignedIn = "not_signed_in", usageLimit = "usage_limit", timedOut = "timed_out"
+    case unavailable, wrongFormat = "wrong_format"
+    case missing, unreadable, folder, unsupported, tooBig = "too_big", noText = "no_text", scanned, locked, keys, tooMany = "too_many"
+    case callNotSaved = "call_not_saved", callsNotRead = "calls_not_read", callNotDeleted = "call_not_deleted", exportFailed = "export_failed"
+    case damaged, notGenuine = "not_genuine", wrongVersion = "wrong_version", needsNewerMacOS = "needs_newer_macos", notReplaced = "not_replaced"
+    /// macOS said so. `system` and `system_code` tell what.
+    case system
+    case other
+}
+
+/// An error that knows its code.
+package protocol UsageCoded { var usageCode: UsageCode { get } }
+
+/// The parts of macOS whose error numbers mean something. Any other is "other", without its number.
+enum UsageSystem: String, UsageName {
+    case screenCapture = "screen_capture", audioVideo = "audio_video", speech, network, files, posix, status
+
+    init?(domain: String) {
+        switch domain {
+        case "com.apple.ScreenCaptureKit.SCStreamErrorDomain": self = .screenCapture
+        case "AVFoundationErrorDomain": self = .audioVideo
+        case "SFSpeechErrorDomain": self = .speech
+        case NSURLErrorDomain: self = .network
+        case NSCocoaErrorDomain: self = .files
+        case NSPOSIXErrorDomain: self = .posix
+        case NSOSStatusErrorDomain: self = .status
+        default: return nil
+        }
+    }
+}
+
+/// Where BaruchKit tells what happened. It goes nowhere unless the app sets `report`: Baruch does, an app that shows Baruch
+/// need not.
+@MainActor public enum Usage {
+    public static var report: (UsageEvent) -> Void = { _ in }
+    /// Of the call going on, or the next one.
+    package static var provider: UsageValue?
+    /// What went wrong in the current call, each told once: some failures come back every second.
+    private static var told: Set<[String]> = []
+    package static var problemCount: Int { told.count }
+
+    package static func tell(_ name: UsageEvent.Name, _ values: [UsageEvent.Key: UsageValue] = [:]) { report(UsageEvent(name: name, values: values)) }
+
+    /// Before each call, so what failed in the last one counts again.
+    package static func forgetProblems() { told = [] }
+
+    /// `goesOn` is whether what the user was doing carried on. Giving something up is not a failure.
+    package static func problem(_ area: UsageArea, _ error: any Error, goesOn: Bool = true) {
+        if error is CancellationError || (error as? URLError)?.code == .cancelled { return }
+        if let coded = error as? any UsageCoded { return problem(area, coded.usageCode, goesOn: goesOn) }
+        let error = error as NSError
+        guard let system = UsageSystem(domain: error.domain) else { return problem(area, .other, goesOn: goesOn) }
+        problem(area, .system, goesOn: goesOn, more: [.system: .name(system), .systemCode: .number(error.code)])
+    }
+
+    package static func problem(_ area: UsageArea, _ code: UsageCode, goesOn: Bool = true, more: [UsageEvent.Key: UsageValue] = [:]) {
+        guard told.insert([area.rawValue, code.rawValue, more[.systemCode].map { "\($0.kind)" } ?? ""]).inserted else { return }
+        var values = more
+        (values[.area], values[.code], values[.goesOn]) = (.name(area), .name(code), .flag(goesOn))
+        if [.account, .notes, .liveNotes, .answer, .lookup, .translation, .names, .briefing].contains(area) { values[.provider] = provider }
+        tell(.error, values)
+    }
+}
+
+extension ClaudeError: UsageCoded {
+    package var usageCode: UsageCode {
+        switch self {
+        case .notInstalled: .notInstalled
+        case .notLoggedIn: .notSignedIn
+        case .usageLimit: .usageLimit
+        case .timedOut: .timedOut
+        case .unavailable: .unavailable
+        case .failed: self == .wrongFormat ? .wrongFormat : .other
+        }
+    }
+}
+
+extension CallFile.Failure: UsageCoded {
+    package var usageCode: UsageCode {
+        switch self {
+        case .missing: .missing
+        case .unreadable: .unreadable
+        case .folder: .folder
+        case .unsupported: .unsupported
+        case .tooBig: .tooBig
+        case .noText: .noText
+        case .scanned: .scanned
+        case .locked: .locked
+        case .keys: .keys
+        }
+    }
+}

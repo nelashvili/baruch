@@ -78,6 +78,18 @@ private struct Report: Encodable {
 private struct Shared: Encodable { var kind, title, fileName, plain, html, markdown: String }
 private struct Done: Encodable { var id: UUID; var isSaved, isWritten: Bool }
 private struct FileProblem: Encodable { var name, why: String }
+/// See Usage.swift: a name from a list, and numbers, yes or no, or names from lists.
+private struct Used: Encodable { var name: String; var values: [String: UsageValue] }
+extension UsageValue: Encodable {
+    public func encode(to encoder: any Encoder) throws {
+        var one = encoder.singleValueContainer()
+        switch kind {
+        case .flag(let flag): try one.encode(flag)
+        case .number(let number): try one.encode(number)
+        case .name(let name): try one.encode(name)
+        }
+    }
+}
 
 @MainActor private final class Bridge {
     static var current: Bridge?
@@ -92,6 +104,9 @@ private struct FileProblem: Encodable { var name, why: String }
         call = PhoneCall(folder: folder, makeAssistant: make) { await MainActor.run { make(Bridge.current?.call.settings ?? .init()) } }
         call.settings = settings
         call.onDone = { send("done", 0, Done(id: $0, isSaved: $1, isWritten: $2)) }
+        Usage.report = { event in
+            send("usage", 0, Used(name: event.name.rawValue, values: .init(uniqueKeysWithValues: event.values.map { ($0.key.rawValue, $0.value) })))
+        }
         watch("live") { [call] in Self.live(call) }
         watch("lines") { [call] in
             Lines(lines: call.lines.map { .init(id: $0.id, isMe: call.isMe($0), time: $0.time.timeIntervalSince1970, text: $0.text, name: call.speakerNames[$0.id], translation: call.translator.lines[$0.id]?.text) })
@@ -181,8 +196,10 @@ private struct FileProblem: Encodable { var name, why: String }
         case .settings: if let settings = command.settings { call.settings = settings }
         case .start: if let start = command.start { call.start(start) }
         case .line: if let line = command.line { call.add(line) }
-        case .stop: call.stop()
-        case .answerNow: call.notes?.answerNow(command.text)
+        case .stop: call.stop(command.text.flatMap(CallTally.Ending.init) ?? .user)
+        case .answerNow:
+            call.tally.asked += 1
+            call.notes?.answerNow(command.text)
         case .updateNotes: Task { await call.notes?.updateNotes() }
         case .lookUp: call.notes?.lookups.lookUpNow()
         case .renameSpeaker: if let id = command.id, let was = command.was, let name = command.name { call.rename(was, to: name, in: id) }
@@ -259,6 +276,7 @@ private func decode<T: Decodable>(_ json: UnsafePointer<CChar>, as type: T.Type)
     guard let command = decode(json, as: Command.self) else { return }
     MainActor.assumeIsolated {
         if command.kind == .setUp, let folder = command.folder {
+            EarlierCallFiles.sweepOnce()  // Left by a lookup that Android ended together with Baruch.
             if Bridge.current == nil { Bridge.current = Bridge(folder: URL(filePath: folder), settings: command.settings ?? .init()) }
         } else { Bridge.current?.perform(command) }
     }

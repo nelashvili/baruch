@@ -4,6 +4,7 @@
 #include "sherpa-onnx/c-api/c-api.h"
 #include "whisper.h"
 #include <cmath>
+#include <fstream>
 #include <jni.h>
 #include <string>
 #include <vector>
@@ -103,7 +104,9 @@ JNIEXPORT jlong JNICALL Java_com_elashvili_baruch_Speech_load(JNIEnv * env, jobj
 
     speech->languages = open(in + "languages.bin");
     speech->hebrew = open(in + "hebrew.bin");
-    if (speech->silero && speech->parakeet && speech->voices && speech->languages && speech->hebrew) return reinterpret_cast<jlong>(speech);
+    // It is only there for those who speak it. One that is there must work.
+    const bool lacksHebrew = !std::ifstream(in + "hebrew.bin").good();
+    if (speech->silero && speech->parakeet && speech->voices && speech->languages && (speech->hebrew || lacksHebrew)) return reinterpret_cast<jlong>(speech);
     delete speech;
     return 0;
 }

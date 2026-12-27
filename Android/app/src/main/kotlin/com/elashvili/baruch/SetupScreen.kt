@@ -48,7 +48,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** First-time setup, for a phone just as it comes from the shop. A step that is already done never shows. */
-enum class SetupStep(val number: Int) {
+enum class SetupStep(val number: Int) : UsageName {
     WELCOME(0), DEVELOPER(1), WIFI(2), CONNECT(2), KEY(3), MODELS(4);
 
     companion object {
@@ -76,7 +76,7 @@ enum class SetupStep(val number: Int) {
                 Title("Leave the notes to me")
                 Words("Baruch writes down your calls as they happen, on this phone. It suggests answers, looks things up, and hands you notes when you hang up. It works with phone calls, WhatsApp, Zoom and Google Meet.", color = theme.body)
                 Words("The sound of your calls never leaves the phone, and is deleted soon after the call unless you keep it. If you add a Claude key, the words go to Anthropic, which writes the notes.", color = theme.body)
-                Words("Setting up takes about five minutes, plus a 2.4 GB download. You need Wi-Fi.", color = theme.body)
+                Words("Setting up takes about five minutes, plus a ${size(context.app.models.left)} download. You need Wi-Fi.", color = theme.body)
                 Note("In many places you must tell the others that you are taking notes.")
                 if (!Speech.isSupported) Banner("Baruch won't work on this phone", Speech.TOO_OLD)
                 MainButton("Set up Baruch", enabled = Speech.isSupported) { baruch.choices.hasBegun = true; onChange() }
@@ -127,7 +127,7 @@ enum class SetupStep(val number: Int) {
             }
             SetupStep.MODELS -> {
                 Title("Get the speech models")
-                Words("They turn speech into words on this phone, in English and Hebrew. It is a one-time download, and it goes on when you leave Baruch.", color = theme.body)
+                Words("They turn speech into words on this phone, ${if (context.app.models.includesHebrew) "in English and Hebrew" else "in English"}. It is a one-time download, and it goes on when you leave Baruch.", color = theme.body)
                 ModelsProgress()
             }
         }
@@ -146,7 +146,9 @@ enum class SetupStep(val number: Int) {
         SmallButton(if (isChecking) "Checking…" else "Save key", enabled = key.isNotEmpty() && !isChecking, isMain = true) {
             isChecking = true
             scope.launch {
-                problem = withContext(Dispatchers.IO) { baruch.claude.check(key) }
+                val refused = withContext(Dispatchers.IO) { baruch.claude.check(key) }
+                refused?.code?.let { Usage.problem(UsageArea.ACCOUNT, it, goesOn = false) }
+                problem = refused?.why
                 isChecking = false
                 if (problem == null) { baruch.setKey(key); key = ""; onSaved() }
             }

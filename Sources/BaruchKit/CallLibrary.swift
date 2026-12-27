@@ -40,7 +40,10 @@ final class CallLibrary {
         let loaded = await store.load()
         let known = Set(calls.map(\.id))  // A call may have begun in the meantime.
         calls = (calls + loaded.calls.filter { !known.contains($0.id) }).sorted { $0.began > $1.began }
-        if let unreadable = loaded.problem { problem = unreadable }
+        if let unreadable = loaded.problem {
+            problem = unreadable
+            Usage.problem(.saving, .callsNotRead)
+        }
     }
 
     /// Adds the call or replaces its earlier version, and writes it before returning, so it also works while quitting.
@@ -55,6 +58,7 @@ final class CallLibrary {
             try store.save(call)
             problem = nil
         } catch {
+            Usage.problem(.saving, .callNotSaved)
             problem = String(localized: "This call couldn't be saved: \(error.localizedDescription)")
         }
     }
@@ -65,6 +69,7 @@ final class CallLibrary {
         var kept: Set<SavedCall.ID> = [], why: String?
         for id in ids {
             do { try store?.delete(id) } catch {
+                Usage.problem(.saving, .callNotDeleted)
                 kept.insert(id)
                 why = why ?? error.localizedDescription
                 continue
@@ -105,6 +110,7 @@ final class CallLibrary {
         failures[id] = nil
         defer { writing.remove(id) }
         await prepare()
+        let start = ContinuousClock.now, provider = Usage.provider  // The user may pick another meanwhile.
         guard let call = call(id) else { return nil }
         do {
             let notes: CallNotes
@@ -127,12 +133,14 @@ final class CallLibrary {
             if isNamed, let title = summary.title { latest.title = title }
             for renaming in renamedMeanwhile[id] ?? [] { latest.apply(renaming, toTitle: isNamed) }
             save(latest)
+            Usage.tell(.notesWritten, [.seconds: .number(Int((ContinuousClock.now - start).components.seconds)), .isRetry: .flag(live == nil), .provider: provider].compactMapValues { $0 })
             onNotes(latest)
             return summary
         } catch {
             if self.call(id) != nil {
                 let failure = error as? ClaudeError ?? .failed(error.localizedDescription)
                 failures[id] = failure
+                Usage.problem(.notes, error, goesOn: false)
                 onFailure(id, failure)
             }
             return nil

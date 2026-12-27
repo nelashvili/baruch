@@ -1,3 +1,4 @@
+import BaruchCore
 import BaruchKit
 import BaruchUI
 import SwiftUI
@@ -7,10 +8,16 @@ struct BaruchApp: App {
     @NSApplicationDelegateAdaptor(CleanExit.self) private var cleanExit
     @State private var model: AppModel
     @State private var updater = Updater.shared
+    @State private var usage = UsageLog.shared
     @Environment(\.openWindow) private var openWindow
 
     init() {
         EarlierSettings.take()  // Before anything reads a setting.
+        // build.sh puts it in the app. Without it, as with `swift run`, Homebrew's is used.
+        if let server = Bundle.main.url(forAuxiliaryExecutable: "whisper-server") {
+            Engines.configure(modelFolder: .applicationSupportDirectory.appending(path: "Baruch"), whisperServer: server)
+        }
+        UsageLog.shared.begin()
         // Test calls never end up among the user's own.
         let model = AppModel(store: AutomatedRun.isRequested ? nil : FolderStore())
         model.isUnattended = AutomatedRun.isRequested
@@ -18,11 +25,12 @@ struct BaruchApp: App {
         ScreenPrivacy.shared.isInSettings = true
         let session = model.session
         session.readsAnyTab = AutomatedRun.readsAnyTab
-        CleanExit.willQuit = { session.save() }
+        CleanExit.willQuit = { model.willQuit() }
         CleanExit.timeLeft = { session.secondsBehind }
         // Not tied to the window: macOS may not open one when the app starts in the background.
         Task { await AutomatedRun.runIfRequested(session) }
         Task { await Updater.shared.run(model) }
+        Task { await UsageLog.shared.run(model) }
     }
 
     var body: some Scene {
@@ -43,14 +51,22 @@ struct BaruchApp: App {
             WindowPlaceCommands()
         }
         Settings {
-            VStack(spacing: 0) {
+            SettingsPage {
                 SettingsView(setup: $model.setup, callUsesClaude: model.callUsesClaude)
                 if let version = updater.current {
                     UpdateSettingsView(version: version.description, state: updater.state, isAutomatic: $updater.isAutomatic, canRestart: !model.isBusy,
                                        check: { Task { await updater.check() } }, restart: { updater.restart() })
                 }
+                if usage.isActive {
+                    UsageSettingsView(isOn: $usage.isOn, details: URL(string: "https://github.com/nelashvili/baruch/blob/main/docs/details.md#usage")!)
+                }
+                DataSettingsView(hasVoice: model.hasVoice, canUninstall: !model.isBusy, forgetVoice: { model.forgetVoice() },
+                                 uninstall: Uninstall.isOffered ? { Uninstall.ask() } : nil)
             }
-            .onAppear { ScreenPrivacy.shared.start() }
+            .onChange(of: ScreenPrivacy.shared.isShown) { _, isShown in
+                Usage.tell(.settingChanged, [.setting: .name(UsageSetting.hidesFromSharing), .isOn: .flag(!isShown), .duringCall: .flag(model.ongoing != nil)])
+            }
+            .onAppear { ScreenPrivacy.shared.start(); model.lookForVoice() }
         }
         MenuBarExtra {
             MenuBarContent(model: model)

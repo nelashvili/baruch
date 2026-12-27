@@ -13,7 +13,7 @@ final class SoundConverter {
         // Another microphone took over: let out what the old one's converter still holds.
         let last = converter?.inputFormat == buffer.format ? [] : try flush()
         if converter == nil { converter = AVAudioConverter(from: buffer.format, to: target) }
-        guard let converter else { throw TranscriberError(String(localized: "Unsupported audio format.")) }
+        guard let converter else { throw TranscriberError(.unsupportedFormat, String(localized: "Unsupported audio format.")) }
         return try last + pull(converter, buffer)
     }
 
@@ -33,7 +33,7 @@ final class SoundConverter {
         var all: [AVAudioPCMBuffer] = []
         while true {
             guard let output = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: capacity) else {
-                throw TranscriberError(String(localized: "Unsupported audio format."))
+                throw TranscriberError(.unsupportedFormat, String(localized: "Unsupported audio format."))
             }
             var error: NSError?
             let status = converter.convert(to: output, error: &error) { _, status in

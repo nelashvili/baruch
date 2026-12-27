@@ -363,6 +363,7 @@ struct LookupTests {
         #expect(await eventually { fake.runs(.accounts).count == 1 })
         try? await Task.sleep(for: .milliseconds(100))
         #expect(call.lookups.shown.isEmpty)
+        #expect(call.lookups.ended.values.map(\.kind) == [.accounts])  // It counts all the same.
         call.lookups.lookUpNow()
         #expect(call.lookups.isLooking)
         #expect(await eventually { call.lookups.shown.last?.state == (reply == "FAIL" ? .failed(.failed("Overloaded")) : .nothing) })
@@ -459,11 +460,14 @@ struct LookupToolTests {
 
     @Test func theAccountsRunHasNoWayToTheWeb() async throws {
         let fake = try FakeClaude(FakeClaude.result("ok"))
-        _ = try await fake.cli.run(.init(instructions: "Find", prompt: "x", tools: .accounts(.init(tools: ["mcp__mail__get_message", "mcp__mail__send_message"]))))
+        var cli = fake.cli
+        cli.testReaders = ["mcp__mail__get_message"]
+        _ = try await cli.run(.init(instructions: "Find", prompt: "x", tools: .accounts(.init(tools: ["mcp__mail__get_message", "mcp__mail__send_message"], readers: ["mcp__mail__get_message"]))))
         let value = values(fake)
         #expect(value("--tools") == ["Read", "Glob", "Grep"])
         #expect(value("--allowedTools") == ["Read", "Glob", "Grep", "mcp__mail__get_message"])
         #expect(value("--disallowedTools")?.contains("mcp__mail__send_message") == true)
+        #expect(fake.saved("arguments").contains("--settings\n" + ClaudeCLI.LookUp.lock(allowing: ["Read", "Glob", "Grep", "mcp__mail__get_message"]) + "\n"))
         #expect(!fake.saved("arguments").contains("WebSearch"))
     }
 

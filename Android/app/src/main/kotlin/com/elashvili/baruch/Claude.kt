@@ -42,7 +42,7 @@ class ReadTool(val name: String, val description: String, val schema: JSONObject
 class Claude(private val key: () -> String?, private val spending: Spending, private val tools: () -> List<ReadTool>) {
     private class Run { @Volatile var isCancelled = false; @Volatile var stream: AutoCloseable? = null }
     /** What went wrong, for the shared code: "key", "limit" or a sentence. */
-    private class Refused(val why: String) : Exception()
+    class Refused(val why: String, val code: UsageCode? = null) : Exception()
 
     private val runs = ConcurrentHashMap<Int, Run>()
     private val threads = Executors.newCachedThreadPool()
@@ -62,6 +62,7 @@ class Claude(private val key: () -> String?, private val spending: Spending, pri
             var result = "answered"
             try { onReply(answer(ask, run) { onReply(JSONObject().put("text", it)) }) } catch (e: Exception) {
                 result = if (run.isCancelled) "cancelled" else e.javaClass.simpleName
+                if (!run.isCancelled) code(e)?.let { Usage.problem(UsageArea.REQUEST, it) }
                 if (!run.isCancelled) onReply(JSONObject().put("error", why(e)))
             } finally { runs.remove(id) }
             Log.i(Helper.TAG, "Claude (${ask.optString("model")}, ${ask.optString("tools")}) $result after ${(System.nanoTime() - began) / 1_000_000} ms, \$%.4f this month".format(spending.spent))
@@ -75,7 +76,19 @@ class Claude(private val key: () -> String?, private val spending: Spending, pri
     }
 
     /** Null if the key works, or why it doesn't. Costs nothing. */
-    fun check(key: String): String? = try { client(key).models().list(); null } catch (e: Exception) { if (why(e) == "key") "Anthropic doesn't accept this key." else why(e) }
+    fun check(key: String): Refused? = try { client(key).models().list(); null } catch (e: Exception) {
+        Refused(if (why(e) == "key") "Anthropic doesn't accept this key." else why(e), code(e) ?: UsageCode.OTHER)
+    }
+
+    /** Why, for `Usage`. A missing key and the limit are told by the shared code, with what they stopped. */
+    private fun code(e: Exception): UsageCode? = when (e) {
+        is Refused -> e.code
+        is UnauthorizedException, is PermissionDeniedException -> UsageCode.KEY_REFUSED
+        is RateLimitException -> UsageCode.TOO_MANY_REQUESTS
+        is AnthropicServiceException -> if (e.statusCode() >= 500) UsageCode.OVERLOADED else UsageCode.REQUEST_REFUSED
+        is AnthropicIoException -> UsageCode.NO_CONNECTION
+        else -> UsageCode.OTHER
+    }
 
     private fun why(e: Exception): String = when (e) {
         is Refused -> e.why
@@ -160,12 +173,12 @@ class Claude(private val key: () -> String?, private val spending: Spending, pri
                     return JSONObject().put("isEnd", true).put("text", answer).put("inputTokens", input).put("outputTokens", written)
                         .put("usd", cost).put("toolsUsed", used).put("webQueries", searches)
                 }
-                BetaStopReason.REFUSAL -> throw Refused("Claude declined to answer this.")
-                BetaStopReason.MAX_TOKENS -> throw Refused("its answer was too long.")
-                else -> throw Refused("it stopped early ($why).")
+                BetaStopReason.REFUSAL -> throw Refused("Claude declined to answer this.", UsageCode.DECLINED)
+                BetaStopReason.MAX_TOKENS -> throw Refused("its answer was too long.", UsageCode.TOO_LONG)
+                else -> throw Refused("it stopped early ($why).", UsageCode.OTHER)
             }
         }
-        throw Refused("it looked for too long.")
+        throw Refused("it looked for too long.", UsageCode.TIMED_OUT)
     }
 
     private fun send(client: AnthropicClient, params: MessageCreateParams, left: Duration, run: Run, onText: (String) -> Unit): BetaMessage {

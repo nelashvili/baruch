@@ -25,12 +25,12 @@ import kotlin.random.Random
 /** Starts the helper that hears calls, and talks to it. Everything here waits, so call it off the main thread. */
 class Helper(private val context: Context) {
     /** `advice` is for the user. */
-    enum class State(val advice: String) {
+    enum class State(val advice: String, val code: UsageCode? = null) {
         READY(""),
-        NEEDS_DEVELOPER("Developer options are off, and Baruch can't hear calls without them. Open Baruch to turn them on."),
-        NEEDS_PAIRING("Baruch isn't connected to the phone yet. Open Baruch to set it up."),
-        NEEDS_WIFI("After a restart, Baruch needs Wi-Fi once. Connect to Wi-Fi, then try again."),
-        FAILED("Baruch couldn't get access to calls. Check that Developer options are still on in Settings, then try again."),
+        NEEDS_DEVELOPER("Developer options are off, and Baruch can't hear calls without them. Open Baruch to turn them on.", UsageCode.NEEDS_DEVELOPER),
+        NEEDS_PAIRING("Baruch isn't connected to the phone yet. Open Baruch to set it up.", UsageCode.NEEDS_PAIRING),
+        NEEDS_WIFI("After a restart, Baruch needs Wi-Fi once. Connect to Wi-Fi, then try again.", UsageCode.NEEDS_WIFI),
+        FAILED("Baruch couldn't get access to calls. Check that Developer options are still on in Settings, then try again.", UsageCode.HELPER_FAILED),
     }
     data class Result(val state: State, val detail: String = "")
 

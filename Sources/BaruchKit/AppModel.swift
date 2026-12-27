@@ -6,6 +6,7 @@ import BaruchUI
 import CoreGraphics
 import Observation
 import UniformTypeIdentifiers
+import Synchronization
 
 /// What a host may want to hear about. All called on the main thread.
 public struct CallEvents {
@@ -51,7 +52,16 @@ public final class AppModel {
             choose(\.searchesWeb, \.searchesWeb, CallSession.webKey, before: oldValue)
             choose(\.isProactive, \.answersAutomatically, CallSession.proactiveKey, before: oldValue)
             choose(\.translatesWithAssistant, \.translatesWithAssistant, CallSession.translationKey, before: oldValue)
+            // Whoever leaves Claude would have forgotten it by the time they come back.
+            if setup.isClaudeUnlocked, setup.provider != .claude { setup.isClaudeUnlocked = false }
+            if setup.isClaudeUnlocked != oldValue.isClaudeUnlocked {
+                defaults.set(setup.isClaudeUnlocked, forKey: Self.unlockedKey)
+                unlocking.isOn = setup.isClaudeUnlocked
+                if !setup.isClaudeUnlocked { session.stopAccountLookups() }
+            }
             if setup.provider != oldValue.provider {
+                if !isLive { Usage.provider = setup.provider.usage }  // The call going on keeps the AI it began with.
+                Usage.tell(.settingChanged, [.setting: .name(UsageSetting.provider), .provider: setup.provider.usage, .duringCall: .flag(isLive)])
                 defaults.set(setup.provider.rawValue, forKey: "provider")
                 account = .checking
                 Task { await checkAccount() }
@@ -73,12 +83,21 @@ public final class AppModel {
     /// Why what is selected is still there after the user deleted it.
     private(set) var deleteProblem: Problem?
     private var renameProblem: (call: UUID, problem: Problem)?
+    /// The user picked these in the list.
+    func choose(_ calls: Set<UUID>) {
+        if calls.count == 1, calls != selected, calls.first != ongoing?.id { Usage.tell(.pastCallOpened) }
+        selected = calls
+    }
+
     var search = "" {
-        didSet { if search != oldValue, !query(search).isEmpty { hostCalls?.actions.search(query(search)) } }
+        didSet { if search != oldValue, !query(search).isEmpty { hostCalls?.actions.search(query(search)) }
+            if query(oldValue).isEmpty, !query(search).isEmpty { Usage.tell(.searchUsed) } }
     }
     /// The calls the user is asked about, and the title of the first.
     var deleting: (ids: Set<UUID>, title: String)?
-    var showsHebrewSetup = false
+    var showsHebrewSetup = false {
+        didSet { if showsHebrewSetup, !oldValue { Usage.tell(.hebrewOffer, [.step: .name(UsageStep.shown)]) } }
+    }
 
     /// What the user gave for the next call, or for the one going on.
     let shelf = FileShelf()
@@ -94,27 +113,37 @@ public final class AppModel {
     @ObservationIgnored private var unlisted: Set<String> = []
     /// Why the last call left nothing behind.
     private var notice: String?
+    /// Whether any call so far had Hebrew in it, for users who have no Hebrew keyboard.
+    private var heardHebrew = HostSettings.defaults.bool(forKey: Key.heardHebrew)
     @ObservationIgnored private var download: Task<Void, Never>?
 
     private enum Key {
         /// Set once the user started without the permission to record apps, so opening the window doesn't ask for it again.
         static let goesWithoutApps = "goesWithoutApps"
         static let app = "meetingApp", language = "language", userName = "userName", setupDone = "setupDone"
+        /// Set once a call had Hebrew in it.
+        static let heardHebrew = "heardHebrew", openedBefore = "openedBefore"
     }
     private var defaults: UserDefaults { HostSettings.defaults }
 
     /// `store` nil keeps calls in memory only. `assistant` is the host's own AI, which `Brand.assistantName` names. It is asked
     /// unless the user chose another. With `hostCalls` past calls are the host's, and `store` should be nil.
     public convenience init(store: (any CallStore)?, assistant: HostAssistant? = nil, hostCalls: HostCalls? = nil) {
+        let unlocking = Unlocking()
         let library = CallLibrary(store: store) {
-            if let command = ClaudeCLI.Provider(rawValue: Self.picked.rawValue) { return try await ClaudeCLI.find(provider: command) }
+            if let command = ClaudeCLI.Provider(rawValue: Self.picked.rawValue) {
+                var cli = try await ClaudeCLI.find(provider: command)
+                cli.isUnlocked = { unlocking.isOn }
+                return cli
+            }
             guard let assistant else { throw ClaudeError.notInstalled }
             return assistant
         }
-        self.init(session: CallSession(library: library), library: library, hostCalls: hostCalls)
+        self.init(session: CallSession(library: library), library: library, hostCalls: hostCalls, unlocking: unlocking)
     }
 
-    init(session: CallSession, library: CallLibrary, hostCalls: HostCalls? = nil) {
+    init(session: CallSession, library: CallLibrary, hostCalls: HostCalls? = nil, unlocking: Unlocking = .init()) {
+        self.unlocking = unlocking
         (self.session, self.library, self.hostCalls) = (session, library, hostCalls)
         let defaults = HostSettings.defaults
         WindowPlace.defaults = defaults
@@ -124,7 +153,11 @@ public final class AppModel {
         setup.provider = Self.picked
         (setup.looksThingsUp, setup.searchesWeb, setup.isProactive) = (session.looksThingsUp, session.searchesWeb, session.answersAutomatically)
         setup.translatesWithAssistant = session.translatesWithAssistant
+        if setup.provider != .claude { defaults.removeObject(forKey: Self.unlockedKey) }  // As when another AI is picked.
+        setup.isClaudeUnlocked = defaults.bool(forKey: Self.unlockedKey) && setup.provider == .claude
+        unlocking.isOn = setup.isClaudeUnlocked
         self.setup = setup
+        Usage.provider = setup.provider.usage
         shelf.onChange = { [weak session] in session?.files = $0 }
         session.onBegin = { [weak self] in self?.callBegan() }
         session.onLine = { [weak self] line in
@@ -132,7 +165,10 @@ public final class AppModel {
             events.lineFinished(id, self.session.shown(line))
         }
         session.onAnswersSwitch = { [weak self] in self?.tellHelpWanted() }
-        session.onEnd = { [weak self] in self?.callEnded() }
+        session.onEnd = { [weak self] in
+            self?.callEnded()
+            self?.lookForVoice()
+        }
         library.onNotes = { [weak self] in self?.events.notesReady($0) }
         library.onFailure = { [weak self] id, error in
             guard let self else { return }
@@ -140,10 +176,26 @@ public final class AppModel {
         }
     }
 
+    nonisolated static let unlockedKey = "claudeUnlocked"
+    /// Always what the switch shows. Read each time `claude` starts, so a change also holds for the call going on.
+    final class Unlocking: Sendable {
+        private let state = Mutex(false)
+        var isOn: Bool { get { state.withLock { $0 } } set { state.withLock { $0 = newValue } } }
+    }
+    @ObservationIgnored let unlocking: Unlocking
+
     /// Who writes the notes: the user's choice, or else the first one offered.
     nonisolated private static var picked: AssistantProvider {
         let defaults = HostSettings.defaults
         return .picked(stored: defaults.string(forKey: "provider"), useCodex: defaults.bool(forKey: "useCodex"))
+    }
+
+    /// Whether a description of the user's voice is kept. Looked at when Settings opens, since a call can teach it.
+    public private(set) var hasVoice = false
+    public func lookForVoice() { hasVoice = session.hasStoredVoice }
+    public func forgetVoice() {
+        session.forgetMyVoice()
+        lookForVoice()
     }
 
     /// The command in use. Nil is the host's assistant.
@@ -158,13 +210,25 @@ public final class AppModel {
         guard value != before[keyPath: choice] else { return }
         defaults.set(value, forKey: key)
         usual[path] = nil
+        tellSetting(path, value)
         session[keyPath: path] = value
     }
 
     private func setForThisCall(_ path: ReferenceWritableKeyPath<CallSession, Bool>, _ value: Bool) {
         guard isLive else { return }  // A menu can stay open after the call.
         if usual[path] == nil { usual[path] = session[keyPath: path] }
+        if session[keyPath: path] != value { tellSetting(path, value) }
         session[keyPath: path] = value
+    }
+
+    private func tellSetting(_ path: ReferenceWritableKeyPath<CallSession, Bool>, _ value: Bool) {
+        let setting: UsageSetting = switch path {
+        case \.looksThingsUp: .looksThingsUp
+        case \.searchesWeb: .searchesWeb
+        case \.translatesWithAssistant: .translatesWithAI
+        default: .proactive
+        }
+        Usage.tell(.settingChanged, [.setting: .name(setting), .isOn: .flag(value), .duringCall: .flag(isLive)])
     }
 
     private func remember() {
@@ -173,14 +237,40 @@ public final class AppModel {
     }
 
     func open() async {
-        showsHebrewSetup = HostSettings.offersHebrewAtFirst && !defaults.bool(forKey: Key.setupDone)
+        // Whoever isn't asked isn't marked as asked either, so a Hebrew keyboard added later brings the question.
+        showsHebrewSetup = HostSettings.offersHebrewAtFirst && !defaults.bool(forKey: Key.setupDone) && HebrewUse.isLikely
         await library.load()
+        isLoaded = true
+        tellOpened()
     }
 
     // MARK: Before a call
 
     /// When a new call comes on screen.
-    func openSetup() async { await refresh(mayAsk: !defaults.bool(forKey: Key.goesWithoutApps)) }
+    func openSetup() async {
+        await refresh(mayAsk: !defaults.bool(forKey: Key.goesWithoutApps))
+        isRefreshed = !Task.isCancelled
+        tellOpened()
+    }
+
+    @ObservationIgnored private var isOpenTold = false
+    @ObservationIgnored private var isRefreshed = false
+    @ObservationIgnored private var isLoaded = false
+    /// Once each time the app runs, when the saved calls, the permissions and the login are known.
+    private func tellOpened() {
+        guard !isOpenTold, isRefreshed, isLoaded else { return }
+        isOpenTold = true
+        var isSignedIn = false
+        if case .signedIn = account { isSignedIn = true }
+        Usage.tell(.appOpened, [
+            .isFirst: .flag(library.calls.isEmpty && !defaults.bool(forKey: Key.openedBefore)), .savedCalls: .name(UsageAmount(library.calls.count)),
+            .hebrewKeyboard: .flag(HebrewUse.hasKeyboard), .hebrewModel: .flag(HebrewModel.isReady),
+            .mayRecordApps: .flag(!permissionProblems.contains(.screenRecordingPermission)),
+            .mayUseMicrophone: .flag(AVCaptureDevice.authorizationStatus(for: .audio) == .authorized),
+            .provider: setup.provider.usage, .signedIn: .flag(isSignedIn),
+        ])
+        defaults.set(true, forKey: Key.openedBefore)
+    }
 
     /// Looks again at everything that can change outside the app. Without permission, listing the apps makes macOS ask for it,
     /// so `mayAsk` is false when nobody clicked anything; closing that question would otherwise bring it right back.
@@ -249,7 +339,7 @@ public final class AppModel {
         var form = PreCall(apps: session.apps.map { app in
             MeetingApp(id: app.bundleIdentifier, name: app.applicationName,
                        icon: NSRunningApplication(processIdentifier: app.processID)?.icon)
-        }, automaticApp: automaticApp, account: account, problems: problems, hebrewModelReady: hebrew.hasWhisper && hebrew.download == .done, languages: HostSettings.languages, isStarting: session.state == .preparing, isWaiting: isWaiting)
+        }, automaticApp: automaticApp, account: account, problems: problems, hebrewModelReady: hebrew.hasWhisper && hebrew.download == .done, heardHebrew: heardHebrew, languages: HostSettings.languages, isStarting: session.state == .preparing, isWaiting: isWaiting)
         if !isLive { (form.files, form.typedFiles) = (shelf.shown, shelf.typed) }  // Then they are those of the call.
         return form
     }
@@ -336,8 +426,15 @@ public final class AppModel {
         session.userName = setup.userName.trimmingCharacters(in: .whitespacesAndNewlines)
         session.participants = Self.names(in: setup.participants)
         session.background = setup.background.trimmingCharacters(in: .whitespacesAndNewlines)
+        let pressed = ContinuousClock.now, files = shelf.shown.count
         await session.start()
         guard session.state == .listening, let id = session.callID else { return await refresh(mayAsk: !setup.microphoneOnly) }
+        Usage.tell(.callStarted, [
+            .app: .name(session.microphoneOnly != nil ? UsageApp.microphone : UsageApp(appID ?? "")), .language: setup.language.usage, .provider: setup.provider.usage,
+            .secondsToStart: .number(Int((ContinuousClock.now - pressed).components.seconds)), .proactive: .flag(session.answersAutomatically),
+            .looksThingsUp: .flag(session.looksThingsUp), .searchesWeb: .flag(session.searchesWeb), .translatesWithAI: .flag(session.translatesWithAssistant),
+            .hasNames: .flag(!session.participants.isEmpty), .hasBackground: .flag(!session.background.isEmpty), .files: .rough(files),
+        ])
         selection = id
         if let reason = session.microphoneOnly { if reason == .noPermission { defaults.set(true, forKey: Key.goesWithoutApps) } }
         else { defaults.set(appID, forKey: Key.app) }
@@ -440,7 +537,10 @@ public final class AppModel {
     var liveActions: LiveCallActions {
         var actions = LiveCallActions(
             stop: { [self] in Task { await stop() } },
-            answerNow: { [self] in session.notes?.answerNow() },
+            answerNow: { [self] in
+                session.tally.asked += 1
+                session.notes?.answerNow()
+            },
             updateNotes: { [self] in Task { await session.notes?.updateNotes() } },
             answerAutomatically: { [self] in setForThisCall(\.answersAutomatically, $0) },
             copy: { Self.copy($0) },
@@ -459,6 +559,8 @@ public final class AppModel {
 
     private func callBegan() {
         (help, hiddenHelp, toldHelpWanted, callProvider) = ("", ([], nil), nil, setup.provider)
+        Usage.provider = setup.provider.usage
+        isCallTold = true
         if let id = session.callID { events.began(id) }
         tellHelpWanted()
         WindowPlace.callBegan()
@@ -538,10 +640,33 @@ public final class AppModel {
         for (path, value) in usual { session[keyPath: path] = value }
         usual = [:]
         WindowPlace.callEnded()
+        // A line or two may be English that was misheard.
+        if !heardHebrew, session.lines.count(where: { $0.isFinal && $0.language == .hebrew }) > 2 {
+            heardHebrew = true
+            defaults.set(true, forKey: Key.heardHebrew)
+        }
+        tellCallEnded(session.ending)
         if let id = session.callID { events.ended(id) }
         guard library.call(session.callID) == nil else { return }
         notice = [session.error, String(localized: "Nothing was said, so there is nothing to keep from this call.")].compactMap { $0 }.joined(separator: " ")
         if selection == session.callID { selection = nil }
+    }
+
+    /// Saves the call. Baruch may end right after, so the call counts as ended now. Can be called more than once.
+    public func willQuit() {
+        session.save()
+        if isLive { tellCallEnded(.baruchQuit) }
+    }
+
+    /// Whether `Usage` knows that a call goes on.
+    @ObservationIgnored private var isCallTold = false
+
+    private func tellCallEnded(_ ending: CallTally.Ending) {
+        guard isCallTold else { return }
+        isCallTold = false
+        var values = session.tally.values(ending: ending, began: session.began, isKept: library.call(session.callID) != nil)
+        values[.hebrewModel] = .flag(HebrewModel.isReady)
+        Usage.tell(.callEnded, values)
     }
 
     // MARK: Saved calls
@@ -627,11 +752,14 @@ public final class AppModel {
     func reportActions(_ id: UUID) -> CallReportActions {
         if let hostCalls, hostCalls.call(id) != nil { return hostActions(id, of: hostCalls) }
         var actions = CallReportActions(
-            copy: { [self] in library.call(id).map(Self.copy) },
-            email: { [self] in if let url = library.call(id)?.email { NSWorkspace.shared.open(url) } },
+            copy: { [self] in used(.copy); library.call(id).map(Self.copy) },
+            email: { [self] in used(.email); if let url = library.call(id)?.email { NSWorkspace.shared.open(url) } },
             shared: { [self] in library.call(id)?.plainText ?? "" },
             exportMarkdown: { [self] in export(id) },
-            retry: { [self] in Task { await library.writeNotes(for: id) } },
+            retry: { [self] in
+                used(.retry)
+                if !isLive { Usage.provider = setup.provider.usage }
+                Task { await library.writeNotes(for: id) } },
             delete: { [self] in askToDelete([id]) },
             rename: { [self] in library.rename(id, to: $0) },
             fix: { [self] in fix($0) })
@@ -663,6 +791,8 @@ public final class AppModel {
         return actions
     }
 
+    private func used(_ action: UsageAction) { Usage.tell(.reportUsed, [.action: .name(action)]) }
+
     /// Never the call in progress.
     func askToDelete(_ ids: Set<UUID>) {
         func title(_ id: UUID) -> String? { hostCalls?.call(id)?.title ?? library.call(id)?.title }
@@ -679,6 +809,7 @@ public final class AppModel {
     }
 
     func delete(_ ids: Set<UUID>) {
+        used(.delete)
         let before = pastCalls.map(\.id)
         // Also of a host's: a call that just ended is still here, its notes on their way.
         let (kept, why) = library.delete(ids)
@@ -707,7 +838,13 @@ public final class AppModel {
         panel.allowedContentTypes = [UTType(filenameExtension: "md") ?? .plainText]
         panel.begin { response in
             guard response == .OK, let url = panel.url else { return }
-            do { try text.write(to: url, atomically: true, encoding: .utf8) } catch { NSAlert(error: error).runModal() }
+            do {
+                try text.write(to: url, atomically: true, encoding: .utf8)
+                Usage.tell(.reportUsed, [.action: .name(UsageAction.export)])
+            } catch {
+                Usage.problem(.saving, .exportFailed)
+                NSAlert(error: error).runModal()
+            }
         }
     }
 
@@ -749,9 +886,11 @@ public final class AppModel {
               cancelDownload: { [self] in
                   download?.cancel()
                   hebrew.download = .notStarted
+                  Usage.tell(.hebrewDownload, [.step: .name(UsageStep.cancelled)])
               },
               checkWhisper: { [self] in hebrew.hasWhisper = HebrewModel.hasWhisper },
               close: { [self] in
+                  if hebrew.download == .notStarted { Usage.tell(.hebrewOffer, [.step: .name(UsageStep.dismissed)]) }
                   defaults.set(true, forKey: Key.setupDone)
                   showsHebrewSetup = false
               })
@@ -760,14 +899,22 @@ public final class AppModel {
     /// Belongs to the app, not the sheet, so it carries on when the sheet closes.
     private func downloadHebrew() {
         hebrew.download = .running(0)
+        let start = ContinuousClock.now
+        Usage.tell(.hebrewDownload, [.step: .name(UsageStep.started)])
         download = Task {
             do {
                 try await HebrewModel.download { progress in
                     Task { @MainActor in if case .running = self.hebrew.download { self.hebrew.download = .running(progress) } }
                 }
                 hebrew.download = .done
+                Usage.tell(.hebrewDownload, [.step: .name(UsageStep.finished), .minutes: .number(Int((ContinuousClock.now - start).components.seconds / 60) + 1)])
                 await HebrewModel.warmUp()
-            } catch { if !Task.isCancelled { hebrew.download = .failed(error.localizedDescription) } }
+            } catch {
+                guard !Task.isCancelled else { return }
+                hebrew.download = .failed(error.localizedDescription)
+                Usage.tell(.hebrewDownload, [.step: .name(UsageStep.failed)])
+                Usage.problem(.hebrewDownload, error, goesOn: false)
+            }
         }
     }
 }

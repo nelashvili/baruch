@@ -30,6 +30,7 @@ class CallService : LifecycleService() {
     private val panel by lazy { Panel(this) }
     private val awake by lazy { getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "baruch:call").apply { setReferenceCounted(false) } }
     @Volatile private var isStopped = false
+    @Volatile private var ending = Baruch.Ending.USER
     @Volatile private var end = CallEnd()
     private var isRunning = false
     /** Asked for while the last words of the call before were written down: whether it is for the room. */
@@ -58,7 +59,8 @@ class CallService : LifecycleService() {
     }
 
     private fun begin(roomOnly: Boolean) {
-        isRunning = true; baruch.isInCall = true; isStopped = false; end = CallEnd(); next = null
+        isRunning = true; baruch.isInCall = true; isStopped = false; ending = Baruch.Ending.USER; end = CallEnd(); next = null
+        Usage.forgetProblems()
         getSystemService(NotificationManager::class.java).apply {
             createNotificationChannel(NotificationChannel(CHANNEL, "During a call", NotificationManager.IMPORTANCE_LOW))
             cancel(CallNews.NOTE)
@@ -81,7 +83,7 @@ class CallService : LifecycleService() {
     private fun show(listening: Listening) = main.post { baruch.listening = listening }
 
     private fun listen(roomOnly: Boolean) {
-        val problem = try { run(roomOnly) } catch (e: Exception) { Log.e(Helper.TAG, "The call", e); "Something went wrong, and Baruch stopped listening." }
+        val problem = try { run(roomOnly) } catch (e: Exception) { Log.e(Helper.TAG, "The call", e); Usage.problem(UsageArea.START, UsageCode.OTHER, goesOn = false); "Something went wrong, and Baruch stopped listening." }
         main.post {
             if (problem != null) tell(problem)
             panel.hide()
@@ -94,10 +96,11 @@ class CallService : LifecycleService() {
 
     /** What to tell the user if it didn't work. */
     private fun run(roomOnly: Boolean): String? {
-        if (!Speech.isSupported) return Speech.TOO_OLD
-        if (!app.models.isReady) return "Baruch still needs its speech models. Open Baruch to get them."
+        fun fails(code: UsageCode, why: String): String { Usage.problem(UsageArea.START, code, goesOn = false); return why }
+        if (!Speech.isSupported) return fails(UsageCode.PHONE_TOO_OLD, Speech.TOO_OLD)
+        if (!app.models.isReady) return fails(UsageCode.MODELS_MISSING, "Baruch still needs its speech models. Open Baruch to get them.")
         val ready = app.helper.ensureRunning()
-        if (ready.state != Helper.State.READY) return ready.state.advice
+        if (ready.state != Helper.State.READY) return fails(ready.state.code ?: UsageCode.OTHER, ready.state.advice)
         val audio = getSystemService(AudioManager::class.java)
         fun kind() = when (audio.mode) {
             AudioManager.MODE_IN_CALL -> Side.Kind.PHONE
@@ -110,29 +113,31 @@ class CallService : LifecycleService() {
             val since = System.currentTimeMillis()
             while (kind() == null) {
                 if (isStopped) return null
-                if (System.currentTimeMillis() - since > LONGEST_WAIT) return "No call began, so Baruch stopped waiting."
+                if (System.currentTimeMillis() - since > LONGEST_WAIT) return fails(UsageCode.NO_CALL, "No call began, so Baruch stopped waiting.")
                 Thread.sleep(300)
             }
         }
         val id = UUID.randomUUID().toString().uppercase()
-        val name = if (roomOnly) "Microphone" else label(app.helper.caller()) ?: "Call"
+        val caller = if (roomOnly) null else app.helper.caller()
+        val name = if (roomOnly) "Microphone" else label(caller) ?: "Call"
         val startedAt = System.currentTimeMillis()
         main.post {
-            baruch.begin(id, name, roomOnly)
+            baruch.begin(id, name, if (roomOnly) UsageApp.MICROPHONE else UsageApp.of(caller), roomOnly)
             baruch.listening = Listening(Listening.State.ON, isLoading = true)
             if (baruch.choices.showsPanel) panel.show()
         }
         update(if (roomOnly) "Listening to the room" else "Listening to your $name call", since = startedAt)
         val recorder = Recorder(baruch.recordings.newFile(id), if (roomOnly) 1 else 2)
-        val problem = try { transcribe(roomOnly, startedAt, ::kind, recorder) } catch (e: Exception) { Log.e(Helper.TAG, "The call", e); "Something went wrong, and Baruch stopped listening." }
+        val problem = try { transcribe(roomOnly, startedAt, ::kind, recorder) } catch (e: Exception) { Log.e(Helper.TAG, "The call", e); ending = Baruch.Ending.PROBLEM; Usage.problem(UsageArea.SOUND, UsageCode.OTHER, goesOn = false); "Something went wrong, and Baruch stopped listening." }
         val isWhole = recorder.finish()
         // Whatever happened, or the next call would be taken for more of this one.
         main.post {
             writing += id
             hadProblem = problem != null
+            if (!isWhole) Usage.problem(UsageArea.SAVING, UsageCode.RECORDING_NOT_SAVED)
             if (!baruch.recordings.settle(id, isWhole)) tell("The recording couldn't be saved. The phone may be full.")
             update("Writing the notes", canStop = false)
-            baruch.end()
+            baruch.end(ending)
             // In case no answer ever comes. Names and notes together give up sooner than this.
             main.postDelayed({ if (writing.remove(id)) rest() }, 5 * 60_000L)
         }
@@ -143,16 +148,19 @@ class CallService : LifecycleService() {
         // The language picked is for the notes. What is spoken is always recognized.
         val expected = when (baruch.choices.language) { "english" -> CallLanguage.ENGLISH; "hebrew" -> CallLanguage.HEBREW; else -> null }
         val transcriber = LiveTranscriber(expected, baruch.choices.tellsVoicesApart, { Speech(app.models.folder) }) { baruch.heard(it, startedAt / 1000.0) }
-        transcriber.onReady = { main.post { baruch.listening = baruch.listening.copy(isLoading = false) } }
+        transcriber.onReady = { main.post { baruch.secondsToStart = ((System.currentTimeMillis() - startedAt) / 1000).toInt(); baruch.listening = baruch.listening.copy(isLoading = false) } }
         val problem = try { hear(roomOnly, startedAt, kind, transcriber, recorder) } finally {
             show(Listening(Listening.State.ENDING))
             update("Writing down the last words", canStop = false)
             transcriber.finish()
         }
+        val hadHebrew = app.models.hasHebrew  // Whoever had it gets it again.
+        if (LiveTranscriber.wasInHebrew(transcriber.missedHebrew, transcriber.spokenClips)) main.post { baruch.choices.heardHebrew = true }
+        fun fails(code: UsageCode, goesOn: Boolean, why: String): String { Usage.problem(UsageArea.SPEECH, code, goesOn); if (!goesOn) ending = Baruch.Ending.PROBLEM; return why }
         return when {
-            transcriber.isBroken -> if (app.models.dropDamaged()) "A speech model is damaged. Open Baruch to get it again." else "The speech models didn't load. Close a few apps, then try again."
+            transcriber.isBroken -> if (app.models.dropDamaged().also { if (hadHebrew) main.post { baruch.choices.understandsHebrew = true } }) fails(UsageCode.MODEL_DAMAGED, false, "A speech model is damaged. Open Baruch to get it again.") else fails(UsageCode.MODELS_NOT_LOADED, false, "The speech models didn't load. Close a few apps, then try again.")
             problem != null -> problem
-            transcriber.failures > 0 -> "Baruch missed some words, because a speech model failed."
+            transcriber.failures > 0 -> fails(UsageCode.WORDS_LOST, true, "Baruch missed some words, because a speech model failed.")
             else -> null
         }
     }
@@ -168,7 +176,7 @@ class CallService : LifecycleService() {
             val now = kind()
             val endsAt = synchronized(this) { end.update(now != null, System.currentTimeMillis()); end.endsAt }
             if (endsAt != baruch.listening.endsAt) main.post { baruch.listening = baruch.listening.copy(endsAt = endsAt) }
-            if (endsAt != null && System.currentTimeMillis() >= endsAt) { isStopped = true; return false }
+            if (endsAt != null && System.currentTimeMillis() >= endsAt) { ending = Baruch.Ending.BY_ITSELF; isStopped = true; return false }
             // From the phone to the internet or back, as when WhatsApp answers during a phone call.
             if (now != null && now != current) { current = now; return false }
             return true
@@ -192,12 +200,16 @@ class CallService : LifecycleService() {
                     }
                     if (theirs > 0) hasHeardThem = true
                     val isSilent = !roomOnly && !hasHeardThem && System.currentTimeMillis() - startedAt > 8_000
+                    if (isSilent) Usage.problem(UsageArea.SOUND, UsageCode.NO_SOUND)
                     main.post { baruch.myLevel = mine; baruch.theirLevel = theirs; if (baruch.listening.isSilent != isSilent) baruch.listening = baruch.listening.copy(isSilent = isSilent) }
                 }
             } catch (e: Exception) {
                 Log.w(Helper.TAG, "The sound stopped", e)
                 if (isStopped) break
-                if (++failures > 5) return "Baruch lost the sound of the call. What was said until then is saved."
+                if (++failures > 5) {
+                    Usage.problem(UsageArea.SOUND, UsageCode.RECORDING_STOPPED, goesOn = false); ending = Baruch.Ending.PROBLEM
+                    return "Baruch lost the sound of the call. What was said until then is saved."
+                }
                 Thread.sleep(300)
                 app.helper.ensureRunning()
             }

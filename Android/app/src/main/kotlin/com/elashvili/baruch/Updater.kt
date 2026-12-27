@@ -30,7 +30,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import org.json.JSONArray
 import java.io.File
-import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
@@ -118,33 +117,34 @@ class Updater(private val context: Context) {
                     if (ready == null) show(State.Downloading)
                     // Beside the one that may be ready, which stays if this fails.
                     val part = File(context.cacheDir, "update.part")
+                    Usage.tell(UsageEvent.UPDATE, UsageKey.STEP to UsageValue.name(UsageStep.FOUND))
                     try {
                         open(release.url) { from -> part.outputStream().use { from.copyTo(it) } }
-                        if (sha256(part) != release.sha256) throw Refused("The update arrived damaged.")
+                        if (sha256(part) != release.sha256) throw Failed("The update arrived damaged.", UsageCode.DAMAGED)
                         ready = null
-                        if (!part.renameTo(file)) throw Refused("The update couldn't be saved.")
+                        if (!part.renameTo(file)) throw Failed("The update couldn't be saved.", UsageCode.NOT_SAVED)
                     } finally { part.delete() }
                 }
                 val new = packages.getPackageArchiveInfo(file.path, PackageManager.GET_SIGNING_CERTIFICATES)
-                refusal(new, release.version)?.let { ready = null; file.delete(); throw Refused(it) }
+                refusal(new, release.version)?.let { ready = null; file.delete(); throw it }
                 ready = release.version
             }
         } catch (e: Exception) {
             Log.w(Helper.TAG, "Looking for an update failed", e)
-            if (ready == null) show(State.Failed((e as? Refused)?.message ?: "GitHub couldn't be reached."))
+            Usage.problem(UsageArea.UPDATE, (e as? Failed)?.code ?: if (e is java.io.IOException && e.cause !is android.system.ErrnoException) UsageCode.NO_CONNECTION else UsageCode.OTHER)
+            if (ready == null) show(State.Failed((e as? Failed)?.message ?: "GitHub couldn't be reached."))
         }
         ready?.let { show(State.Ready(it)) }
         return ready != null
     }
 
-    /** Said to the user as it is. Other errors are the connection's, in words for programmers. */
-    private class Refused(why: String) : IOException(why)
+    // A `Failed` is said to the user as it is. Other errors are the connection's, in words for programmers.
 
     /** Android checks the key again when it installs. */
-    private fun refusal(new: PackageInfo?, version: String): String? = when {
-        new == null || new.packageName != context.packageName -> "The update arrived damaged."
-        new.signingInfo?.apkContentsSigners?.toSet() != installed.signingInfo?.apkContentsSigners?.toSet() -> "The update isn't signed by Baruch's developer, so it wasn't installed."
-        new.versionName != version || new.longVersionCode <= installed.longVersionCode -> "The update isn't the version it says it is."
+    private fun refusal(new: PackageInfo?, version: String): Failed? = when {
+        new == null || new.packageName != context.packageName -> Failed("The update arrived damaged.", UsageCode.DAMAGED)
+        new.signingInfo?.apkContentsSigners?.toSet() != installed.signingInfo?.apkContentsSigners?.toSet() -> Failed("The update isn't signed by Baruch's developer, so it wasn't installed.", UsageCode.NOT_GENUINE)
+        new.versionName != version || new.longVersionCode <= installed.longVersionCode -> Failed("The update isn't the version it says it is.", UsageCode.WRONG_VERSION)
         else -> null
     }
 
@@ -153,7 +153,7 @@ class Updater(private val context: Context) {
         connection.setRequestProperty("User-Agent", "Baruch")  // By default Android tells which phone it is.
         connection.connectTimeout = 15_000; connection.readTimeout = 30_000
         try {
-            if (connection.responseCode != 200) throw Refused("GitHub answered ${connection.responseCode}.")
+            if (connection.responseCode != 200) throw Failed("GitHub answered ${connection.responseCode}.", UsageCode.SERVER_REFUSED)
             return connection.inputStream.use(read)
         } finally { connection.disconnect() }
     }
@@ -211,6 +211,7 @@ class Updater(private val context: Context) {
             }
         } catch (e: Exception) {
             Log.w(Helper.TAG, "The update couldn't be installed", e)
+            Usage.problem(UsageArea.UPDATE, UsageCode.NOT_REPLACED)
             done(State.Failed("The update couldn't be installed."))
         }
     }
@@ -232,6 +233,7 @@ class Updater(private val context: Context) {
                 PackageInstaller.STATUS_FAILURE_ABORTED -> updater.done(State.Ready(version))  // The user said no.
                 else -> {
                     Log.w(Helper.TAG, "The update wasn't installed: $status ${intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)}")
+                    Usage.problem(UsageArea.UPDATE, UsageCode.NOT_REPLACED)
                     updater.done(State.Failed("The update couldn't be installed."))
                 }
             }

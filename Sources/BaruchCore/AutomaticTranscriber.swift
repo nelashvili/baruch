@@ -57,6 +57,7 @@ final class AutomaticTranscriber: Transcriber {
                     } catch is CancellationError {} catch {
                         engineFailed = true  // Apple's text is better than none.
                         gaps.whisperFailed = true
+                        gaps.whisperReason = (error as? TranscriberError)?.reason ?? gaps.whisperReason
                     }
                 }
                 gaps.record(engineFailed: engineFailed, text: text)
@@ -153,10 +154,11 @@ struct RecognitionGaps {
     private var lostWords = false
     /// Apple's Hebrew filled in, with many more wrong words.
     var whisperFailed = false
+    var whisperReason = TranscriberError.Reason.hebrewFellBack
 
     var error: TranscriberError? {
-        if lostWords { return TranscriberError(String(localized: "Some words may be missing because speech recognition failed for part of the call.")) }
-        if whisperFailed { return TranscriberError(String(localized: "The Hebrew model failed for part of the call, so that part was written by Apple's and has more mistakes.")) }
+        if lostWords { return TranscriberError(.wordsLost, String(localized: "Some words may be missing because speech recognition failed for part of the call.")) }
+        if whisperFailed { return TranscriberError(whisperReason, String(localized: "The Hebrew model failed for part of the call, so that part was written by Apple's and has more mistakes.")) }
         return nil
     }
 

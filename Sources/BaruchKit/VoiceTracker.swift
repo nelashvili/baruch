@@ -33,7 +33,7 @@ final class VoiceTracker: @unchecked Sendable {
                 let model = try await VoiceModels.load()
                 self?.lock.withLock { self?.model = model }
             } catch {
-                Logger.kit("voices").error("No voice model: \(error.localizedDescription, privacy: .public)")
+                Logger.kit("voices").error("No voice model: \(error.localizedDescription, privacy: .private)")
             }
         }
         work = Task.detached(priority: .utility) { [weak self] in

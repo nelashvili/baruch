@@ -1,6 +1,6 @@
 @testable import BaruchCore
 import BaruchNotes
-import BaruchUI
+@testable import BaruchUI
 import Foundation
 import Synchronization
 import Testing
@@ -208,6 +208,93 @@ final class CallSessionTests {
         session.save()  // What the app does as it quits.
         #expect(await onDisk().first?.transcript.map(\.text) == ["Monday works.", "And then we"])
         await session.stop()
+    }
+
+    /// Other tests may run calls meanwhile, so it looks for what this one said among everything that was told.
+    @Test func whatIsToldAboutACallHasNothingThatWasSaid() async throws {
+        var told: [UsageEvent] = []
+        let before = Usage.report
+        Usage.report = { told.append($0) }
+        defer { Usage.report = before }
+        let (session, library) = try make()
+        let model = AppModel(session: session, library: library)
+        session.participants = ["Maya Quillfeather"]
+        session.background = "Zanzibar renewal"
+        session.beginCall()
+        let id = try #require(session.callID)
+        #expect(await eventually { session.notes != nil })
+        say("So how many people were in the Zanzibar beta?", .them, in: session)
+        #expect(await eventually { model.liveCall?.answers.last?.state == .done })
+        model.liveActions.answerNow()
+        #expect(await eventually { model.liveCall?.answers.count == 2 && model.liveCall?.answers.last?.state == .done })
+        model.renameSpeaker("Them", to: "Quillfeather", in: id)
+        await model.stop()
+        model.search = "Zanzibar"
+        model.reportActions(id).rename?("Zanzibar plan")
+
+        let ended = try #require(told.last { $0.name == .callEnded && $0.values[.answersAsked] == .rough(1) })
+        #expect(ended.values[.answersSuggested] == .rough(1) && ended.values[.isKept] == .flag(true) && ended.values[.ended] == .name(CallTally.Ending.user))
+        #expect(told.contains { $0.name == .notesWritten && $0.values[.isRetry] == .flag(false) })
+        #expect(told.contains { $0.name == .searchUsed })
+        let all = String(describing: told).lowercased()
+        for word in ["zanzibar", "maya", "quillfeather", "beta", "340", "plan", "ship it", "dana", "example.com"] { #expect(!all.contains(word), "\(word)") }
+    }
+
+    @Test func guardrailsAreOffOnlyWhileTheSwitchSaysSo() throws {
+        let keys = [AppModel.unlockedKey, "provider"], stored = keys.map { HostSettings.defaults.object(forKey: $0) }
+        defer { for (key, value) in zip(keys, stored) { HostSettings.defaults.set(value, forKey: key) } }
+        HostSettings.defaults.removeObject(forKey: AppModel.unlockedKey)
+        HostSettings.defaults.set("claude", forKey: "provider")
+        func model() throws -> AppModel { let (session, library) = try make(); return AppModel(session: session, library: library) }
+        let first = try model()
+        #expect(!first.setup.isClaudeUnlocked && !first.unlocking.isOn)
+        first.setup.isClaudeUnlocked = true
+        #expect(first.unlocking.isOn)
+        let second = try model()
+        #expect(second.setup.isClaudeUnlocked && second.unlocking.isOn, "Remembered")
+        second.setup.provider = .codex
+        #expect(!second.setup.isClaudeUnlocked && !second.unlocking.isOn)
+        second.setup.provider = .claude
+        #expect(!second.setup.isClaudeUnlocked && !second.unlocking.isOn, "It doesn't come back by itself")
+        #expect(try !model().setup.isClaudeUnlocked)
+        HostSettings.defaults.set(true, forKey: AppModel.unlockedKey)
+        HostSettings.defaults.set("codex", forKey: "provider")
+        #expect(try !model().setup.isClaudeUnlocked)
+        HostSettings.defaults.set("claude", forKey: "provider")
+        #expect(try !model().setup.isClaudeUnlocked, "Nor after a start with another AI")
+    }
+
+    @Test func theVoiceIsForgottenWhenAsked() throws {
+        let (session, library) = try make()
+        let file = FileManager.default.temporaryDirectory.appending(path: "voice-\(UUID()).json")
+        defer { try? FileManager.default.removeItem(at: file) }
+        session.myVoiceFile = file
+        let model = AppModel(session: session, library: library)
+        try MyVoice(voice: [1, 0], calls: 2).save(to: file)
+        #expect(!model.hasVoice)
+        model.lookForVoice()
+        #expect(model.hasVoice)
+        model.forgetVoice()
+        #expect(!model.hasVoice && !FileManager.default.fileExists(atPath: file.path))
+    }
+
+    @Test func quittingDuringACallEndsItOnce() async throws {
+        var endings: [UsageValue?] = []
+        let (session, library) = try make()
+        let model = AppModel(session: session, library: library)
+        session.beginCall()
+        // Nothing waits until it is put back, so other tests don't notice.
+        let before = Usage.report
+        Usage.report = { if $0.name == .callEnded { endings.append($0.values[.ended]) } }
+        let provider = Usage.provider
+        model.setup.provider = model.setup.provider == .codex ? .claude : .codex
+        #expect(Usage.provider == provider)  // The call keeps its AI.
+        model.willQuit()
+        model.willQuit()
+        #expect(endings == [.name(CallTally.Ending.baruchQuit)])
+        Usage.report = before
+        await session.stop()
+        #expect(library.calls.isEmpty)
     }
 
     @Test func aSilentCallLeavesNothing() async throws {

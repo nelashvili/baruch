@@ -38,8 +38,8 @@ final class CallCapture: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked 
     func start(appID: String, useMicrophone: Bool = true) async throws -> (appName: String, processes: [pid_t]) {
         let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: false)
         let apps = content.applications.filter { $0.bundleIdentifier == appID }
-        guard !apps.isEmpty else { throw SessionError(String(localized: "The meeting app is no longer running.")) }
-        guard let display = content.displays.first else { throw SessionError(String(localized: "No display found.")) }
+        guard !apps.isEmpty else { throw SessionError(.appNotRunning, String(localized: "The meeting app is no longer running.")) }
+        guard let display = content.displays.first else { throw SessionError(.noDisplay, String(localized: "No display found.")) }
 
         log.info("Recording \(appID, privacy: .public), processes \(apps.map { "\($0.processID)" }.joined(separator: " "), privacy: .public)")
 

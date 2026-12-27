@@ -12,7 +12,7 @@ final class LazyWhisper: @unchecked Sendable {
 
     func server() async throws -> WhisperServer {
         let task = try lock.withLock {
-            guard !stopped else { throw TranscriberError(String(localized: "Whisper has stopped.")) }
+            guard !stopped else { throw TranscriberError(.whisperStopped, String(localized: "Whisper has stopped.")) }
             if let starting { return starting }
             let task = Task { [language, model] in try await WhisperServer.start(language: language, model: model) }
             starting = task
@@ -35,7 +35,7 @@ final class WhisperServer: @unchecked Sendable {
     private let endpoint: URL
 
     static func start(language: String, model: URL) async throws -> WhisperServer {
-        guard let binary = HebrewModel.serverBinary else { throw TranscriberError(String(localized: "Whisper is not installed.")) }
+        guard let binary = HebrewModel.serverBinary else { throw TranscriberError(.whisperMissing, String(localized: "Whisper is not installed.")) }
         let server = try WhisperServer(binary: binary, model: model, language: language, port: freePort())
         do { try await server.waitUntilReady() } catch { server.stop(); throw error }
         return server
@@ -130,7 +130,7 @@ final class WhisperServer: @unchecked Sendable {
         request.setValue("multipart/form-data; boundary=\(boundary)", forHTTPHeaderField: "Content-Type")
         let (data, response) = try await URLSession.shared.upload(for: request, from: body)
         guard (response as? HTTPURLResponse)?.statusCode == 200 else {
-            throw TranscriberError(String(localized: "Whisper could not transcribe a clip."))
+            throw TranscriberError(.clipFailed, String(localized: "Whisper could not transcribe a clip."))
         }
         struct Reply: Decodable {
             struct Segment: Decodable { let text: String; let avg_logprob: Double }
@@ -150,12 +150,12 @@ final class WhisperServer: @unchecked Sendable {
                (response as? HTTPURLResponse)?.statusCode == 200 { return }
             try await Task.sleep(for: .milliseconds(200))
         }
-        throw TranscriberError(String(localized: "Whisper did not start."))
+        throw TranscriberError(.whisperNotStarted, String(localized: "Whisper did not start."))
     }
 
     private static func freePort() throws -> UInt16 {
         let fd = socket(AF_INET, SOCK_STREAM, 0)
-        guard fd >= 0 else { throw TranscriberError(String(localized: "No free port for Whisper.")) }
+        guard fd >= 0 else { throw TranscriberError(.noPort, String(localized: "No free port for Whisper.")) }
         defer { close(fd) }
         var address = sockaddr_in()
         address.sin_family = sa_family_t(AF_INET)
@@ -166,7 +166,7 @@ final class WhisperServer: @unchecked Sendable {
                 bind(fd, $0, length) == 0 && getsockname(fd, $0, &length) == 0
             }
         }
-        guard ok else { throw TranscriberError(String(localized: "No free port for Whisper.")) }
+        guard ok else { throw TranscriberError(.noPort, String(localized: "No free port for Whisper.")) }
         return UInt16(bigEndian: address.sin_port)
     }
 

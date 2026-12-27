@@ -27,6 +27,11 @@ class LiveTranscriber(expected: CallLanguage? = null, private val tellsVoices: B
     /** Clips whose words were lost because a model failed. */
     @Volatile var failures = 0
         private set
+    /** Clips in Hebrew that couldn't be written down, because its model isn't there, and all clips with speech. */
+    @Volatile var missedHebrew = 0
+        private set
+    @Volatile var spokenClips = 0
+        private set
     /** The models didn't load, so nothing will be written down. */
     @Volatile var isBroken = false
         private set
@@ -84,13 +89,19 @@ class LiveTranscriber(expected: CallLanguage? = null, private val tellsVoices: B
         val language = timed {
             side.detector.decide(english.text, english.sureness, hint = sides[!work.isMe]!!.detector.current) { speech.likelyEnglish(sound) }
         }
-        val text = if (language == CallLanguage.ENGLISH) english.text else timed { speech.hebrew(sound, spoken) }
+        spokenClips++
+        val text = when {
+            language == CallLanguage.ENGLISH -> english.text
+            speech.hasHebrew -> timed { speech.hebrew(sound, spoken) }
+            // It may be English with an accent, unless Parakeet was at a loss.
+            else -> { missedHebrew++; if (english.sureness < LanguageDetector.UNSURE) "" else english.text }
+        }
         Log.d(Helper.TAG, "%.1f s of sound: speech, English, then language and Hebrew if needed, took %s ms".format(sound.size / 16_000.0, times))
         if (text.none(Char::isLetterOrDigit)) return null
         val began = work.clip.start.toDouble() / ClipCutter.RATE
         // Loud speakers bring the other side into the microphone, and that isn't the user's voice.
         val voice = if (tellsVoices && !(work.isMe && isMostlyThem(work.clip))) timed { speech.voice(work.clip.samples) } else null
-        return Line(work.isMe, text, began, began + sound.size.toDouble() / ClipCutter.RATE, language, voice)
+        return Line(work.isMe, text, began, began + sound.size.toDouble() / ClipCutter.RATE, if (speech.hasHebrew) language else CallLanguage.ENGLISH, voice)
     }
 
     private fun isMostlyThem(clip: ClipCutter.Clip): Boolean {
@@ -104,5 +115,9 @@ class LiveTranscriber(expected: CallLanguage? = null, private val tellsVoices: B
         return if (peak > 0) FloatArray(sound.size) { sound[it] * 0.9f / peak } else sound
     }
 
-    private companion object { const val TENTH = ClipCutter.RATE / 10L }
+    companion object {
+        private const val TENTH = ClipCutter.RATE / 10L
+        /** A few clips in a long call may be English that was misheard. */
+        fun wasInHebrew(missed: Int, clips: Int) = missed > 2 && missed * 4 >= clips
+    }
 }

@@ -14,6 +14,13 @@ public struct SettingsView: View {
 
     var offersClaudeTranslation: Bool { setup.provider == .claude || callUsesClaude }
 
+    /// The other providers have no way into the user's accounts, and picking one turns it off.
+    var offersUnlocking: Bool { setup.provider == .claude }
+    /// Whose work the switches are about: during a call, that of the AI it began with.
+    private var provider: AssistantProvider { callUsesClaude ? .claude : setup.provider }
+    var offersWeb: Bool { [.claude, .agy].contains(provider) }
+    @State private var asksToUnlock = false
+
     public var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(spacing: 0) {
@@ -25,13 +32,20 @@ public struct SettingsView: View {
                 if let lookupDetail {
                     Divider().overlay(Theme.border)
                     row("Look things up", detail: lookupDetail, isOn: $setup.looksThingsUp)
-                    Divider().overlay(Theme.border)
-                    row("Search the web too", detail: Text("The search words go to your AI provider and a search service."), isOn: $setup.searchesWeb)
-                        .disabled(!setup.looksThingsUp)
+                    if offersWeb {
+                        Divider().overlay(Theme.border)
+                        row("Search the web too", detail: Text("The search words go to your AI provider and a search service."), isOn: $setup.searchesWeb)
+                            .disabled(!setup.looksThingsUp)
+                    }
                 }
                 if offersClaudeTranslation {
                     Divider().overlay(Theme.border)
                     row("Translate with Claude", detail: Text("Better with idioms and jargon. The lines and questions to translate go to Claude during the call. Otherwise macOS translates, on this Mac."), isOn: $setup.translatesWithAssistant)
+                }
+                if offersUnlocking {
+                    Divider().overlay(Theme.border)
+                    row("No guardrails for Claude", detail: Text("Lets Claude use every tool of your connected accounts, not only those that read. Only its instructions then tell it not to send or change anything, and a message or file it reads could trick it."),
+                        isOn: Binding { setup.isClaudeUnlocked } set: { if $0 { asksToUnlock = true } else { setup.isClaudeUnlocked = false } })
                 }
             }
             .card()
@@ -44,21 +58,28 @@ public struct SettingsView: View {
         .fixedSize(horizontal: false, vertical: true)  // Or the window doesn't grow back when a text gets longer again.
         .background(Theme.window)
         .tint(Theme.accent)
+        .alert("Let Claude use every tool of your accounts?", isPresented: $asksToUnlock) {
+            Button("Turn Off Guardrails", role: .destructive) { setup.isClaudeUnlocked = true }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("An email, message or file that Claude reads could trick it into sending, changing or deleting something. Nothing would stop it, and you wouldn't be asked.")
+        }
     }
 
     private var proactiveDetail: Text {
         if setup.provider == .host, let detail = Brand.current.proactiveDetail { return Text("\(Text("Suggests answers when someone asks you a question.")) \(Text(verbatim: detail))") }
-        return setup.provider == .claude && setup.looksThingsUp ? Text("Suggests answers when someone asks you a question, and prepares a short briefing as a call starts.")
+        return provider == .claude && setup.looksThingsUp ? Text("Suggests answers when someone asks you a question, and prepares a short briefing as a call starts.")
             : Text("Suggests answers when someone asks you a question.")
     }
 
     /// Nil for a host's AI, which looks nothing up.
     private var lookupDetail: Text? {
-        switch setup.provider {
+        switch provider {
         case .host: nil
+        case .claude where setup.isClaudeUnlocked: Text("Finds facts as people talk, also without a question: in your calendar, email, chat, files and past calls.")
         case .claude: Text("Finds facts as people talk, also without a question: in your calendar, email, chat, files and past calls. Read-only.")
         case .agy: Text("Finds facts as people talk. Antigravity CLI looks only on the web.")
-        case .codex, .copilot: Text("Finds facts as people talk. Works with Claude Code or Antigravity CLI, not with \(setup.provider.label).")
+        case .codex, .copilot: Text("Finds facts as people talk. Works with Claude Code or Antigravity CLI, not with \(provider.label).")
         }
     }
 

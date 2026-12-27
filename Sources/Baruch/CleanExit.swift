@@ -22,10 +22,19 @@ final class CleanExit: NSObject, NSApplicationDelegate {
         Self.openMain()
         return false
     }
-    func applicationWillTerminate(_ notification: Notification) { Self.willQuit(); Updater.shared.finish() }
+    func applicationWillTerminate(_ notification: Notification) { Self.willQuit(); Updater.shared.finish(); UsageLog.shared.end(); Uninstall.finish() }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         signals = [SIGTERM, SIGINT, SIGHUP].map(Self.quit(on:))
+        Self.quitsDuringSheets()
+    }
+
+    /// Otherwise macOS ignores ⌘Q, a signal, a shutdown and the end of an uninstall while a sheet is open, as at the first launch.
+    @MainActor static func quitsDuringSheets() {
+        NotificationCenter.default.addObserver(forName: NSWindow.willBeginSheetNotification, object: nil, queue: nil) { _ in
+            // The sheet is attached only after this.
+            onMain { for window in NSApplication.shared.windows { window.attachedSheet?.preventsApplicationTerminationWhenModal = false } }
+        }
     }
 
     /// Not on the main actor: its closures run on other threads, and Swift ends the app when a main-actor one does.

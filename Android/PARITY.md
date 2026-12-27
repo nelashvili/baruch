@@ -21,6 +21,8 @@ with a stand-in app that plays made-up speech as the other side of an internet c
 | Settings, and switches for one call | Same rows, plus the key, a spending limit, the panel and the tile | Seen on the screen |
 | Noticing that a call began or ended | A notification asks. When the call ends there is a countdown | Yes |
 | Updating itself from GitHub | Installs when Baruch isn't in front, on Wi-Fi. Android may ask first | Yes, with a trial copy: by itself and with the button |
+| Hebrew only for those who use it: a Hebrew keyboard or language, or picking Hebrew | Same rule. Without it the 1.6 GB model isn't downloaded, and after a call that had Hebrew in it Baruch offers it | No, only the rules, in unit tests |
+| Anonymous usage, about once a day | Same events and rules, sent from Kotlin | No, only in unit tests |
 | Hidden from screen sharing | Android's own switch for it | Yes, app and panel, also when switched during a call |
 
 ## Different

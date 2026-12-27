@@ -19,7 +19,9 @@
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" tools:node="remove"/>
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" tools:node="remove"/>
     <!-- To name the app a call is in. -->
-    <queries><intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent></queries>
+    <queries><intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent>
+        <!-- To see whether a Hebrew keyboard is on. -->
+        <intent><action android:name="android.view.InputMethod"/></intent></queries>
     <!-- Given once through adb after pairing. Used only to switch wireless debugging on, and off again. -->
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" tools:ignore="ProtectedPermissions"/>
     <!-- No backup: the key that opens adb must never leave the phone. -->
@@ -39,6 +41,7 @@
         <service android:name=".AfterRestart$HelperJob" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE"/>
         <service android:name=".Recordings$SweepJob" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE"/>
         <service android:name=".Updater$UpdateJob" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE"/>
+        <service android:name=".UsageLog$SendJob" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE"/>
         <receiver android:name=".Updater$Result" android:exported="false"/>
         <service android:name=".KeepPaired" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE"/>
         <service android:name=".CallTile" android:exported="true" android:label="Baruch" android:icon="@drawable/note" android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">

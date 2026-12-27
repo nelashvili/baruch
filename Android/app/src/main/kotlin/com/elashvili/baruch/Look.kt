@@ -131,10 +131,14 @@ val theme: Shades @Composable get() = shades.current
     }
 }
 
-@Composable fun Banner(title: String, detail: String? = null, action: String? = null, onAction: () -> Unit = {}) =
+@Composable fun Banner(title: String, detail: String? = null, action: String? = null, onAction: () -> Unit = {}) = QuestionBanner(title, detail, action, null, onAction)
+
+/** One that can also be answered with no. */
+@Composable fun QuestionBanner(title: String, detail: String?, action: String?, onNo: (() -> Unit)?, onAction: () -> Unit) =
     Card(fill = theme.amberTint, border = theme.amberBorder) {
         Row(Modifier.padding(start = 16.dp, end = 8.dp, top = 10.dp, bottom = 10.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) { Words(title, size = 14.sp, color = theme.amber, weight = FontWeight.Medium); if (detail != null) Note(detail, color = theme.body) }
+            if (onNo != null) SmallButton("No", onClick = onNo)
             if (action != null) SmallButton(action, onClick = onAction)
         }
     }

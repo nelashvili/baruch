@@ -26,11 +26,11 @@ final class MicrophoneCapture: NSObject, AVCaptureAudioDataOutputSampleBufferDel
 
     /// Returns once sound comes in.
     func start() async throws {
-        guard control.sync(execute: { look() }) else { throw SessionError(String(localized: "No microphone found.")) }
+        guard control.sync(execute: { look() }) else { throw SessionError(.noMicrophone, String(localized: "No microphone found.")) }
         // Sound arrives even when nobody speaks, so none at all means it didn't start.
         let deadline = ContinuousClock.now + .seconds(8)
         while lastSound.withLock({ $0 == nil }) {
-            guard ContinuousClock.now < deadline else { throw SessionError(String(localized: "The microphone didn't start.")) }
+            guard ContinuousClock.now < deadline else { throw SessionError(.microphoneNotStarted, String(localized: "The microphone didn't start.")) }
             try await Task.sleep(for: .milliseconds(50))
         }
     }
@@ -61,7 +61,7 @@ final class MicrophoneCapture: NSObject, AVCaptureAudioDataOutputSampleBufferDel
         case .open(let device, let wasMissing):
             close()
             do { session = try open(device) } catch {
-                log.error("The microphone didn't open: \(error.localizedDescription, privacy: .public)")
+                log.error("The microphone didn't open: \(error.localizedDescription, privacy: .private)")
             }
             if wasMissing { onMissing(false) }
         case .missing:
@@ -72,17 +72,17 @@ final class MicrophoneCapture: NSObject, AVCaptureAudioDataOutputSampleBufferDel
     }
 
     private func open(_ id: String) throws -> AVCaptureSession {
-        guard let device = AVCaptureDevice(uniqueID: id) else { throw SessionError(String(localized: "No microphone found.")) }
+        guard let device = AVCaptureDevice(uniqueID: id) else { throw SessionError(.noMicrophone, String(localized: "No microphone found.")) }
         let session = AVCaptureSession(), input = try AVCaptureDeviceInput(device: device), output = AVCaptureAudioDataOutput()
         // One format whatever the device, so nothing after this notices a change.
         output.audioSettings = [AVFormatIDKey: kAudioFormatLinearPCM, AVSampleRateKey: 48_000, AVNumberOfChannelsKey: 1,
                                 AVLinearPCMBitDepthKey: 32, AVLinearPCMIsFloatKey: true, AVLinearPCMIsNonInterleaved: false]
         output.setSampleBufferDelegate(self, queue: sound)
-        guard session.canAddInput(input), session.canAddOutput(output) else { throw SessionError(String(localized: "The microphone didn't start.")) }
+        guard session.canAddInput(input), session.canAddOutput(output) else { throw SessionError(.microphoneNotStarted, String(localized: "The microphone didn't start.")) }
         session.addInput(input)
         session.addOutput(output)
         session.startRunning()
-        log.notice("Listening to \(device.localizedName, privacy: .public)")
+        log.notice("Listening to \(device.localizedName, privacy: .private)")
         return session
     }
 

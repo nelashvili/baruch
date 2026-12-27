@@ -36,6 +36,12 @@ extension ClaudeCLI {
         "--sync-session=off", "--disable-client-telemetry", "--log-level", "none",
     ]
 
+    /// Whether a run has the lock. Nothing is asked of Copilot without a model.
+    static func isLimitedCopilot(_ arguments: [String]) -> Bool {
+        arguments.contains(copilotLock) && arguments.count { $0.hasPrefix("--available-tools") } == 1
+            && !arguments.contains { $0.hasPrefix("--allow") || $0 == "--yolo" || $0.hasPrefix("--additional-mcp") }
+    }
+
     func copilotAccount() async throws -> ClaudeAccount {
         let loggedOut = ClaudeAccount(isLoggedIn: false, email: nil, organization: "GitHub Copilot CLI", plan: nil)
         guard let login = copilotLogin() else { return loggedOut }

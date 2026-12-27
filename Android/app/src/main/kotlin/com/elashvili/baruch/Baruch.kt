@@ -69,12 +69,47 @@ class Baruch(private val context: Context) {
         when (kind) {
             "live" -> live = Live(json)
             "lines" -> lines = json.list("lines") { Said(it.getString("id"), it.getBoolean("isMe"), java.time.Instant.ofEpochMilli((it.getDouble("time") * 1000).toLong()), it.getString("text"), it.text("name"), it.text("translation")) }
-            "calls" -> { calls = json.list("calls", ::PastCall); isWriting = json.getBoolean("isWriting"); libraryProblem = json.text("problem") }
+            "usage" -> Usage.shared(json, if (json.getString("name") != "call_ended") emptyMap() else mapOf(
+                UsageKey.HEBREW_MODEL to UsageValue.flag(context.app.models.hasHebrew), UsageKey.SECONDS_TO_START to UsageValue.number(secondsToStart),
+                // Roughly those of both: the shared code tells only its range.
+                UsageKey.PROBLEMS to (UsageValue.shared(json.getJSONObject("values").optString("problems").takeIf { it != "0" }) ?: amount(Usage.problemCount))))
+            "calls" -> { calls = json.list("calls", ::PastCall); isWriting = json.getBoolean("isWriting"); libraryProblem = json.text("problem"); isLoaded = json.getBoolean("isLoaded"); savedCalls = if (json.getString("query").isEmpty()) calls.size else savedCalls; tellOpened() }
             "report" -> report = Report(json)
             "shared" -> onShared(json)
             "fileProblem" -> notice = "${json.getString("name")}: ${json.getString("why")}"
             "done" -> onDone(json.getString("id"), json.getBoolean("isSaved"), json.getBoolean("isWritten"))
         }
+    }
+
+    // MARK: For `Usage`
+
+    private var isLoaded = false
+    private var savedCalls = 0
+    private var toldOpenedAt: Long? = null
+    private var isOpening = false
+    /** How long the speech models took to load for this call. */
+    var secondsToStart = 0
+
+    /** The user opened Baruch. Coming back within the hour isn't told again. */
+    fun opened() { isOpening = true; tellOpened() }
+    private fun tellOpened() {
+        if (!isOpening || !isLoaded) return
+        isOpening = false
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (toldOpenedAt?.let { now - it < 3_600_000 } == true) return
+        toldOpenedAt = now
+        Usage.tell(UsageEvent.APP_OPENED, UsageKey.FIRST_TIME to UsageValue.flag(savedCalls == 0 && !choices.openedBefore), UsageKey.SAVED_CALLS to amount(savedCalls),
+            UsageKey.HEBREW_KEYBOARD to UsageValue.flag(HebrewUse.hasKeyboard(context)), UsageKey.HEBREW_MODEL to UsageValue.flag(context.app.models.hasHebrew), UsageKey.SIGNED_IN to UsageValue.flag(hasKey))
+        choices.openedBefore = true
+    }
+
+    /** What setup still needs, or null. Each step is told once, and so is its end. */
+    fun tellSetup(step: SetupStep?) {
+        if ((step?.told ?: "") == choices.toldStep) return
+        choices.toldStep = step?.told ?: ""
+        val again = UsageKey.AGAIN to UsageValue.flag(choices.wasReady)
+        if (step != null) Usage.tell(UsageEvent.SETUP, UsageKey.STEP to UsageValue.name(UsageStep.STARTED), UsageKey.SETUP_STEP to UsageValue.name(step), again)
+        else Usage.tell(UsageEvent.SETUP, UsageKey.STEP to UsageValue.name(UsageStep.FINISHED), again)
     }
 
     // MARK: Choices
@@ -90,6 +125,9 @@ class Baruch(private val context: Context) {
     /** The switches in the window during a call, which change that call only. */
     data class InCall(val isProactive: Boolean, val looksThingsUp: Boolean, val searchesWeb: Boolean)
     fun forThisCall(new: InCall) {
+        if (new.isProactive != inCall.isProactive) Usage.changed(UsageSetting.PROACTIVE, new.isProactive, duringCall = true)
+        if (new.looksThingsUp != inCall.looksThingsUp) Usage.changed(UsageSetting.LOOKS_THINGS_UP, new.looksThingsUp, duringCall = true)
+        if (new.searchesWeb != inCall.searchesWeb) Usage.changed(UsageSetting.SEARCHES_WEB, new.searchesWeb, duringCall = true)
         inCall = new
         shared.send("settings", "settings" to settings().put("isProactive", new.isProactive).put("looksThingsUp", new.looksThingsUp).put("searchesWeb", new.searchesWeb))
     }
@@ -97,17 +135,23 @@ class Baruch(private val context: Context) {
     fun setKey(key: String?) {
         secrets["claude"] = key
         hasKey = !key.isNullOrEmpty()
+        Usage.changed(UsageSetting.AI_KEY, hasKey)
         choicesChanged()
     }
 
     // MARK: The call going on
 
-    fun begin(id: String, appName: String, microphoneOnly: Boolean) {
+    fun begin(id: String, appName: String, app: UsageApp, microphoneOnly: Boolean) {
+        secondsToStart = 0
         choicesChanged()  // The last call may have had its own.
         val people = participants.split(',', '\n').map(String::trim).filter(String::isNotEmpty)
         shared.send("start", "start" to JSONObject().put("id", id).put("appName", appName).put("participants", org.json.JSONArray(people)).put("background", background.trim())
             .put("language", choices.language.takeIf { it != "automatic" } ?: JSONObject.NULL).put("microphoneOnly", microphoneOnly))
         nowId = id
+        Usage.tell(UsageEvent.CALL_STARTED, UsageKey.APP to UsageValue.name(app), UsageKey.LANGUAGE to UsageValue.name(UsageLanguage.of(choices.language)),
+            UsageKey.PROACTIVE to UsageValue.flag(choices.isProactive), UsageKey.LOOKS_THINGS_UP to UsageValue.flag(choices.looksThingsUp), UsageKey.SEARCHES_WEB to UsageValue.flag(choices.searchesWeb),
+            UsageKey.TRANSLATES_WITH_AI to UsageValue.flag(choices.translatesCalls), UsageKey.SIGNED_IN to UsageValue.flag(hasKey),
+            UsageKey.HAS_NAMES to UsageValue.flag(people.isNotEmpty()), UsageKey.HAS_BACKGROUND to UsageValue.flag(background.isNotBlank()), UsageKey.FILES to amount(live?.files?.size ?: 0))
         participants = ""; background = ""
     }
 
@@ -116,7 +160,9 @@ class Baruch(private val context: Context) {
         .put("began", startedAt + line.began).put("ended", startedAt + line.ended).put("language", line.language.name.lowercase())
         .apply { if (line.voice != null) put("voice", org.json.JSONArray().apply { line.voice.forEach { put(it.toDouble()) } }) })
 
-    fun end() = shared.send("stop")
+    /** `ending` is one of CallTally.Ending. */
+    fun end(ending: Ending) = shared.send("stop", "text" to ending.told)
+    enum class Ending { USER, BY_ITSELF, PROBLEM }
     fun answerNow() = shared.send("answerNow")
     fun lookUp() = shared.send("lookUp")
     /** "english", "hebrew", or null to stop. For the call going on. */
@@ -128,12 +174,18 @@ class Baruch(private val context: Context) {
 
     // MARK: Saved calls
 
-    fun search(query: String) = shared.send("search", "text" to query)
-    fun open(id: String?) { if (id == null) report = null; shared.send("open", "id" to id) }
-    fun rename(id: String, title: String) = shared.send("renameCall", "id" to id, "name" to title.trim())
-    fun renameSpeaker(call: String, was: String, name: String) = shared.send("renameSpeaker", "id" to call, "was" to was, "name" to name.trim())
-    fun writeNotes(id: String) = shared.send("writeNotes", "id" to id)
-    fun delete(ids: List<String>) { shared.send("delete", "ids" to ids); ids.forEach(recordings::delete) }
+    private var isSearching = false
+    fun search(query: String) {
+        if (query.isNotBlank() && !isSearching) Usage.tell(UsageEvent.SEARCH_USED)
+        isSearching = query.isNotBlank()
+        shared.send("search", "text" to query)
+    }
+    fun open(id: String?) { if (id == null) report = null; else if (id != openId) Usage.tell(UsageEvent.PAST_CALL_OPENED); openId = id; shared.send("open", "id" to id) }
+    private var openId: String? = null
+    fun rename(id: String, title: String) { shared.send("renameCall", "id" to id, "name" to title.trim()) }
+    fun renameSpeaker(call: String, was: String, name: String) { shared.send("renameSpeaker", "id" to call, "was" to was, "name" to name.trim()) }
+    fun writeNotes(id: String) { Usage.used(UsageAction.RETRY); shared.send("writeNotes", "id" to id) }
+    fun delete(ids: List<String>) { Usage.used(UsageAction.DELETE); shared.send("delete", "ids" to ids); ids.forEach(recordings::delete) }
     /** The notes as text, for other apps: plain, html, markdown, title and fileName. */
     fun export(id: String, onReady: (JSONObject) -> Unit) { onShared = onReady; shared.send("share", "id" to id) }
 }

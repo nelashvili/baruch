@@ -40,7 +40,7 @@ Tests/check-transcript.sh "$script" "$out"; verdict $? "the second call works"
 kill "$meeting" 2>/dev/null
 
 echo "== Baruch quits while Whisper is running"
-if [ -f "$HOME/Library/Application Support/Baruch/ggml-ivrit-turbo.bin" ] && command -v whisper-server >/dev/null; then
+if [ -f "$HOME/Library/Application Support/Baruch/ggml-ivrit-turbo.bin" ] && [ -x build/Baruch.app/Contents/MacOS/whisper-server ]; then
   for signal in normal TERM KILL; do
     meeting
     baruch -test-language hebrew -test-seconds "$([ $signal = normal ] && echo 3 || echo 60)" &

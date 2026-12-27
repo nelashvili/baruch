@@ -27,7 +27,7 @@ class TalkActivity : Activity() {
         val languageBefore = baruch.choices.language
         if (talk.has("language")) baruch.choices.language = talk.getString("language")
         for (path in talk.texts("files")) baruch.addFile(Documents.read(this, android.net.Uri.fromFile(File(filesDir, path))))
-        baruch.begin(java.util.UUID.randomUUID().toString().uppercase(), talk.optString("app", "Zoom"), talk.optBoolean("microphoneOnly"))
+        baruch.begin(java.util.UUID.randomUUID().toString().uppercase(), talk.optString("app", "Zoom"), UsageApp.OTHER, talk.optBoolean("microphoneOnly"))
         baruch.choices.language = languageBefore
         talk.optJSONObject("translate")?.let { main.postDelayed({ baruch.translate(it.text("to")) }, (it.getDouble("after") * 1000).toLong()) }
         if (talk.optBoolean("shows")) {
@@ -43,6 +43,6 @@ class TalkActivity : Activity() {
             write("finished", "$isWritten, ${baruch.spending.spent} dollars this month")
             baruch.export(id) { write("export", it.toString()); if (talk.optBoolean("delete", true)) baruch.delete(listOf(id)); write("over", ""); baruch.spy = { _, _ -> }; finish() }
         }
-        main.postDelayed({ baruch.listening = Baruch.Listening(); baruch.choices.userName = nameBefore; baruch.end() }, (talk.getDouble("end") * 1000).toLong())
+        main.postDelayed({ baruch.listening = Baruch.Listening(); baruch.choices.userName = nameBefore; baruch.end(Baruch.Ending.USER) }, (talk.getDouble("end") * 1000).toLong())
     }
 }

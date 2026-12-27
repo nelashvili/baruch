@@ -112,14 +112,9 @@ public struct PreCallView: View {
                     .font(.system(size: 11)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 16).padding(.bottom, 10)
             }
-            if setup.provider == .copilot {
-                Text("On Free, Pro and Pro+ plans, GitHub may use what is sent to train its models, unless you turn that off in [GitHub’s Copilot settings](https://github.com/settings/copilot).")
-                    .font(.system(size: 11)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 16).padding(.bottom, 10)
-            }
             Divider().overlay(Theme.border)
             row("Language") {
-                if setup.language == .hebrew && !model.hebrewModelReady {
+                if !model.hebrewModelReady, setup.language == .hebrew || setup.language == .automatic && model.heardHebrew {
                     Button("Improve Hebrew…", action: actions.improveHebrew)
                         .buttonStyle(PillButtonStyle(kind: .quiet))
                         .help("Download a more accurate Hebrew model")

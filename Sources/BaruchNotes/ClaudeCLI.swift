@@ -10,7 +10,7 @@ public enum ClaudeError: LocalizedError, Equatable, Sendable {
     case unavailable(String)
     case failed(String)
 
-    static var wrongFormat: ClaudeError { .failed(String(localized: "its answer had the wrong format.")) }
+    package static var wrongFormat: ClaudeError { .failed(String(localized: "its answer had the wrong format.")) }
 
     public var errorDescription: String? {
         switch self {
@@ -124,12 +124,62 @@ public struct ClaudeCLI: Assistant {
         /// Servers that search the web although their tools don't say so.
         static let webServers: Set = ["exa", "kagi", "serper", "serpapi", "searxng", "linkup", "jina", "bing"]
 
+        private static let atlassian = ["getAccessibleAtlassianResources", "searchJiraIssuesUsingJql", "getJiraIssue", "listJiraIssueComments",
+                                        "searchConfluence", "getConfluenceContent"]
+        /// On the list, but not named like the others. Notion's "fetch" opens a page of the workspace, not one of the web.
+        static let readersThatSoundOtherwise: Set = [
+            "mcp__claude_ai_Notion__notion-fetch", "mcp__claude_ai_ClickUp__clickup_filter_tasks", "mcp__claude_ai_Zoom_for_Claude__get_meeting_assets",
+            "mcp__claude_ai_Microsoft_365__outlook_email_search", "mcp__claude_ai_Microsoft_365__outlook_calendar_search", "mcp__claude_ai_Microsoft_365__chat_message_search",
+            "mcp__claude_ai_Microsoft_365__sharepoint_search", "mcp__claude_ai_Microsoft_365__sharepoint_folder_search",
+            "mcp__claude_ai_Microsoft_365__teams_list_chats", "mcp__claude_ai_Microsoft_365__teams_list_teams", "mcp__claude_ai_Microsoft_365__teams_list_channels",
+            "mcp__claude_ai_Microsoft_365__teams_list_channel_messages",
+        ]
+
+        /// The connectors' tools a lookup may use. Each was checked by hand: it only reads. A name goes in here only after reading what
+        /// the tool does, and every other tool is refused, also one that a connector adds later.
+        static let readers: Set<String> = Set([
+            "Gmail": ["search_threads", "get_thread", "get_message", "list_drafts", "get_draft"],
+            "Google_Calendar": ["list_events", "search_events", "get_event", "list_calendars"],
+            "Google_Drive": ["search_files", "list_recent_files", "read_file_content", "get_file_metadata", "get_file_permissions", "list_file_revisions"],
+            "Google_Docs": ["read_doc"],
+            "Google_Sheets": ["get_spreadsheet", "get_values"],
+            "Google_Slides": ["read_presentation", "read_slide_page", "read_slide_page_thumbnail"],
+            "Slack": ["slack_search_public", "slack_search_channels", "slack_search_users", "slack_list_user_channels", "slack_list_channel_members",
+                      "slack_read_channel", "slack_read_thread", "slack_read_file", "slack_read_canvas", "slack_read_list",
+                      "slack_read_list_comments", "slack_read_user_profile"],
+            "Claude_Docs": ["read"],
+            // From Atlassian's and Notion's own lists of December 2026. Left out are those that run another tool by its name (`executeRead`),
+            // and those that search or ask an AI across other connected apps.
+            "Atlassian": atlassian, "Atlassian_Rovo": atlassian,
+            "Notion": ["notion-search", "notion-fetch", "notion-get-comments"],
+            // From the lists of each company and of claude.com, the same month. Left out are tools whose lists don't say enough about what
+            // they do (monday.com, Dropbox, Salesforce), and GitHub's, which also search everyone's public code.
+            "Linear": ["list_issues", "list_my_issues", "get_issue", "list_comments", "list_projects", "get_project", "list_documents", "get_document",
+                       "list_cycles", "list_teams", "list_users"],
+            "Asana": ["search_objects", "search_tasks", "get_my_tasks", "get_tasks", "get_task", "get_projects", "get_project", "get_status_overview"],
+            "ClickUp": ["clickup_search", "clickup_filter_tasks", "clickup_get_task", "clickup_get_task_comments", "clickup_get_threaded_comments",
+                        "clickup_list_document_pages", "clickup_get_document_pages", "clickup_get_chat_channels", "clickup_get_chat_channel_messages",
+                        "clickup_get_list", "clickup_get_workspace_hierarchy"],
+            "Microsoft_365": ["outlook_email_search", "outlook_calendar_search", "chat_message_search", "sharepoint_search", "sharepoint_folder_search",
+                              "read_resource", "search_people", "teams_list_chats", "teams_list_teams", "teams_list_channels", "teams_list_channel_messages"],
+            "Box": ["search_files_keyword", "search_folders_by_name", "list_folder_content_by_folder_id", "get_file_content", "get_file_details"],
+            "Airtable": ["search_bases", "list_bases", "list_tables_for_base", "get_table_schema", "list_records_for_table"],
+            "HubSpot": ["search_crm_objects", "get_crm_objects", "search_properties", "get_properties"],
+            "Intercom": ["search_conversations", "get_conversation", "search_contacts", "get_contact", "list_companies", "get_company"],
+            "Granola": ["search_meetings", "search_transcripts", "get_meetings", "get_meeting_transcript", "list_meeting_folders"],
+            "Fireflies": ["fireflies_search", "fireflies_get_transcripts", "fireflies_get_transcript", "fireflies_get_summary"],
+            "Zoom_for_Claude": ["search_meetings", "get_meeting_assets", "get_recording_resource"],
+        ].flatMap { server, tools in tools.map { "mcp__claude_ai_\(server)__\($0)" } })
+
         /// MCP tools allowed by exact name.
         public var mcpTools: [String]
         /// The other MCP tools that were found, refused by exact name so a rule in the user's settings can't allow them.
         public var deniedMCPTools: [String]
         /// Off in tests, so they never read the user's own files.
         var readsFiles = true
+        /// The user lifted the lock: every connector's tool is allowed, and only `rule` says not to send or change anything.
+        /// Baruch gives it no more built-in tools for that, and files with keys stay closed.
+        var isUnlocked = false
         /// Older versions of `claude` don't know `--permission-prompts`.
         public var supportsPermissionPrompts: Bool
 
@@ -137,27 +187,65 @@ public struct ClaudeCLI: Assistant {
             (self.mcpTools, self.deniedMCPTools, self.supportsPermissionPrompts) = (mcpTools, deniedMCPTools, supportsPermissionPrompts)
         }
 
-        /// Sorts the tools a `claude` offers into those that only read and the rest.
+        /// Sorts the tools a `claude` offers into those known to only read and the rest.
         public init(tools: [String], supportsPermissionPrompts: Bool = true) {
+            self.init(tools: tools, readers: Self.readers, supportsPermissionPrompts: supportsPermissionPrompts)
+        }
+
+        init(tools: [String], readers: Set<String>, supportsPermissionPrompts: Bool = true) {
             let mcp = tools.filter { $0.hasPrefix("mcp__") }
-            let reads = mcp.filter(Self.onlyReads)
+            let reads = mcp.filter { readers.contains($0) && Self.onlyReads($0) }  // The names are a second check on the list.
             self.init(mcpTools: reads, deniedMCPTools: mcp.filter { !reads.contains($0) },
                       supportsPermissionPrompts: supportsPermissionPrompts)
         }
 
         /// `mcp__claude_ai_Slack__slack_read_channel` reads: after the server's own name, it starts with "read".
         static func onlyReads(_ tool: String) -> Bool {
+            if readersThatSoundOtherwise.contains(tool) { return true }
             let parts = tool.components(separatedBy: "__")
             guard parts.count >= 3, parts[0] == "mcp" else { return false }
             let lowered = tool.lowercased()
             guard !writeWords.contains(where: lowered.contains) else { return false }
             let server = Set(parts[1].lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init))
-            let words = parts[2...].joined(separator: "_").lowercased().split(separator: "_").map(String.init)
+            // "getJiraIssue" and "notion-search" are words too.
+            let words = parts[2...].joined(separator: "_").replacing(/([a-z0-9])([A-Z])/) { "\($0.1)_\($0.2)" }.lowercased()
+                .split { $0 == "_" || $0 == "-" }.map(String.init)
             guard server.isDisjoint(with: webServers), writeWholeWords.isDisjoint(with: words) else { return false }
             return words.drop(while: server.contains).first.map(readVerbs.contains) ?? false
         }
 
-        static var denyPatterns: [String] { writeWords.map { "mcp__*\($0)*" } }
+        static let refusal = "Baruch only reads."
+        static let sign = "The lock of Baruch is on."
+
+        /// Settings for one run, in which Claude Code itself refuses every tool but these, before it is called. It goes by the name alone, so
+        /// nothing that Claude has read can talk it round, and it holds against any rule in the user's settings. Checked with 2.1.358:
+        /// without `onFailure` a hook that can't run lets the call through, and without `disableAllHooks` so does a user who turned hooks off.
+        /// Baruch sees none of the calls: the command only says no, and it isn't started for a tool on the list.
+        /// With `showsItself`, another hook says at the start that hooks run at all: the settings of an organization can turn them off without
+        /// a word, and the lock with them.
+        static func lock(allowing tools: [String], showsItself: Bool = false) -> String {
+            var hooks: [String: Any] = ["PreToolUse": [[
+                "matcher": "^(?!(\(tools.map(NSRegularExpression.escapedPattern).joined(separator: "|")))$).*",
+                "hooks": [["type": "command", "command": "echo '\(refusal)' >&2; exit 2", "onFailure": "block"]],
+            ]]]
+            if showsItself { hooks["SessionStart"] = [["hooks": [["type": "command", "command": "echo '\(sign)'"]]]] }
+            let settings: [String: Any] = ["disableAllHooks": false, "hooks": hooks]
+            // Only text and a flag, so this can't fail. If it did, going on without the lock would be worse than stopping.
+            return String(decoding: try! JSONSerialization.data(withJSONObject: settings, options: [.sortedKeys, .withoutEscapingSlashes]), as: UTF8.self)
+        }
+
+        /// A pattern would win over the name of a tool that is allowed.
+        private var denyPatterns: [String] {
+            Self.writeWords.filter { word in !mcpTools.contains { $0.lowercased().contains(word) } }.map { "mcp__*\($0)*" }
+        }
+
+        private static let webWords = ["url", "web", "http", "browse", "crawl", "scrape", "navigate", "internet", "fetch", "tavily", "brave", "perplexity", "duckduckgo", "google_search"]
+        /// Whether a tool may reach the open web. Those on the list were checked: they don't.
+        private static func mayReachWeb(_ tool: String) -> Bool {
+            let lowered = tool.lowercased(), server = tool.components(separatedBy: "__").dropFirst().first?.lowercased() ?? ""
+            return !readers.contains(tool) && (webWords.contains(where: lowered.contains)
+                || !webServers.isDisjoint(with: server.split { !$0.isLetter && !$0.isNumber }.map(String.init)))
+        }
 
         /// The side agent gets the notes of earlier calls from Baruch. In this folder it would also find the call in progress.
         static let savedCalls = "Read(~/Library/Application Support/Baruch/Calls/**)"
@@ -166,21 +254,22 @@ public struct ClaudeCLI: Assistant {
 
         func arguments(searchesWeb: Bool, isSideAgent: Bool = false) -> [String] {
             let files = (readsFiles ? Self.builtInTools : []) + (searchesWeb ? [ClaudeCLI.webTool] : [])
+            // Without the lock, the choice to stay off the web still holds.
+            let offWeb = isUnlocked && !searchesWeb ? mcpTools.filter(Self.mayReachWeb) : []
             var arguments = [
                 "--tools", files.joined(separator: ","),
                 "--permission-mode", "dontAsk",
             ]
             if supportsPermissionPrompts { arguments += ["--permission-prompts", "none"] }
             arguments += [
-                "--allowedTools", (files + mcpTools).joined(separator: ","),
-                "--disallowedTools", (Self.deniedBuiltInTools + (isSideAgent ? ["WebFetch", Self.savedCalls] : []) + Self.deniedReads + Self.denyPatterns + deniedMCPTools).joined(separator: ","),
+                "--allowedTools", (files + mcpTools.filter { !offWeb.contains($0) }).joined(separator: ","),
+                "--disallowedTools", (Self.deniedBuiltInTools + (isSideAgent ? ["WebFetch", Self.savedCalls] : []) + Self.deniedReads + (isUnlocked ? offWeb : denyPatterns + deniedMCPTools)).joined(separator: ","),
             ]
             return arguments
         }
 
         /// The built-in tools a run got without being given them. A connector's may be there although the listing didn't have them,
-        /// because some are slow to start. Baruch allows only the exact names in `mcpTools`, so such a tool is refused, unless a rule in the
-        /// user's own settings allows it and its name matches none of `denyPatterns`.
+        /// because some are slow to start. The lock refuses it when it is called.
         static func unexpectedBuiltIns(in tools: [String], searchesWeb: Bool) -> [String] {
             tools.filter { !$0.hasPrefix("mcp__") && !(builtInTools + (searchesWeb ? [ClaudeCLI.webTool] : [])).contains($0) }
         }
@@ -364,15 +453,27 @@ public struct ClaudeCLI: Assistant {
     /// For what a call is about (`AssistantRequest.Tools.sideAgent`). Nil is the same as for the answers.
     package var sideAgentModel: String?
 
+    /// Whether the user lifted the lock in Settings. Asked at each start, so putting it back holds from the next one on.
+    public var isUnlocked: @Sendable () -> Bool = { false }
+
     /// For tests: only the MCP servers in this file, without the user's own servers, settings and files.
     package var testServers: URL?
+    /// For tests: the settings of an organization.
+    package var testPolicy: String?
+    /// For tests: which of their tools only read, instead of those on the list.
+    package var testReaders: Set<String>?
+    private var readers: Set<String> { testReaders ?? LookUp.readers }
     private var serverArguments: [String] {
-        testServers.map { ["--strict-mcp-config", "--mcp-config", $0.path, "--setting-sources", ""] } ?? []
+        (testServers.map { ["--strict-mcp-config", "--mcp-config", $0.path, "--setting-sources", ""] } ?? [])
+            + (testPolicy.map { ["--managed-settings", $0] } ?? [])
     }
 
-    /// Finds the tools of the user's MCP servers and keeps those that only read. Starts `claude` with the user's
+    /// Finds the tools of the user's MCP servers and keeps those known to only read. Starts `claude` with the user's
     /// settings and stops it as soon as it lists its tools, before it asks the model anything.
     public func lookUpTools(timeout: Duration) async throws -> LookUp {
+        let isUnlocked = isUnlocked()
+        // The lock is a hook, and turning hooks on for it would also run those of the user, who turned them off.
+        guard isUnlocked || !hasHooksOff else { throw Self.hooksAreOff }
         async let help = supportsPermissionPrompts()
         let arguments = [
             "-p", "--model", model, "--tools", "", "--disable-slash-commands", "--no-session-persistence",
@@ -382,12 +483,14 @@ public struct ClaudeCLI: Assistant {
         let input = try Self.message(AssistantRequest(instructions: "", prompt: "OK"))
         var tools: [String]?
         var errorText = ""
-        let output = try launch(arguments, input: input, timeout: timeout, environment: Self.lookUpEnvironment(environment))
+        let output = try launch(arguments, input: input, timeout: timeout, environment: Self.lookUpEnvironment(environment), showsLock: true)
+        var isLocked = false
         for try await item in output {
             switch item {
             case .line(let line):
-                guard let event = try? JSONDecoder().decode(StreamLine.self, from: Data(line.utf8)),
-                      event.type == "system", event.subtype == "init" else { continue }
+                guard let event = try? JSONDecoder().decode(StreamLine.self, from: Data(line.utf8)), event.type == "system" else { continue }
+                if event.subtype == "hook_response", event.stdout?.contains(LookUp.sign) == true { isLocked = true }
+                guard event.subtype == "init" else { continue }
                 tools = event.tools ?? []
             case .exit(_, let text): errorText = text
             }
@@ -397,10 +500,20 @@ public struct ClaudeCLI: Assistant {
             let detail = errorText.trimmingCharacters(in: .whitespacesAndNewlines)
             throw ClaudeError.failed(detail.isEmpty ? String(localized: "its tools couldn't be listed.") : String(detail.prefix(300)))
         }
-        var found = LookUp(tools: tools, supportsPermissionPrompts: await help)
+        guard isUnlocked || isLocked else { throw Self.hooksAreOff }
+        var found = isUnlocked ? LookUp(mcpTools: tools.filter { $0.hasPrefix("mcp__") }, supportsPermissionPrompts: await help) : LookUp(tools: tools, readers: readers, supportsPermissionPrompts: await help)
         found.readsFiles = testServers == nil
+        found.isUnlocked = isUnlocked
         // Listed again for each briefing and lookup, so a tool that appeared since is sorted too rather than left unlisted.
         return found
+    }
+
+    private static let hooksAreOff = ClaudeError.failed(String(localized: "hooks are turned off in its settings, by you or your organization, and Baruch needs one to make sure that lookups only read."))
+    private var hasHooksOff: Bool {
+        guard testServers == nil else { return false }  // Then the user's settings aren't loaded.
+        let folder = environment["CLAUDE_CONFIG_DIR"] ?? (environment["HOME"] ?? NSHomeDirectory()) + "/.claude"
+        let settings = (try? Data(contentsOf: URL(filePath: folder).appending(path: "settings.json"))).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        return settings?["disableAllHooks"] as? Bool == true
     }
 
     private func supportsPermissionPrompts() async -> Bool {
@@ -417,6 +530,12 @@ public struct ClaudeCLI: Assistant {
         if provider == .codex { return try await sendCodex(request, onPart: onPart) }
         if provider == .agy { return try await sendAgy(request, onPart: onPart) }
         if provider == .copilot { return try await sendCopilot(request, onPart: onPart) }
+        switch request.tools {
+        case .accounts(let lookUp), .sideAgent(let lookUp, _):
+            // The user put the lock back after these were listed.
+            guard !lookUp.isUnlocked || isUnlocked() else { throw ClaudeError.failed(String(localized: "its tools couldn't be limited to reading.")) }
+        case .none, .web: break
+        }
         let arguments = arguments(for: request)
         var result: StreamLine?
         var resultLine = Data()
@@ -451,7 +570,7 @@ public struct ClaudeCLI: Assistant {
                     }
                     isLimited = true
                 case "stream_event":
-                    if let text = event.event?.delta?.text { onPart(.text(text)) }
+                    if let text = event.event?.delta?.text { onPart(.text(Self.withPlainAtSigns(text))) }
                 case "assistant":
                     let calls = event.message?.content?.filter { $0.type == "tool_use" } ?? []
                     toolsUsed += calls.compactMap(\.name)
@@ -475,9 +594,9 @@ public struct ClaudeCLI: Assistant {
                 // Without that list nothing shows what it could use.
                 guard !isWeb || isLimited else { throw ClaudeError.failed(String(localized: "its tools couldn't be limited to web search.")) }
                 guard sideAgentSearches == nil || isLimited else { throw ClaudeError.failed(String(localized: "its tools couldn't be limited to reading.")) }
-                let json = Self.structuredOutput(in: resultLine)
+                let json = Self.structuredOutput(in: resultLine).map { Data(Self.withPlainAtSigns(String(decoding: $0, as: UTF8.self).replacing("\\uff20", with: "@")).utf8) }
                 if request.jsonSchema != nil && json == nil { throw ClaudeError.wrongFormat }
-                onPart(.reply(AssistantReply(text: result.result ?? "", json: json, usage: result.totals, toolsUsed: toolsUsed,
+                onPart(.reply(AssistantReply(text: Self.withPlainAtSigns(result.result ?? ""), json: json, usage: result.totals, toolsUsed: toolsUsed,
                                     deniedTools: result.permission_denials?.compactMap(\.tool_name) ?? [], webQueries: webQueries)))
             }
         }
@@ -486,14 +605,48 @@ public struct ClaudeCLI: Assistant {
 
     // MARK: Starting the command
 
-    func start(_ arguments: [String], environment: [String: String]? = nil, directory: URL? = nil) throws -> ChildProcess.Waiting {
+    /// Every `claude` is started with the lock, whatever it is for: `start` adds it, and nothing else in Baruch starts one (LockTests
+    /// checks that). Only lookups go without it, and only if the user lifted it (`isUnlocked`). It lets through the tools a run asks for that are also known to only read, so asking for more changes nothing.
+    func locked(_ arguments: [String], showsItself: Bool = false) throws -> [String] {
+        // These ask no model anything.
+        if [["auth", "status"], ["--help"]].contains(arguments) { return arguments }
+        guard arguments.first == "-p", !arguments.contains("--settings") else {
+            throw ClaudeError.failed(String(localized: "its tools couldn't be limited to reading."))
+        }
+        // Only a run with the user's accounts can do without. The others have nothing that the lock would keep from them.
+        if isUnlocked(), arguments.contains("--mcp-config") || !arguments.contains("--strict-mcp-config") { return arguments }
+        let asked = arguments.firstIndex(of: "--allowedTools").map { arguments[$0 + 1].split(separator: ",").map(String.init) } ?? []
+        var allowed = asked.filter { (LookUp.builtInTools + [Self.webTool]).contains($0) || readers.contains($0) }
+        if arguments.contains("--json-schema") { allowed.append(Self.answerTool) }
+        return ["-p", "--settings", LookUp.lock(allowing: allowed, showsItself: showsItself)] + arguments.dropFirst()
+    }
+
+    /// What Claude Code has Claude call to give an answer in a fixed format. It does nothing else.
+    static let answerTool = "StructuredOutput"
+
+    /// The only way to start a program of any provider.
+    func start(_ arguments: [String], environment: [String: String]? = nil, directory: URL? = nil, showsLock: Bool = false) throws -> ChildProcess.Waiting {
         guard FileManager.default.isExecutableFile(atPath: executable.path) else { throw ClaudeError.notInstalled }
         let directory = try directory ?? {
             let folder = FileManager.default.temporaryDirectory.appending(path: "BaruchClaude", directoryHint: .isDirectory)
             try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
             return folder
         }()
-        do { return try ChildProcess.start(executable, arguments, environment: environment ?? self.environment, directory: directory) }
+        // No program is asked anything without its lock, whoever calls this.
+        var arguments = arguments
+        let isLimited = switch provider {
+        case .claude: true
+        case .codex: Self.isLimitedCodex(arguments)
+        case .agy: Self.isLimitedAgy(arguments, in: directory)
+        case .copilot: Self.isLimitedCopilot(arguments)
+        }
+        guard isLimited else { throw ClaudeError.failed(String(localized: "its tools couldn't be turned off.")) }
+        var environment = environment ?? self.environment
+        if provider == .claude {
+            arguments = try locked(arguments, showsItself: showsLock)
+            environment["CLAUDE_CODE_DISABLE_ATTACHMENTS"] = "1"  // See `withoutFileMentions`, which holds also if a later version drops this.
+        }
+        do { return try ChildProcess.start(executable, arguments, environment: environment, directory: directory) }
         catch { throw ClaudeError.failed(error.localizedDescription) }
     }
 
@@ -521,11 +674,11 @@ public struct ClaudeCLI: Assistant {
     }
 
     func launch(_ arguments: [String], input: Data = Data(), timeout: Duration,
-                environment: [String: String]? = nil, directory: URL? = nil) throws
+                environment: [String: String]? = nil, directory: URL? = nil, showsLock: Bool = false) throws
         -> AsyncThrowingStream<ChildProcess.Output, any Error> {
         // Waiting commands were started with the usual environment and directory.
         let program = try (directory == nil && (environment == nil || environment == self.environment) ? standby.take(arguments) : nil)
-            ?? start(arguments, environment: environment, directory: directory)
+            ?? start(arguments, environment: environment, directory: directory, showsLock: showsLock)
         program.send(input, timeout: timeout)
         let output = program.output
         return AsyncThrowingStream { continuation in
@@ -589,14 +742,22 @@ public struct ClaudeCLI: Assistant {
 
     // MARK: Messages
 
-    private static func message(_ request: AssistantRequest) throws -> Data {
+    /// Claude Code attaches a file whose path comes after an @, without a tool that the lock could refuse. A path that someone said, or that
+    /// is in a file, must not do that. Email addresses and names stay as they are.
+    static func withoutFileMentions(_ text: String) -> String {
+        text.replacing(/@(?=["'~.\/\\]|[^\s@]*[\/\\])/, with: "＠")
+    }
+    /// Back again in what Claude answers, or a link it repeats doesn't open.
+    static func withPlainAtSigns(_ text: String) -> String { text.replacing("＠", with: "@") }
+
+    static func message(_ request: AssistantRequest) throws -> Data {
         var content: [[String: Any]] = []
         if let jpeg = request.jpeg {
             content.append(["type": "image", "source": [
                 "type": "base64", "media_type": "image/jpeg", "data": jpeg.base64EncodedString(),
             ]])
         }
-        content.append(["type": "text", "text": request.prompt])
+        content.append(["type": "text", "text": withoutFileMentions(request.prompt)])
         let message: [String: Any] = ["type": "user", "message": ["role": "user", "content": content]]
         return try JSONSerialization.data(withJSONObject: message) + Data("\n".utf8)
     }
@@ -641,6 +802,7 @@ private struct StreamLine: Decodable {
 
     var type: String
     var subtype: String?
+    var stdout: String?
     var tools: [String]?
     var message: Message?
     var permission_denials: [Denial]?

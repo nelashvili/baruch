@@ -24,4 +24,15 @@ struct TranslationTests {
         #expect(!SettingsView(setup: .constant(setup)).offersClaudeTranslation)
         #expect(SettingsView(setup: .constant(setup), callUsesClaude: true).offersClaudeTranslation)
     }
+
+    @Test func onlyClaudeCanGoWithoutGuardrailsAndNeverByItself() {
+        var setup = CallSetup()
+        #expect(!setup.isClaudeUnlocked)
+        for provider in [AssistantProvider.claude, .codex, .agy, .copilot, .host] {
+            setup.provider = provider
+            #expect(SettingsView(setup: .constant(setup)).offersUnlocking == (provider == .claude))
+            #expect(SettingsView(setup: .constant(setup)).offersWeb == (provider == .claude || provider == .agy))
+            #expect(SettingsView(setup: .constant(setup), callUsesClaude: true).offersWeb)
+        }
+    }
 }

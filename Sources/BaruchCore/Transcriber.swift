@@ -81,8 +81,16 @@ public struct Backlog: Equatable, Sendable {
 }
 
 public struct TranscriberError: LocalizedError {
+    /// What failed, for code that must not pass on the words.
+    package enum Reason: Sendable {
+        case unsupportedFormat, appleUnavailable, wordsLost, hebrewFellBack
+        case whisperMissing, whisperNotStarted, whisperStopped, clipFailed, noPort
+        case modelNotDownloaded, modelDamaged
+    }
+
     public let errorDescription: String?
-    init(_ message: String) { errorDescription = message }
+    package let reason: Reason
+    init(_ reason: Reason, _ message: String) { (self.reason, errorDescription) = (reason, message) }
 }
 
 /// Picks the engines for a call: Apple's by default, or Whisper for Hebrew when the user has installed it.

@@ -77,6 +77,8 @@ public final class CallLookups {
 
     /// What to show, newest last: everything found, and what the user asked for whatever came of it.
     public private(set) var shown: [Lookup] = []
+    /// Every one that ended, also those that aren't shown because nobody asked for them and they found nothing. For counting.
+    @ObservationIgnored public private(set) var ended: [Lookup.ID: Lookup] = [:]
     /// The user's own request is on its way.
     public var isLooking: Bool { shown.contains { $0.state == .looking } }
     /// Where this assistant can look at all, besides the files.
@@ -335,6 +337,7 @@ public final class CallLookups {
             guard !Task.isCancelled else { return }
             if !isRetry { failedMatters.append(topic) }
             lookup.state = .failed(error as? ClaudeError ?? .failed(error.localizedDescription))
+            ended[lookup.id] = lookup
             trace?(.ended(lookup, seconds: seconds(), nil))
         }
     }
@@ -394,6 +397,7 @@ public final class CallLookups {
 
     /// One that nobody asked for shows only if it found something.
     private func show(_ lookup: Lookup) {
+        if lookup.state != .looking { ended[lookup.id] = lookup }
         // What answers a question belongs on its own card, so it leaves the one about the call.
         if lookup.state == .found, !lookup.isAboutCall {
             shown = shown.compactMap { card in

@@ -24,6 +24,14 @@ class Choices(private val saved: SharedPreferences) {
     var keepsSoundFor by number("keepsSoundFor", 10)
     var showsPanel by flag("showsPanel", true)
     var updatesAutomatically by flag("updatesAutomatically", true)
+    /** UsageLog reads it by its name too. */
+    var sharesUsage by flag("sharesUsage", true)
+    /** Someone without a Hebrew keyboard asked for the Hebrew model. */
+    var understandsHebrew by flag("understandsHebrew", false)
+    /** A call had Hebrew in it, and there was no model to write it down. */
+    var heardHebrew by flag("heardHebrew", false)
+    /** The user said that it wasn't Hebrew, or that they don't need it. */
+    var saidNoToHebrew by flag("saidNoToHebrew", false)
     /** The version Android last wanted the user's word for. It is asked once; after that only the button installs it. */
     var askedAboutUpdate by text("askedAboutUpdate", "")
     /** Android's number for the last installation begun. */
@@ -36,6 +44,9 @@ class Choices(private val saved: SharedPreferences) {
     /** Setup was finished once, so past calls can be seen whatever stops working later. */
     var wasReady by flag("wasReady", false)
     var goesWithoutKey by flag("goesWithoutKey", false)
+    /** For `Usage`: Baruch was opened before, and the step of setup that was last told. */
+    var openedBefore by flag("openedBefore", false)
+    var toldStep by text("toldStep", "")
 
     private fun flag(key: String, default: Boolean) = Choice(mutableStateOf(saved.getBoolean(key, default))) { saved.edit().putBoolean(key, it).apply() }
     private fun number(key: String, default: Int) = Choice(mutableStateOf(saved.getInt(key, default))) { saved.edit().putInt(key, it).apply() }

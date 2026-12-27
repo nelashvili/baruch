@@ -8,6 +8,8 @@ import kotlin.math.min
 class Speech(models: File) : AutoCloseable {
     class Heard(val text: String, val sureness: Float)
 
+    /** Without it, only English is written down. */
+    val hasHebrew = File(models, ModelNeeds.HEBREW).exists()
     private var pointer = load(models.path, 6)
     init { check(pointer != 0L) { "The speech models didn't load." } }
 

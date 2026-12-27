@@ -42,6 +42,7 @@ final class FileShelf {
         let shown = AttachedFile(name: url.lastPathComponent, state: .reading), id = shown.id
         items.append(Item(shown: shown, path: path, isTyped: isTyped))
         guard items.count(where: { if case .failed = $0.shown.state { false } else { true } }) <= CallFile.maximumCount else {
+            Usage.problem(.files, .tooMany)
             return end(id, .failed(String(localized: "Only \(CallFile.maximumCount) files fit in one call.")))
         }
         Task {
@@ -50,7 +51,9 @@ final class FileShelf {
             case .success(let file):
                 let note = file.pagesWithoutText == 0 ? nil : String(localized: "\(file.pagesWithoutText) of \(file.pages ?? 0) pages are pictures and can't be read.")
                 end(id, .ready(note: note), file)
-            case .failure(let failure): end(id, .failed(Self.words(for: failure)))
+            case .failure(let failure):
+                Usage.problem(.files, failure)
+                end(id, .failed(Self.words(for: failure)))
             }
         }
     }

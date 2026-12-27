@@ -30,9 +30,17 @@ extension ClaudeCLI {
     /// A run that can do nothing but answer.
     func codexArguments(in directory: URL) async throws -> [String] {
         let off = try await codexTools.off { try await listCodexFeatures() }
-        return ["exec", "--json", "--ephemeral", "--ignore-user-config", "--skip-git-repo-check",
-                "--sandbox", "read-only", "--no-subagents", "-C", directory.path,
-                "-c", "features.shell_tool=false", "-c", "web_search=\"disabled\""] + off.flatMap { ["--disable", $0] }
+        return ["exec"] + Self.codexLock + off.flatMap { ["--disable", $0] } + ["--json", "--ephemeral", "--skip-git-repo-check", "-C", directory.path]
+    }
+
+    /// None of the user's settings and servers, no commands, no search and nothing written.
+    static let codexLock = ["--ignore-user-config", "--sandbox", "read-only", "--no-subagents", "-c", "features.shell_tool=false", "-c", "web_search=\"disabled\""]
+
+    /// Whether a run has the lock, or asks no model anything.
+    static func isLimitedCodex(_ arguments: [String]) -> Bool {
+        if [["login", "status"], ["features", "list"]].contains(arguments) { return true }
+        return arguments.starts(with: ["exec"] + codexLock + ["--disable"]) && arguments.count { $0 == "--sandbox" } == 1
+            && !arguments.contains { $0.hasPrefix("--dangerously") || $0 == "--full-auto" || $0 == "--enable" }
     }
 
     /// Codex refuses a feature it doesn't know, so only those of the installed version are named.

@@ -80,7 +80,7 @@ final class AppleTranscriber: Transcriber, @unchecked Sendable {
             try await request.downloadAndInstall()
         }
         guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [module]) else {
-            throw TranscriberError(String(localized: "Apple's speech recognition is not available on this Mac."))
+            throw TranscriberError(.appleUnavailable, String(localized: "Apple's speech recognition is not available on this Mac."))
         }
         let analyzer = SpeechAnalyzer(modules: [module])
         let (stream, continuation) = AsyncStream.makeStream(of: AnalyzerInput.self)

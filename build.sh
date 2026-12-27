@@ -4,13 +4,15 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 swift build -c release --product Baruch
+./whisper-server.sh
 app=build/Baruch.app
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/Licenses"
-cp .build/release/Baruch "$app/Contents/MacOS/"
+cp .build/release/Baruch .build/whisper/whisper-server "$app/Contents/MacOS/"
 cp App/Info.plist "$app/Contents/"
 cp App/AppIcon.icns "$app/Contents/Resources/"
 cp LICENSE "$app/Contents/Resources/Licenses/Baruch.txt"
+cp .build/whisper/LICENSE "$app/Contents/Resources/Licenses/whisper.cpp.txt"
 fluid=.build/checkouts/FluidAudio
 cp "$fluid/LICENSE" "$app/Contents/Resources/Licenses/FluidAudio.txt"
 cp -R "$fluid/ThirdPartyLicenses" "$app/Contents/Resources/Licenses/FluidAudio-ThirdParty"
@@ -21,6 +23,8 @@ identity="${SIGN_IDENTITY:-$(security find-identity -v -p codesigning | awk '/Ap
 # Hardened as in a release, so what it forbids shows up here first. Only a release needs Apple's timestamp.
 timestamp=--timestamp=none
 [ -z "${RELEASE:-}" ] || timestamp=--timestamp
+# What is inside is signed first, since the app's signature covers it.
+codesign --force --options runtime "$timestamp" --identifier com.elashvili.baruch.whisper-server --sign "${identity:--}" "$app/Contents/MacOS/whisper-server"
 codesign --force --options runtime "$timestamp" --entitlements App/Baruch.entitlements --sign "${identity:--}" "$app"
 codesign --verify --strict "$app"
 echo "Built $PWD/$app"

@@ -34,8 +34,11 @@ public struct HebrewSetupView: View {
             if !isReady {
                 VStack(alignment: .leading, spacing: 0) {
                     modelRow
-                    Divider().overlay(Theme.border)
-                    whisperRow
+                    // Baruch comes with it. It is only missing from a build without it, or in an app that shows Baruch.
+                    if !model.hasWhisper {
+                        Divider().overlay(Theme.border)
+                        whisperRow
+                    }
                 }
                 .card()
                 .padding(.top, 20)
@@ -71,12 +74,11 @@ public struct HebrewSetupView: View {
 
     private var whisperRow: some View {
         VStack(alignment: .leading, spacing: 8) {
-            stepHeader("whisper-cpp", detail: "Runs the model", done: model.hasWhisper)
-            if !model.hasWhisper {
-                Text("Paste this in Terminal, then check again:").font(.system(size: 12)).foregroundStyle(Theme.body)
-                CommandRow(command: "brew install whisper-cpp")
-                Button("Check again", action: actions.checkWhisper).buttonStyle(PillButtonStyle())
-            }
+            stepHeader("whisper-cpp", detail: "Runs the model", done: false)
+            Text("You need this as well as the model. Paste it in Terminal, then check again:")
+                .font(.system(size: 12)).foregroundStyle(Theme.body).fixedSize(horizontal: false, vertical: true)
+            CommandRow(command: "brew install whisper-cpp")
+            Button("Check again", action: actions.checkWhisper).buttonStyle(PillButtonStyle())
         }
         .padding(14)
     }

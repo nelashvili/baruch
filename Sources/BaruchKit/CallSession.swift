@@ -41,6 +41,13 @@ public final class CallSession {
     public internal(set) var error: String?
     /// The call ended by itself, and `error` says why.
     private(set) var stoppedEarly = false
+    /// What ended the call, and what happened in it, for `Usage`.
+    @ObservationIgnored private(set) var ending = CallTally.Ending.user
+    @ObservationIgnored private(set) var tally = CallTally()
+    private func countUp() {
+        tally.look(at: notes, translated: translator.lines.count, translationProblems: callTranslator.takeFailures())
+        if backlog.timeLeft > 30 { tally.fellBehind = true }
+    }
     /// Why the list of apps couldn't be read.
     private(set) var appListError: String?
     /// Set while the meeting app has been silent since the call began, which usually means it's muted there.
@@ -146,6 +153,7 @@ public final class CallSession {
     /// What was looked up for this call. It is added to what Claude knows once it is ready; answers don't wait for it.
     private(set) var briefing: String?
     private var briefingRun: Task<Void, Never>?
+    private var startBriefingAgain: (() -> Void)?
     /// The user's lines that wait to be checked for echoes.
     private var heldBack: Set<Line.ID> = []
 
@@ -178,6 +186,13 @@ public final class CallSession {
     /// The number each voice is shown with. They never change during a call: notes already say "Speaker 3 will…".
     private var voiceNumbers: [SpeakerLabels.Key: Int] = [:]
     private var myVoice: MyVoice?
+    /// Off for the rest of a call in which the user had it forgotten.
+    private var learnsMyVoice = true
+    var hasStoredVoice: Bool { myVoiceFile.map { FileManager.default.fileExists(atPath: $0.path) } ?? false }
+    func forgetMyVoice() {
+        (myVoice, learnsMyVoice) = (nil, false)
+        if let myVoiceFile { try? FileManager.default.removeItem(at: myVoiceFile) }
+    }
     /// Where the user's voice is kept. Tests use their own, or none.
     package var myVoiceFile: URL? = HostSettings.myVoiceFile
     /// For tests. See `TileWatcher`.
@@ -237,6 +252,8 @@ public final class CallSession {
         guard state == .idle, usesOnlyMicrophone || appID != nil else { return }
         state = .preparing
         (error, stoppedEarly) = (nil, false)
+        (ending, tally) = (.user, CallTally())
+        Usage.forgetProblems()
         lines = []
         heldBack = []
         translator.start(into: nil)
@@ -266,6 +283,7 @@ public final class CallSession {
         let work = Task { try await prepare() }
         let whole = Task {
             do { try await work.value } catch {
+                if !work.isCancelled { Usage.problem(.start, error, goesOn: false) }
                 await tearDown()
                 self.error = work.isCancelled ? nil : error.localizedDescription
                 state = .idle
@@ -282,18 +300,19 @@ public final class CallSession {
             appName = String(localized: "Microphone only")
         } else if let appID {
             appName = NSRunningApplication.runningApplications(withBundleIdentifier: appID).first?.localizedName ?? String(localized: "Meeting")
-            guard CGPreflightScreenCaptureAccess() else { throw SessionError(Self.needsRecordingPermission) }
+            guard CGPreflightScreenCaptureAccess() else { throw SessionError(.noRecordingPermission, Self.needsRecordingPermission) }
         }
         if HostSettings.microphoneFile != nil { usesMicrophone = false }
         let hasMicrophone = usesMicrophone ? await AVCaptureDevice.requestAccess(for: .audio) : true
         guard hasMicrophone else {
-            throw SessionError(String(localized: "\(permissionName) needs Microphone permission. Turn it on in System Settings > Privacy & Security."))
+            throw SessionError(.noMicrophonePermission, String(localized: "\(permissionName) needs Microphone permission. Turn it on in System Settings > Privacy & Security."))
         }
         try Task.checkCancellation()
         language = languageChoice.fixed ?? .english
         do { try await startEngine(for: spokenChoice) } catch {
             // Telling the two apart takes Apple's models for both, and one may be missing without internet.
             guard spokenChoice != languageChoice, !Task.isCancelled else { throw error }
+            Usage.problem(.speech, error)
             engine?.stop()
             transcribers = [:]
             try await startEngine(for: languageChoice)
@@ -306,6 +325,7 @@ public final class CallSession {
         let theirSound = SoundTimeline()
         let myVoices = tellsVoicesApart ? VoiceTracker { theirSound.share(from: $0, to: $1) > 0.5 } : nil
         self.myVoices = myVoices
+        learnsMyVoice = true
         myVoice = tellsVoicesApart ? myVoiceFile.flatMap { MyVoice.load(from: $0) } : nil
         let onAudio: @Sendable (Speaker, AVAudioPCMBuffer) -> Void = { [weak self] speaker, buffer in
             let level = Self.rms(buffer)
@@ -317,7 +337,10 @@ public final class CallSession {
             }
             do { try sinks[speaker]?.feed(buffer) } catch {
                 let message = error.localizedDescription
-                Task { @MainActor in self?.error = String(localized: "Transcription problem: \(message)") }
+                Task { @MainActor in
+                    self?.error = String(localized: "Transcription problem: \(message)")
+                    Usage.problem(.speech, error)
+                }
             }
             Task { @MainActor in
                 self?.level[speaker] = level
@@ -330,7 +353,10 @@ public final class CallSession {
         if microphoneOnly != nil {
             if usesMicrophone {
                 let microphone = MicrophoneCapture(onAudio: { onAudio(.me, $0) }, onMissing: { [weak self] isMissing in
-                    Task { @MainActor in self?.isMicrophoneMissing = isMissing }
+                    Task { @MainActor in
+                        self?.isMicrophoneMissing = isMissing
+                        if isMissing { Usage.problem(.sound, .noMicrophone) }
+                    }
                 })
                 self.microphone = microphone
                 try await microphone.start()
@@ -343,6 +369,8 @@ public final class CallSession {
             let message = error.localizedDescription
             Task { @MainActor in
                 guard let self, self.state == .listening else { return }  // Before that, starting fails by itself.
+                Usage.problem(.sound, error, goesOn: false)
+                self.ending = .problem
                 (self.error, self.stoppedEarly) = (String(localized: "Recording stopped: \(message)"), true)
                 await self.stop()
             }
@@ -409,6 +437,7 @@ public final class CallSession {
         saving?.cancel()
         saving = nil
         save()
+        countUp()
         translator.stop()  // Nothing that comes later would be saved.
         notes?.letGoOfFiles()
         state = .idle
@@ -518,6 +547,7 @@ public final class CallSession {
                 self?.shareNames()
                 self?.save()
                 self?.checkBacklog()
+                self?.countUp()
             }
         }
     }
@@ -595,10 +625,21 @@ public final class CallSession {
                 await call.updateNotes()
             } catch {
                 guard !Task.isCancelled else { return }
+                Usage.problem(.account, error)
                 self?.setupError = error as? ClaudeError ?? .failed(error.localizedDescription)
                 self?.awaitsAssistant = false
             }
         }
+    }
+
+    /// The user put the lock back: what was started without it ends now, and later lookups have it.
+    func stopAccountLookups() {
+        let wasBriefing = briefingRun != nil && briefing == nil
+        briefingRun?.cancel()
+        briefingRun = nil
+        notes?.lookups.allowed = []
+        notes?.lookups.allowed = lookupKinds
+        if wasBriefing, wantsBriefing, state == .listening { startBriefingAgain?() }
     }
 
     /// One still being written when the user turns this off stops reading at once, and nothing of it is used.
@@ -613,10 +654,18 @@ public final class CallSession {
         let briefing = Briefing(language: language, background: background, userName: userName, participants: participants,
                                 meetingApp: appName)
         briefingRun?.cancel()
+        startBriefingAgain = { [weak self, weak call] in
+            guard let self, let call, self.notes === call else { return }
+            self.startBriefing(using: assistant, for: call, language: language)
+        }
         briefingRun = Task { [weak self] in
             // A briefing that fails or finds nothing just isn't there.
-            guard let text = try? await briefing.write(using: assistant).text, !Task.isCancelled,
-                  let self, self.notes === call else { return }
+            let text: String?
+            do { text = try await briefing.write(using: assistant).text } catch {
+                if !Task.isCancelled { Usage.problem(.briefing, error) }
+                return
+            }
+            guard let text, !Task.isCancelled, let self, self.notes === call else { return }
             self.briefing = text
             call.addBriefing(text)
         }
@@ -810,6 +859,7 @@ public final class CallSession {
             }
             guard let self, state == .listening else { return }
             quitWatch = nil
+            ending = .appQuit
             (error, stoppedEarly) = (String(localized: "The meeting app quit, so \(productName) stopped listening."), true)
             await stop()
         }
@@ -825,6 +875,7 @@ public final class CallSession {
 
     private func endCall() async {
         quitWatch = nil  // This runs inside it, and stopping would cancel it.
+        ending = .byItself
         await stop()
     }
 
@@ -836,6 +887,7 @@ public final class CallSession {
 
     private func warnIfSilent() {
         guard !heardThem, silenceWarning == nil, state == .listening else { return }
+        Usage.problem(.sound, .noSound)
         silenceWarning = String(localized: "No sound from \(appName) yet. If someone is talking, check that the call or its browser tab isn't muted.")
     }
 
@@ -854,7 +906,10 @@ public final class CallSession {
         for transcriber in transcribers.values {
             // Apple's engine never finishes if it got no audio at all, for example when the recording failed to start.
             if let silence = Self.silence { try? transcriber.feed(silence) }
-            do { try await transcriber.finish() } catch { self.error = error.localizedDescription }
+            do { try await transcriber.finish() } catch {
+                self.error = error.localizedDescription
+                Usage.problem(.speech, error)
+            }
         }
         transcribers = [:]
         voices?.finish()
@@ -869,7 +924,7 @@ public final class CallSession {
         updateNames()
         // Tests play a file as the user, which must not be learned as their voice.
         // Nor is a voice learned from the microphone alone, where the one heard most may be anyone. What is known gets better.
-        if usesMicrophone, tellsVoicesApart, microphoneOnly == nil || myVoice != nil, let myVoiceFile, let mine = heardVoices[.me],
+        if learnsMyVoice, usesMicrophone, tellsVoicesApart, microphoneOnly == nil || myVoice != nil, let myVoiceFile, let mine = heardVoices[.me],
            let learned = MyVoice.learned(from: mine, known: myVoice), learned != myVoice {
             try? learned.save(to: myVoiceFile)
         }
@@ -1026,9 +1081,10 @@ extension AVAudioPCMBuffer {
     }
 }
 
-struct SessionError: LocalizedError {
+struct SessionError: LocalizedError, UsageCoded {
     let errorDescription: String?
-    init(_ message: String) { errorDescription = message }
+    let usageCode: UsageCode
+    init(_ code: UsageCode, _ message: String) { (usageCode, errorDescription) = (code, message) }
 }
 
 private extension TranscriptUpdate {

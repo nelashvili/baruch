@@ -74,7 +74,8 @@ final class SpokenNames {
             for name in found { if let key = keys[name.label] { tally[key, default: [:]][name.name, default: 0] += 1 } }
             interval = names == before ? min(interval * 2, Self.longest) : Self.shortest
         } catch {
-            Logger.kit("voices").error("No names from the talk: \(error.localizedDescription, privacy: .public)")
+            Usage.problem(.names, error)
+            Logger.kit("voices").error("No names from the talk: \(error.localizedDescription, privacy: .private)")
         }
     }
 

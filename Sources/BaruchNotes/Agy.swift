@@ -169,10 +169,22 @@ extension ClaudeCLI {
     static func lockAgy(in directory: URL, except allowed: [String] = []) throws {
         let folder = directory.appending(path: ".agents")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
-        let hooks: [String: Any] = ["baruch": ["PreToolUse": [
-            ["matcher": "*", "hooks": [["type": "command", "command": agyHook(except: allowed)]]],
-        ]]]
-        try JSONSerialization.data(withJSONObject: hooks).write(to: folder.appending(path: "hooks.json"))
+        try JSONSerialization.data(withJSONObject: agyHooks(except: allowed)).write(to: folder.appending(path: "hooks.json"))
+    }
+
+    private static func agyHooks(except allowed: [String]) -> [String: Any] {
+        ["baruch": ["PreToolUse": [["matcher": "*", "hooks": [["type": "command", "command": agyHook(except: allowed)]]]]]]
+    }
+
+    /// Whether a run has the lock, which is in files, or asks no model anything.
+    static func isLimitedAgy(_ arguments: [String], in directory: URL) -> Bool {
+        if arguments == ["usage"] || arguments.count == 4 && arguments.starts(with: ["conversations", "clean", "--yes"]) { return true }
+        func read(_ file: URL) -> NSDictionary? { (try? Data(contentsOf: file)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? NSDictionary } }
+        guard arguments.count(where: { $0 == "--settings" }) == 1, let settings = arguments.firstIndex(of: "--settings"), settings + 1 < arguments.count,
+              !arguments.contains(where: { $0.hasPrefix("--dangerously") }),
+              read(URL(filePath: arguments[settings + 1])) == agySettings as NSDictionary,
+              let hooks = read(directory.appending(path: ".agents/hooks.json")) else { return false }
+        return [[], [agyWebTool]].contains { hooks == agyHooks(except: $0) as NSDictionary }
     }
 
     /// Deletes one conversation from agy's history, and the text copy that `conversations clean` leaves behind.

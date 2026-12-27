@@ -45,7 +45,7 @@ Baruch then updates itself, never by itself during a call. **Update automaticall
 
 - **Writes down the call** in English and Hebrew, on your Mac, and tells the speakers apart.
 - **Suggests answers** when someone asks you something, and hints for the big questions.
-- **Looks things up** as people talk: in the accounts you connected to Claude Code, your files and past calls, and on the web. Each fact has its source. Codex and Copilot look only in files you add; Antigravity also on the web.
+- **Looks things up** as people talk: in the accounts you connected in claude.ai, such as Gmail, Google Drive, Outlook, Slack, Notion, Jira and Linear ([all of them](docs/details.md#reading-only)), your files and past calls, and on the web. It only reads. Each fact has its source. Codex and Copilot look only in files you add; Antigravity also on the web.
 - **Translates** an English call into Hebrew, or the other way around.
 - **Writes the notes** after the call: a summary, decisions, and who does what by when.
 - **Works in a room too,** with only the microphone.
@@ -73,7 +73,7 @@ The call in the pictures is made up, and so is the bank.
 
 1. On the phone, open the [Android releases](https://github.com/nelashvili/baruch/releases?q=android) and download the newest `Baruch-….apk`, not the one with `-update` in its name.
 2. Open it, and allow your browser to install apps.
-3. Follow the steps in Baruch. It hears calls through **Developer options**, which takes about five minutes, plus a 2.4 GB download.
+3. Follow the steps in Baruch. It hears calls through **Developer options**, which takes about five minutes, plus a download of 0.8 GB, or 2.4 GB with Hebrew. Hebrew is included if the phone has a Hebrew keyboard or language; otherwise **Settings** offers it.
 
 After a restart, the phone needs Wi-Fi once before Baruch can hear calls. It updates itself on Wi-Fi, once you allow it to install apps. [How it compares with the Mac](Android/PARITY.md).
 
@@ -81,16 +81,18 @@ After a restart, the phone needs Wi-Fi once before Baruch can hear calls. It upd
 
 - **Sound stays on your device.** The Mac never saves it. The phone keeps a call's recording for 10 minutes, or up to 72 hours if you choose so, and then deletes it unless you keep it.
 - **The words go to the AI you chose,** for notes and answers. With Claude, so do lines to translate, unless you turn that off.
-- **Lookups** can read the accounts you connected to Claude Code, and files on your Mac, and send what they find to Anthropic. Web searches go to a search service, and a private detail could end up in one. Turn off **Look things up** or **Search the web too** in Settings for calls where that matters.
-- **Calls are saved on your device** until you delete them.
+- **It only reads.** Baruch can't send or change anything in your accounts or files, even if an email tries to trick it: Claude Code may only use a fixed list of tools that read, and every other one is blocked before it runs. The other AI programs have no way into your accounts. A setting for Claude Code, off unless you turn it on, lifts this. [How that works](docs/details.md#reading-only).
+- **Lookups** can read the accounts you connected in claude.ai, files on your Mac and past calls, and send what they find to Anthropic. On a phone they read past calls and, if you allow it, the calendar. Web searches go to a search service, and a private detail could end up in one. Turn off **Look things up** or **Search the web too** in Settings for calls where that matters.
+- **Calls are saved on your device** until you delete them. On a phone, uninstalling Baruch deletes them too; on a Mac, use **Uninstall…** under **Data on this Mac** in Settings.
 - **Baruch's windows are hidden from screen sharing.** Try it with your meeting app before you rely on it.
-- **For updates,** Baruch asks GitHub for its list of releases. Nothing about you or your calls is sent.
+- **Anonymous usage is shared,** unless you turn off **Share anonymous usage** in Settings. It is only metadata, under a random ID: which features are used and what fails, about once a day. It never has words, names or files in it. [Everything that is sent](docs/details.md#usage).
+- **For updates,** Baruch asks GitHub for its list of releases.
 
 Tell people when you're taking notes or recording. In many places the law requires it. [All the details](docs/details.md#privacy).
 
 ## Build it yourself
 
-For the Mac you need Xcode 27 or later:
+For the Mac you need Xcode 27 or later, and `cmake` (`brew install cmake`) for the Hebrew engine:
 
 ```sh
 ./build.sh && open build/Baruch.app

@@ -30,6 +30,8 @@ let usage = """
       --file PATH                 a file for the call, as the user would add it; can be given several times
       --servers file.json         only the MCP servers in this file in place of your own, and none of your files, to try
                                   account lookups without your data (Claude Code). Tests/fake-accounts.py is one
+      --readers NAMES             with --servers: which of their tools only read, such as mcp__mail__get_message, with
+                                  commas between. Every other one is refused
       --only-lookups              nothing but lookups: no notes, answers or summary
       --calls FOLDER              saved calls that this one may continue, as Baruch keeps them
       --before DATE               only those that began before, such as 2026-12-20T15:00:00Z
@@ -59,7 +61,7 @@ while let argument = arguments.popFirst() {
         filePaths.append(file)
     } else if argument.hasPrefix("--") {
         let known = ["language", "spoken", "speed", "interval", "background", "name", "participants", "ask", "slide", "markdown",
-                     "events", "arrival", "summary", "app", "provider", "kinds", "servers", "calls", "before", "side-model"]
+                     "events", "arrival", "summary", "app", "provider", "kinds", "servers", "readers", "calls", "before", "side-model"]
         let name = String(argument.dropFirst(2))
         guard known.contains(name), let value = arguments.popFirst() else { fail(usage) }
         options[name] = value
@@ -111,6 +113,7 @@ do {
     if let servers = options["servers"] {
         guard provider == .claude, FileManager.default.isReadableFile(atPath: servers) else { fail("--servers needs Claude Code and a file that can be read.") }
         cli.testServers = URL(filePath: servers).absoluteURL
+        cli.testReaders = Set((options["readers"] ?? "").split(separator: ",").map(String.init))
     }
     cli.sideAgentModel = options["side-model"]
     var earlierCalls: [EarlierCall] = []

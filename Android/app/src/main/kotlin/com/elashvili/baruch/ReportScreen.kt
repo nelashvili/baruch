@@ -56,13 +56,15 @@ import kotlin.concurrent.thread
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/markdown")) { file ->
         // Asked for again here, since this screen may have been made anew while the user chose where.
         if (file != null) baruch.export(id) { notes ->
-            runCatching { context.contentResolver.openOutputStream(file)!!.use { it.write(notes.getString("markdown").toByteArray()) } }.onFailure { baruch.notice = "The file couldn't be saved." }
+            runCatching { context.contentResolver.openOutputStream(file)!!.use { it.write(notes.getString("markdown").toByteArray()) } }
+                .onSuccess { Usage.used(UsageAction.EXPORT) }.onFailure { Usage.problem(UsageArea.SAVING, UsageCode.EXPORT_FAILED); baruch.notice = "The file couldn't be saved." }
         }
     }
     val recording = baruch.recordings[id]?.file
     val saveSound = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("audio/mp4")) { file ->
         if (file != null && recording != null) thread {
             val isSaved = runCatching { context.contentResolver.openOutputStream(file)!!.use { to -> recording.inputStream().use { it.copyTo(to) } } }.isSuccess
+            if (isSaved) Usage.used(UsageAction.EXPORT_RECORDING) else Usage.problem(UsageArea.SAVING, UsageCode.EXPORT_FAILED)
             Handler(Looper.getMainLooper()).post { baruch.notice = if (isSaved) "The recording is saved." else "The recording couldn't be saved." }
         }
     }
@@ -72,6 +74,7 @@ import kotlin.concurrent.thread
             IconButton(close) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = theme.text) }
             Box(Modifier.weight(1f))
             IconButton({
+                Usage.used(UsageAction.SHARE)
                 baruch.export(id) {
                     context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, it.getString("title")).putExtra(Intent.EXTRA_TEXT, it.getString("plain")).putExtra(Intent.EXTRA_HTML_TEXT, it.getString("html")), null))
                 }
@@ -80,10 +83,10 @@ import kotlin.concurrent.thread
                 IconButton({ hasMenu = true }) { Icon(Icons.Default.MoreVert, "More", tint = theme.text) }
                 DropdownMenu(hasMenu, { hasMenu = false }, containerColor = theme.card) {
                     @Composable fun item(name: String, act: () -> Unit) = DropdownMenuItem({ Text(name) }, { hasMenu = false; act() })
-                    item("Copy the notes") { baruch.export(id) { context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newHtmlText(it.getString("title"), it.getString("plain"), it.getString("html"))) } }
+                    item("Copy the notes") { Usage.used(UsageAction.COPY); baruch.export(id) { context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newHtmlText(it.getString("title"), it.getString("plain"), it.getString("html"))) } }
                     item("Save with transcript as Markdown…") { baruch.export(id) { save.launch(it.getString("fileName")) } }
                     if (recording != null) {
-                        item("Share the recording") { baruch.export(id) {
+                        item("Share the recording") { Usage.used(UsageAction.SHARE_RECORDING); baruch.export(id) {
                             val link = FileProvider.getUriForFile(context, "${context.packageName}.files", recording, "${it.getString("fileName").removeSuffix(".md")}.m4a")
                             context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("audio/mp4").putExtra(Intent.EXTRA_STREAM, link)
                                 .apply { clipData = ClipData.newRawUri(null, link) }.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null))
@@ -108,7 +111,7 @@ import kotlin.concurrent.thread
         if (isRenaming) NameDialog("Rename the call", report.title, null, { isRenaming = false }) { baruch.rename(id, it) }
     }
     if (isDeletingSound) AlertDialog({ isDeletingSound = false }, title = { Text("Delete the recording?") }, text = { Text("It is gone for good. The notes and the transcript stay.") }, containerColor = theme.card,
-        confirmButton = { TextButton({ isDeletingSound = false; baruch.recordings.delete(id) }) { Text("Delete", color = theme.red) } }, dismissButton = { TextButton({ isDeletingSound = false }) { Text("Cancel") } })
+        confirmButton = { TextButton({ isDeletingSound = false; Usage.used(UsageAction.DELETE_RECORDING); baruch.recordings.delete(id) }) { Text("Delete", color = theme.red) } }, dismissButton = { TextButton({ isDeletingSound = false }) { Text("Cancel") } })
     if (isDeleting) DeleteDialog(1, { isDeleting = false }) { close(); baruch.delete(listOf(id)) }
 }
 

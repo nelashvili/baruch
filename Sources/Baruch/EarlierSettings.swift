@@ -2,7 +2,8 @@ import Foundation
 
 /// Baruch was "local.baruch.app" before its first release, and macOS keeps an app's settings under its ID.
 enum EarlierSettings {
-    private static let earlierID = "local.baruch.app", done = "tookEarlierSettings"
+    static let earlierID = "local.baruch.app"
+    private static let done = "tookEarlierSettings"
 
     /// Copies them once. What was already chosen under the new ID stays.
     static func take(into defaults: UserDefaults = .standard) {

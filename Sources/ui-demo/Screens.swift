@@ -42,7 +42,23 @@ struct Screen: Identifiable {
         Screen("1-before-call-language-set", 620, 720) { pre(PreCall(apps: Samples.apps, account: Samples.account), CallSetup(appID: "chrome", language: .hebrew, userName: "Dana")) },
         Screen("1-before-call-waiting", 360, 720) { pre(PreCall(apps: Samples.apps, account: Samples.account, isWaiting: true), CallSetup(userName: "Dana")) },
         Screen("1-settings") { settings(CallSetup()) },
+        Screen("1-settings-no-guardrails") { settings(edited(CallSetup()) { $0.isClaudeUnlocked = true }) },
         Screen("1-settings-lookups-off") { settings(edited(CallSetup()) { $0.looksThingsUp = false }) },
+        Screen("1-settings-small-screen", 440, 500) { SettingsPage(most: 500) { settings(CallSetup()) } },
+        Screen("1-settings-whole") {
+            SettingsPage(most: 2000) {
+                settings(CallSetup())
+                UpdateSettingsView(version: "0.4", state: .upToDate, isAutomatic: .constant(true), canRestart: true, check: {}, restart: {})
+                UsageSettingsView(isOn: .constant(true), details: URL(string: "https://example.com")!)
+                DataSettingsView(hasVoice: true, canUninstall: true, forgetVoice: {}, uninstall: {})
+            }
+        },
+        Screen("1-settings-data") {
+            VStack(spacing: 0) {
+                settings(CallSetup())
+                DataSettingsView(hasVoice: true, canUninstall: true, isOpen: true, forgetVoice: {}, uninstall: {})
+            }
+        },
         Screen("1-settings-update") {
             VStack(spacing: 0) {
                 settings(CallSetup())

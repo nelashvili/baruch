@@ -14,9 +14,10 @@ struct BriefingTests {
     ]
 
     /// Lists its tools when asked, the way `claude` does before it asks the model anything.
-    private static func initLine(_ tools: [String]) -> String {
+    private static func initLine(_ tools: [String], runsHooks: Bool = true) -> String {
         let list = tools.map { "\"\($0)\"" }.joined(separator: ",")
-        return FakeClaude.say(#"{"type":"system","subtype":"init","tools":[\#(list)]}"#)
+        let sign = FakeClaude.say(#"{"type":"system","subtype":"hook_response","stdout":"\#(ClaudeCLI.LookUp.sign)\n"}"#) + "\n"
+        return (runsHooks ? sign : "") + FakeClaude.say(#"{"type":"system","subtype":"init","tools":[\#(list)]}"#)
     }
 
     /// Answers `--help`, the tool listing and the briefing itself.
@@ -38,8 +39,8 @@ struct BriefingTests {
         #expect(lookUp.mcpTools == [
             "mcp__claude_ai_Gmail__search_threads", "mcp__claude_ai_Gmail__get_thread",
             "mcp__claude_ai_Google_Calendar__list_events", "mcp__claude_ai_Slack__slack_read_channel",
-            "mcp__jira__get_issue",
         ])
+        #expect(lookUp.deniedMCPTools.contains("mcp__jira__get_issue"))  // It only seems to read. Nobody has checked it.
         #expect(lookUp.deniedMCPTools.contains("mcp__claude_ai_Gmail__send_message"))
         #expect(lookUp.deniedMCPTools.contains("mcp__claude_ai_Slack__slack_get_file_upload_url"))
         #expect(lookUp.deniedMCPTools.contains("mcp__playwright__browser_navigate"))
@@ -69,12 +70,38 @@ struct BriefingTests {
             #expect(denied.contains(name))
         }
         #expect(Set(allowed).isDisjoint(with: denied))
+        #expect(value("--settings") == ClaudeCLI.LookUp.lock(allowing: allowed))
         #expect(fake.saved("arguments").contains("--system-prompt\nBrief me\n\nYou may look things up with your tools, but only to read."))
         #expect(!fake.saved("arguments").contains("PRIVATE"))
 
         let environment = fake.saved("environment")
         #expect(environment.contains("ENABLE_TOOL_SEARCH=false"))
         #expect(!environment.contains("DISABLE_PROMPT_CACHING"))
+    }
+
+    @Test func everyToolOnTheListAlsoSoundsLikeReading() {
+        #expect(ClaudeCLI.LookUp.readers.count == 122)
+        #expect(ClaudeCLI.LookUp.readersThatSoundOtherwise.isSubset(of: ClaudeCLI.LookUp.readers))
+        for tool in ClaudeCLI.LookUp.readers { #expect(ClaudeCLI.LookUp.onlyReads(tool), "\(tool)") }
+    }
+
+    @Test func theLockRefusesEveryNameThatIsntOnTheList() throws {
+        struct Settings: Decodable {
+            struct Hook: Decodable { var type, command, onFailure: String }
+            struct Rule: Decodable { var matcher: String; var hooks: [Hook] }
+            var disableAllHooks: Bool
+            var hooks: [String: [Rule]]
+        }
+        let settings = try JSONDecoder().decode(Settings.self, from: Data(ClaudeCLI.LookUp.lock(allowing: ["Read", "mcp__mail__get_message"]).utf8))
+        #expect(!settings.disableAllHooks && settings.hooks.keys.sorted() == ["PreToolUse"])
+        let rule = try #require(settings.hooks["PreToolUse"]?.first)
+        #expect(rule.hooks.map(\.onFailure) == ["block"] && rule.hooks.allSatisfy { $0.type == "command" && $0.command.hasSuffix("exit 2") })
+        func isRefused(_ tool: String) -> Bool { tool.range(of: rule.matcher, options: .regularExpression) != nil }
+        for tool in ["Read", "mcp__mail__get_message"] { #expect(!isRefused(tool), "\(tool)") }
+        for tool in ["mcp__mail__send_message", "mcp__mail__get_message_and_send", "mcp__mail__get_messag", "xmcp__mail__get_message", "Bash", "Reader",
+                     "read", "WebFetch", "WebSearch", "Read|mcp__mail__get_message"] { #expect(isRefused(tool), "\(tool)") }
+        #expect(try JSONDecoder().decode(Settings.self, from: Data(ClaudeCLI.LookUp.lock(allowing: []).utf8)).hooks["PreToolUse"]?.first.map {
+            "Read".range(of: $0.matcher, options: .regularExpression) != nil } == true)
     }
 
     @Test func refusesToolsThatReadAndThenDoMore() {
@@ -117,6 +144,13 @@ struct BriefingTests {
         #expect(!fake.saved("arguments").contains("dontAsk"))
         #expect(fake.saved("environment").contains("DISABLE_PROMPT_CACHING=1"))
         #expect(!fake.saved("environment").contains("ENABLE_TOOL_SEARCH"))
+    }
+
+    @Test func anOrganizationThatTurnsHooksOffGetsNoLookups() async throws {
+        let fake = try FakeClaude("[ \"$*\" = --help ] && exit; " + Self.initLine(Self.tools, runsHooks: false))
+        await #expect(throws: ClaudeError.self) { try await fake.cli.lookUpTools(timeout: .seconds(20)) }
+        let listing = (1...max(fake.runs, 1)).map { fake.saved("arguments", run: $0) }.first { $0.contains("Reply with OK.") } ?? ""
+        #expect(listing.contains(ClaudeCLI.LookUp.lock(allowing: [], showsItself: true)))
     }
 
     @Test func findsTheToolsEachTimeAndStopsBeforeAskingTheModel() async throws {

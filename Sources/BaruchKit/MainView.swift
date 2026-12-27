@@ -8,7 +8,7 @@ public struct MainView: View {
     public init(model: AppModel) { self.model = model }
 
     public var body: some View {
-        LibraryView(calls: model.pastCalls, ongoing: model.ongoing, search: $model.search, selection: $model.selected,
+        LibraryView(calls: model.pastCalls, ongoing: model.ongoing, search: $model.search, selection: Binding { model.selected } set: { model.choose($0) },
                     delete: { model.askToDelete($0) }) { detail }
             .sheet(isPresented: $model.showsHebrewSetup) { HebrewSetupView(model.hebrew, actions: model.hebrewActions) }
             .alert(question, isPresented: Binding { model.deleting != nil } set: { if !$0 { model.deleting = nil } },

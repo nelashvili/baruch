@@ -33,7 +33,7 @@ public struct EarlierCall: Sendable {
 }
 
 /// The transcripts of past calls, one text file each, for as long as one run may want to read them.
-struct EarlierCallFiles {
+package struct EarlierCallFiles {
     static let parent = FileManager.default.temporaryDirectory.appending(path: "BaruchEarlierCalls", directoryHint: .isDirectory)
     private let folder: URL
     private(set) var paths: [String?] = []
@@ -59,7 +59,7 @@ struct EarlierCallFiles {
 
     /// Those of Baruchs that crashed. The ones of another that is running stay.
     private static let swept: Void = CopilotHome.sweep(parent)
-    static func sweepOnce() { swept }
+    package static func sweepOnce() { swept }
 
     /// Quitting in the middle of a run, in whatever app Baruch is part of.
     private static let leavesNothingAtExit: Void = { atexit { EarlierCallFiles.removeOwn() } }()

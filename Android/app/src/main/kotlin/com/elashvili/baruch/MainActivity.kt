@@ -36,7 +36,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         enableEdgeToEdge()
-        step = SetupStep.next(this)
+        step = SetupStep.next(this).also(app.baruch::tellSetup)
         if (state == null) read(intent) else { opened = state.getString(CALL); showsSettings = state.getBoolean("settings") }
         val baruch = app.baruch
         opened?.let(baruch::open)
@@ -60,7 +60,7 @@ class MainActivity : ComponentActivity() {
                         opened != null -> { BackHandler { close() }; ReportScreen(opened!!, ::close) }
                         showsSettings -> { BackHandler { showsSettings = false }; SettingsScreen { showsSettings = false } }
                         isLive -> LiveScreen()
-                        else -> HomeScreen(now, { repairs = true }, { showsSettings = true }) { open(it) }
+                        else -> HomeScreen(now, { look(); repairs = step != null }, { showsSettings = true }) { open(it) }
                     }
                     SnackbarHost(messages, Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(8.dp))
                 }
@@ -73,18 +73,20 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         app.baruch.isInFront = true
+        app.models.lookAtKeyboards()
         look()
         app.baruch.recordings.sweep()
+        app.models.dropLeftovers()
         // So that a call begins without a wait, and is noticed at all.
         if (app.helper.isPaired) thread { app.helper.ensureRunning() }
     }
 
-    override fun onStart() { super.onStart(); app.updater.cameBack() }
+    override fun onStart() { super.onStart(); app.updater.cameBack(); app.baruch.opened() }
     override fun onStop() { super.onStop(); app.updater.left() }
     override fun onPause() { super.onPause(); app.baruch.isInFront = false }
 
     private fun look() {
-        step = SetupStep.next(this)
+        step = SetupStep.next(this).also(app.baruch::tellSetup)
         if (step == null) { repairs = false; app.baruch.choices.wasReady = true }
     }
     private fun read(intent: Intent) { intent.getStringExtra(CALL)?.let { opened = it } }

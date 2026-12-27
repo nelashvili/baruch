@@ -469,7 +469,7 @@ struct MatterTests {
         let fake = try FakeClaude(Self.script(["Read", "Glob", "Grep", "WebSearch", "mcp__mail__search_messages"]))
         var cli = fake.cli
         cli.sideAgentModel = "sonnet"
-        let reply = try await cli.run(AssistantRequest(instructions: "Look", prompt: "PRIVATE words", tools: .sideAgent(.init(tools: Self.tools), searchesWeb: true)))
+        let reply = try await cli.run(AssistantRequest(instructions: "Look", prompt: "PRIVATE words", tools: .sideAgent(.init(tools: Self.tools, readers: ["mcp__mail__search_messages"]), searchesWeb: true)))
         #expect(reply.webQueries == ["Northwind"] && reply.toolsUsed == ["mcp__mail__search_messages", "WebSearch"])
         let arguments = fake.saved("arguments").split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         func list(_ flag: String) -> [String] { arguments.firstIndex(of: flag).map { arguments[$0 + 1].split(separator: ",").map(String.init) } ?? [] }
@@ -484,13 +484,13 @@ struct MatterTests {
         let fake = try FakeClaude(Self.script(offered))
         // Without the web, search is one of those too.
         await #expect(throws: ClaudeError.self) {
-            try await fake.cli.run(AssistantRequest(instructions: "Look", prompt: "x", tools: .sideAgent(.init(tools: Self.tools), searchesWeb: false)))
+            try await fake.cli.run(AssistantRequest(instructions: "Look", prompt: "x", tools: .sideAgent(.init(tools: Self.tools, readers: ["mcp__mail__search_messages"]), searchesWeb: false)))
         }
     }
 
     @Test func aConnectorThatWasSlowDoesntStopTheRunAndStaysUnusable() async throws {
         let fake = try FakeClaude(Self.script(["Read", "WebSearch", "mcp__mail__search_messages", "mcp__crm__get_order", "mcp__crm__guide"]))
-        let reply = try await fake.cli.run(AssistantRequest(instructions: "Look", prompt: "x", tools: .sideAgent(.init(tools: Self.tools), searchesWeb: true)))
+        let reply = try await fake.cli.run(AssistantRequest(instructions: "Look", prompt: "x", tools: .sideAgent(.init(tools: Self.tools, readers: ["mcp__mail__search_messages"]), searchesWeb: true)))
         #expect(reply.text == "- A fact [Mail]" && fake.runs == 1)
         let arguments = fake.saved("arguments")
         #expect(!arguments.contains("mcp__crm") && arguments.contains("--permission-mode\ndontAsk") && arguments.contains("--permission-prompts\nnone"))
@@ -499,7 +499,7 @@ struct MatterTests {
     @Test func aRunThatDoesntListItsToolsIsRefused() async throws {
         let fake = try FakeClaude(FakeClaude.result("- A fact [Mail]"))
         await #expect(throws: ClaudeError.self) {
-            try await fake.cli.run(AssistantRequest(instructions: "Look", prompt: "x", tools: .sideAgent(.init(tools: Self.tools), searchesWeb: true)))
+            try await fake.cli.run(AssistantRequest(instructions: "Look", prompt: "x", tools: .sideAgent(.init(tools: Self.tools, readers: ["mcp__mail__search_messages"]), searchesWeb: true)))
         }
     }
 

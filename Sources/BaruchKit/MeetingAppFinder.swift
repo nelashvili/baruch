@@ -27,9 +27,12 @@ enum MeetingAppFinder {
     private static let callApps = [
         "us.zoom.", "com.microsoft.teams", "com.apple.FaceTime", "com.cisco.webex", "Cisco-Systems.Spark", "com.tinyspeck.slack",
         "com.hnc.Discord", "net.whatsapp.", "ru.keepcoder.Telegram", "org.whispersystems.signal",
+    ]
+    private static let browsers = [
         "com.google.Chrome", "com.apple.Safari", "com.microsoft.edgemac", "org.mozilla.", "company.thebrowser.", "com.brave.", "com.vivaldi.", "com.operasoftware.",
     ]
-    static func isUsedForCalls(_ id: String) -> Bool { callApps.contains { id.hasPrefix($0) } }
+    static func isUsedForCalls(_ id: String) -> Bool { (callApps + browsers).contains { id.hasPrefix($0) } }
+    static func isBrowser(_ id: String) -> Bool { browsers.contains { id.hasPrefix($0) } }
 
     // MARK: Asking macOS
 

@@ -47,9 +47,11 @@ class PairingService : Service() {
             val text = try {
                 helper.pair(host, port, code)
                 val result = helper.ensureRunning()
+                result.state.code?.let { Usage.problem(UsageArea.PAIRING, it, goesOn = false) }
                 if (result.state == Helper.State.READY) "Baruch is paired and ready." else "Paired, but not ready yet: ${result.state} ${result.detail}"
             } catch (e: Exception) {
                 Log.w(Helper.TAG, "Pairing failed", e)
+                Usage.problem(UsageArea.PAIRING, UsageCode.PAIRING_FAILED, goesOn = false)
                 show(note("That didn't work. Check the code and type it again.", asksForCode = found != null))
                 return@thread
             }

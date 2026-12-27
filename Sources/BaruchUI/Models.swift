@@ -212,6 +212,8 @@ public struct CallSetup: Equatable, Sendable {
     public var isProactive = true
     /// Whether the AI translates the call, where it can, rather than macOS. Remembered.
     public var translatesWithAssistant = true
+    /// Whether the user lifted the lock that keeps Claude Code to reading, so that only its instructions do. Remembered.
+    public var isClaudeUnlocked = false
 
     public init(appID: String? = nil, microphoneOnly: Bool = false, windowID: String? = nil, language: LanguageSetting = .english, userName: String = "",
                 participants: String = "", background: String = "") {
@@ -227,6 +229,8 @@ public struct PreCall: Equatable {
     public var account: ClaudeAccount
     public var problems: [Problem]
     public var hebrewModelReady: Bool
+    /// An earlier call had Hebrew in it.
+    public var heardHebrew: Bool
     /// Whether Baruch can work out the language itself. The choice is hidden until it can.
     public var languages: [LanguageSetting]
     public var isStarting: Bool
@@ -237,12 +241,13 @@ public struct PreCall: Equatable {
     public var typedFiles: [TypedFile] = []
 
     public init(apps: [MeetingApp] = [], automaticApp: AutomaticApp? = nil, account: ClaudeAccount = .checking,
-                problems: [Problem] = [], hebrewModelReady: Bool = true, languages: [LanguageSetting] = [.english, .hebrew], isStarting: Bool = false, isWaiting: Bool = false) {
+                problems: [Problem] = [], hebrewModelReady: Bool = true, heardHebrew: Bool = false, languages: [LanguageSetting] = [.english, .hebrew], isStarting: Bool = false, isWaiting: Bool = false) {
         self.apps = apps
         self.automaticApp = automaticApp
         self.account = account
         self.problems = problems
         self.hebrewModelReady = hebrewModelReady
+        self.heardHebrew = heardHebrew
         self.languages = languages
         self.isStarting = isStarting
         self.isWaiting = isWaiting

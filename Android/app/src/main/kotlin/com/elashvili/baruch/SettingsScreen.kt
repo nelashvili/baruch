@@ -53,28 +53,28 @@ import androidx.compose.ui.unit.sp
         ClaudeCard()
         SectionLabel("During a call")
         Card {
-            SwitchRow("Proactive mode", if (choices.looksThingsUp) "Suggests answers when someone asks you a question, and prepares a short briefing as a call starts." else "Suggests answers when someone asks you a question.", choices.isProactive) { change { choices.isProactive = it }() }
+            SwitchRow("Proactive mode", if (choices.looksThingsUp) "Suggests answers when someone asks you a question, and prepares a short briefing as a call starts." else "Suggests answers when someone asks you a question.", choices.isProactive) { change { choices.isProactive = it }(); Usage.changed(UsageSetting.PROACTIVE, it) }
             Line()
-            SwitchRow("Look things up", "Finds facts as people talk, also without a question: in your calendar, files and past calls. Read-only.", choices.looksThingsUp) { change { choices.looksThingsUp = it }() }
+            SwitchRow("Look things up", "Finds facts as people talk, also without a question: in your calendar, files and past calls. Read-only.", choices.looksThingsUp) { change { choices.looksThingsUp = it }(); Usage.changed(UsageSetting.LOOKS_THINGS_UP, it) }
             Line()
-            SwitchRow("Search the web too", "The search words go to Anthropic and a search service. Baruch is told to keep private things out of them, but that isn't certain.", choices.searchesWeb, choices.looksThingsUp) { change { choices.searchesWeb = it }() }
+            SwitchRow("Search the web too", "The search words go to Anthropic and a search service. Baruch is told to keep private things out of them, but that isn't certain.", choices.searchesWeb, choices.looksThingsUp) { change { choices.searchesWeb = it }(); Usage.changed(UsageSetting.SEARCHES_WEB, it) }
             Line()
-            SwitchRow("Translate with Claude", "When someone speaks another language than the one you picked for the call. The lines and questions to translate go to Claude as people talk.", choices.translatesCalls) { change { choices.translatesCalls = it }() }
+            SwitchRow("Translate with Claude", "When someone speaks another language than the one you picked for the call. The lines and questions to translate go to Claude as people talk.", choices.translatesCalls) { change { choices.translatesCalls = it }(); Usage.changed(UsageSetting.TRANSLATES_WITH_AI, it) }
             Line()
-            SwitchRow("Floating panel", "Shows answers on top of the app your call is in.", choices.showsPanel) { choices.showsPanel = it }
+            SwitchRow("Floating panel", "Shows answers on top of the app your call is in.", choices.showsPanel) { choices.showsPanel = it; Usage.changed(UsageSetting.SHOWS_PANEL, it) }
             Line()
-            SwitchRow("Hide from screen sharing", "Also from recordings and screenshots.", choices.hidesFromSharing) { choices.hidesFromSharing = it }
+            SwitchRow("Hide from screen sharing", "Also from recordings and screenshots.", choices.hidesFromSharing) { choices.hidesFromSharing = it; Usage.changed(UsageSetting.HIDES_FROM_SHARING, it) }
         }
         Note("Changes in the call window are for that call only.", Modifier.padding(horizontal = 16.dp))
         SectionLabel("Recordings")
         Card {
             FormRow("Delete a recording after", "Until then you can listen to it and keep it. One you keep stays until you delete it.")
-            Row(Modifier.fillMaxWidth().padding(start = 16.dp, bottom = 16.dp)) { Tabs(Recordings.CHOICES, choices.keepsSoundFor) { choices.keepsSoundFor = it } }
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, bottom = 16.dp)) { Tabs(Recordings.CHOICES, choices.keepsSoundFor) { choices.keepsSoundFor = it; Usage.changed(UsageSetting.KEEPS_SOUND, it > 10) } }
         }
         Note("This is for calls from now on.", Modifier.padding(horizontal = 16.dp))
         SectionLabel("Starting")
         Card {
-            SwitchRow("Ask when a call begins", "A notification asks whether to take notes.", choices.asksWhenCallBegins) { choices.asksWhenCallBegins = it }
+            SwitchRow("Ask when a call begins", "A notification asks whether to take notes.", choices.asksWhenCallBegins) { choices.asksWhenCallBegins = it; Usage.changed(UsageSetting.ASKS_WHEN_CALL_BEGINS, it) }
             Line()
             FormRow("Quick Settings tile", "Starts Baruch from the top of the screen.") {
                 SmallButton("Add") {
@@ -88,16 +88,29 @@ import androidx.compose.ui.unit.sp
                 if (!hasCalendar) SmallButton("Connect") { askCalendar.launch(Manifest.permission.READ_CALENDAR) } else Note("Connected")
             }
         }
+        SectionLabel("Languages")
+        Card {
+            val models = app.models
+            FormRow("Hebrew", when {
+                models.hasHebrew -> "Written down on this phone, like English."
+                models.progress.isRunning && models.includesHebrew -> if (models.isReady) "On its way, on Wi-Fi. English calls can begin meanwhile." else "On its way, on Wi-Fi."
+                else -> "Baruch understands only English until you get the Hebrew model, a 1.6 GB download on Wi-Fi."
+            }) {
+                if (models.hasHebrew) Note("Ready") else if (models.progress.isRunning && models.includesHebrew) Busy()
+                else SmallButton("Get it") { choices.understandsHebrew = true; Usage.changed(UsageSetting.UNDERSTANDS_HEBREW, true); models.fetch() }
+            }
+            if (!models.hasHebrew) models.progress.problem?.let { Note(it, Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp), color = theme.red) }
+        }
         SectionLabel("Voices")
         Card {
-            SwitchRow("Tell voices apart", "Shows who is speaking when several people are on the other side.", choices.tellsVoicesApart) { change { choices.tellsVoicesApart = it }() }
+            SwitchRow("Tell voices apart", "Shows who is speaking when several people are on the other side.", choices.tellsVoicesApart) { change { choices.tellsVoicesApart = it }(); Usage.changed(UsageSetting.TELLS_VOICES_APART, it) }
             if (baruch.live?.knowsMyVoice == true) { Line(); FormRow("Your voice", "Learned from your calls, and kept only on this phone.") { SmallButton("Forget") { baruch.forgetMyVoice() } } }
         }
         val updater = app.updater
         if (updater.isPublished) {
             SectionLabel("Updates")
             Card {
-                SwitchRow("Update automatically", "Looks on GitHub at every start and once a day, and installs when you aren't using Baruch.", choices.updatesAutomatically) { choices.updatesAutomatically = it; updater.begin() }
+                SwitchRow("Update automatically", "Looks on GitHub at every start and once a day, and installs when you aren't using Baruch.", choices.updatesAutomatically) { choices.updatesAutomatically = it; updater.begin(); Usage.changed(UsageSetting.UPDATES_AUTOMATICALLY, it) }
                 Line()
                 val state = updater.state
                 FormRow(if (state is Updater.State.Ready) "Baruch ${state.version} is ready" else "New versions", when (state) {
@@ -116,6 +129,13 @@ import androidx.compose.ui.unit.sp
                         else -> SmallButton("Allow") { context.startActivity(updater.askToAllow()) }
                     }
                 }
+            }
+        }
+        if (UsageLog.isActive(context)) {
+            SectionLabel("Usage")
+            Card {
+                SwitchRow("Share anonymous usage", "Which features are used and what fails, sent about once a day. Never what is said or written, names or files.", choices.sharesUsage) { choices.sharesUsage = it; UsageLog.turn(context, it) }
+                Row(Modifier.padding(start = 8.dp, bottom = 8.dp)) { TextLink("See everything that is sent") { context.browse("https://github.com/nelashvili/baruch/blob/main/docs/details.md#usage") } }
             }
         }
         var showsLicences by remember { mutableStateOf(false) }

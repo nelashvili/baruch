@@ -22,7 +22,7 @@ class LanguageDetector(private val expected: CallLanguage? = null) {
     fun decide(text: String, sureness: Float, hint: CallLanguage? = null, likelyEnglish: () -> Float): CallLanguage {
         val words = text.split(' ').count { word -> word.any(Char::isLetterOrDigit) }
         val score = when {
-            words == 0 || sureness < 0.4 -> 0f
+            words == 0 || sureness < UNSURE -> 0f
             sureness > 0.92 -> 2f
             else -> sureness + likelyEnglish()
         }
@@ -35,4 +35,6 @@ class LanguageDetector(private val expected: CallLanguage? = null) {
         if (!english || words >= 2) current = language
         return language
     }
+
+    companion object { const val UNSURE = 0.4f }
 }

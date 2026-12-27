@@ -17,7 +17,7 @@ import java.util.zip.ZipInputStream
 object Documents {
     /** `pages` has one text for a file without pages. */
     class Read(val name: String, val pages: List<String>, val isPaged: Boolean, val isMarkdown: Boolean)
-    class Problem(message: String) : Exception(message)
+    class Problem(message: String, val code: UsageCode) : Exception(message)
 
     val TYPES = arrayOf("application/pdf", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/rtf", "text/*", "application/json")
     private const val MOST_BYTES = 50_000_000L
@@ -28,24 +28,24 @@ object Documents {
         context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use {
             if (it.moveToFirst()) { name = it.getString(0) ?: name; size = it.getLong(1) }
         }
-        if (size > MOST_BYTES) throw Problem("$name is too big. The limit is 50 MB.")
-        fun <T> open(work: (InputStream) -> T): T = context.contentResolver.openInputStream(uri)?.use(work) ?: throw Problem("$name can't be opened.")
+        if (size > MOST_BYTES) throw Problem("$name is too big. The limit is 50 MB.", UsageCode.TOO_BIG)
+        fun <T> open(work: (InputStream) -> T): T = context.contentResolver.openInputStream(uri)?.use(work) ?: throw Problem("$name can't be opened.", UsageCode.UNREADABLE)
         return when (name.substringAfterLast('.', "").lowercase()) {
             "pdf" -> Read(name, pdf(context, name) { file -> open { from -> file.outputStream().use { from.copyTo(it) } } }, isPaged = true, isMarkdown = false)
-            "docx" -> Read(name, listOf(open(::docx) ?: throw Problem("$name can't be read.")), isPaged = false, isMarkdown = true)
+            "docx" -> Read(name, listOf(open(::docx) ?: throw Problem("$name can't be read.", UsageCode.UNREADABLE)), isPaged = false, isMarkdown = true)
             "rtf" -> Read(name, listOf(rtf(open { it.readBytes() })), isPaged = false, isMarkdown = false)
-            "txt", "text", "md", "markdown", "csv", "json", "log" -> Read(name, listOf(plain(open { it.readBytes() }) ?: throw Problem("$name can't be read.")), false, name.endsWith("md") || name.endsWith("markdown"))
-            else -> throw Problem("$name can't be used. Baruch reads PDF, Word (.docx), RTF, Markdown and text.")
+            "txt", "text", "md", "markdown", "csv", "json", "log" -> Read(name, listOf(plain(open { it.readBytes() }) ?: throw Problem("$name can't be read.", UsageCode.UNREADABLE)), false, name.endsWith("md") || name.endsWith("markdown"))
+            else -> throw Problem("$name can't be used. Baruch reads PDF, Word (.docx), RTF, Markdown and text.", UsageCode.UNSUPPORTED)
         }
     }
 
     private fun pdf(context: Context, name: String, copy: (File) -> Unit): List<String> {
-        if (Build.VERSION.SDK_INT < 35) throw Problem("Reading PDFs needs Android 15 or later.")
+        if (Build.VERSION.SDK_INT < 35) throw Problem("Reading PDFs needs Android 15 or later.", UsageCode.NEEDS_NEWER_ANDROID)
         val file = File.createTempFile("added", ".pdf", context.cacheDir)
         try {
             copy(file)
             val renderer = try { PdfRenderer(ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)) }
-                catch (e: SecurityException) { throw Problem("$name needs a password.") } catch (e: Exception) { throw Problem("$name can't be opened.") }
+                catch (e: SecurityException) { throw Problem("$name needs a password.", UsageCode.LOCKED) } catch (e: Exception) { throw Problem("$name can't be opened.", UsageCode.UNREADABLE) }
             return renderer.use { List(it.pageCount) { page -> it.openPage(page).use { open -> open.textContents.joinToString("\n") { part -> part.text } } } }
         } finally { file.delete() }
     }
