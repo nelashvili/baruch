@@ -14,17 +14,19 @@ public struct UpdateSettingsView: View {
     let version: String
     let state: UpdateState
     @Binding var isAutomatic: Bool
+    /// False during a call, which needs the network and the Mac for itself.
+    let canCheck: Bool
     /// False while something would be lost.
     let canRestart: Bool
     let check, restart: @MainActor () -> Void
 
-    public init(version: String, state: UpdateState, isAutomatic: Binding<Bool>, canRestart: Bool, check: @escaping @MainActor () -> Void, restart: @escaping @MainActor () -> Void) {
-        (self.version, self.state, _isAutomatic, self.canRestart, self.check, self.restart) = (version, state, isAutomatic, canRestart, check, restart)
+    public init(version: String, state: UpdateState, isAutomatic: Binding<Bool>, canCheck: Bool = true, canRestart: Bool, check: @escaping @MainActor () -> Void, restart: @escaping @MainActor () -> Void) {
+        (self.version, self.state, _isAutomatic, self.canCheck, self.canRestart, self.check, self.restart) = (version, state, isAutomatic, canCheck, canRestart, check, restart)
     }
 
     public var body: some View {
         VStack(spacing: 0) {
-            Toggle(isOn: $isAutomatic) { label(Text("Update automatically"), Text("Looks on GitHub at every start and once a day. Never restarts during a call.")) }
+            Toggle(isOn: $isAutomatic) { label(Text("Update automatically"), Text("Looks on GitHub at every start and about once an hour, never during a call. Never restarts during one either.")) }
                 .toggleStyle(PillSwitchStyle())
                 .padding(.horizontal, 16).padding(.vertical, 8)
             Divider().overlay(Theme.border)
@@ -35,7 +37,7 @@ public struct UpdateSettingsView: View {
                 case .ready: Button("Restart to update", action: restart).buttonStyle(PillButtonStyle(kind: .primary)).disabled(!canRestart)
                 case .needsDownload(_, let page): Link("Download", destination: page).buttonStyle(PillButtonStyle())
                 case .checking, .downloading: ProgressView().controlSize(.small)
-                case .idle, .upToDate, .failed: Button("Check now", action: check).buttonStyle(PillButtonStyle())
+                case .idle, .upToDate, .failed: Button("Check now", action: check).buttonStyle(PillButtonStyle()).disabled(!canCheck)
                 }
             }
             .padding(.horizontal, 16).padding(.vertical, 8)

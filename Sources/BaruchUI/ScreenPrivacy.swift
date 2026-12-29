@@ -16,6 +16,17 @@ import SwiftUI
         set { withMutation(keyPath: \.isShown) { WindowPlace.defaults.set(newValue, forKey: Self.key) }; apply() }
     }
 
+    private static let explainedKey = "explainedScreenPrivacy"
+    /// Whoever finds a window missing from a screenshot may take it for a bug. One who used the switch already knows.
+    var needsExplaining: Bool {
+        access(keyPath: \.needsExplaining)
+        return isStarted && !isShown && WindowPlace.defaults.object(forKey: Self.key) == nil && !WindowPlace.defaults.bool(forKey: Self.explainedKey)
+    }
+    func explained() {
+        guard needsExplaining else { return }
+        withMutation(keyPath: \.needsExplaining) { WindowPlace.defaults.set(true, forKey: Self.explainedKey) }
+    }
+
     /// For an app that shows `SettingsView`: then the "…" menus open that instead. It has to be the app's `Settings` scene.
     public var isInSettings = false
 

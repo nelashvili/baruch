@@ -39,12 +39,14 @@ struct PauseTests {
         for wait in [30.0, 60, 120, 300, 300] {
             #expect(!ask(&pauses, opus, .worked, at: now + wait - 1))
             now += wait
-            let one = try #require(pauses.begin(opus, job: .answer, isByHand: false, now: start + now))
+            let oneTicket = pauses.begin(opus, job: .answer, isByHand: false, now: start + now)
+            let one = try #require(oneTicket)
             #expect(pauses.begin(haiku, job: .lookupChoice, isByHand: false, now: start + now) == nil)
             pauses.end(one, .failed(.timedOut), now: start + now)
         }
         now += 300
-        let given = try #require(pauses.begin(opus, job: .answer, isByHand: false, now: start + now))
+        let givenTicket = pauses.begin(opus, job: .answer, isByHand: false, now: start + now)
+        let given = try #require(givenTicket)
         pauses.end(given, .unknown, now: start + now)  // The next one tries instead.
         #expect(pauses.pause != nil)
         #expect(ask(&pauses, opus, .worked, at: now))
@@ -76,7 +78,8 @@ struct PauseTests {
 
     @Test func aLimitPausesAtOnceUntilItResets() throws {
         var pauses = RequestPauses()
-        let old = try #require(pauses.begin(haiku, job: .translation, isByHand: false, now: start))
+        let oldTicket = pauses.begin(haiku, job: .translation, isByHand: false, now: start)
+        let old = try #require(oldTicket)
         ask(&pauses, opus, .failed(.usageLimit(resetsAt: start + 7200, .init(kind: .fiveHour))), at: 1)
         pauses.end(old, .worked, now: start + 2)
         #expect(pauses.pause?.isLimit == true && pauses.pause?.until == start + 7205)

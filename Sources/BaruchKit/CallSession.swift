@@ -589,9 +589,10 @@ public final class CallSession {
         awaitsAssistant = true
         notesSetup = Task { [weak self] in
             do {
-                guard let assistant = try await self?.library.findAssistant() else { return }
-                guard try await assistant.account().isLoggedIn else { throw ClaudeError.notLoggedIn }
+                guard let found = try await self?.library.findAssistant() else { return }
+                guard try await found.account().isLoggedIn else { throw ClaudeError.notLoggedIn }
                 guard let self, !Task.isCancelled else { return }
+                let assistant = CountingAssistant(found, in: tally.requests)
                 let language = notesLanguage  // Only now: it may have been detected in the meantime.
                 var configuration = CallNotes.Configuration(
                     language: language, background: background, userName: userName, participants: participants,

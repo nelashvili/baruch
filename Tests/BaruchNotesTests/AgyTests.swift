@@ -134,7 +134,7 @@ struct AgyTests {
 
         let failFake = try FakeClaude("echo '{\"event\":\"result\",\"result\":{\"status\":\"ERROR\",\"error\":\"Busy\"}}'; exit 1")
         let failCLI = ClaudeCLI(executable: failFake.folder.appending(path: "claude"), provider: .agy)
-        await #expect(throws: ClaudeError.failed("Busy")) {
+        await #expect(throws: ClaudeError.failed("Busy", .noAnswer)) {
             try await failCLI.run(.init(instructions: "Answer", prompt: "Hi"))
         }
     }

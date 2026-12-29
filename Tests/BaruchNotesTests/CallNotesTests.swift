@@ -71,7 +71,7 @@ struct CallNotesTests {
         let call = call(fake)
         call.add(line(.me, "missed words", at: 1))
         await call.updateNotes()
-        #expect(call.notesError == .failed("Overloaded"))
+        #expect(call.notesError == .failed("Overloaded", .overloaded))
         call.add(line(.me, "later words", at: 2))
         await call.updateNotes()
         #expect(call.notesError == nil)
@@ -356,7 +356,7 @@ struct CallNotesTests {
         let call = call(fake)
         call.finalNotesWait = .zero
         call.add(line(.them, "words"))
-        await #expect(throws: ClaudeError.failed("Overloaded")) { try await call.finish() }
+        await #expect(throws: ClaudeError.failed("Overloaded", .overloaded)) { try await call.finish() }
         #expect(fake.runs == 2)  // Once more by itself.
         let summary = try await call.finish()
         #expect(summary.actionItems == [ActionItem(task: "Send it", owner: "Dana", due: nil)])

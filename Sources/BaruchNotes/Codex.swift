@@ -50,7 +50,7 @@ extension ClaudeCLI {
             if case .line(let line) = output, let name = line.split(separator: " ").first { known.insert(String(name)) }
         }
         try Task.checkCancellation()
-        guard known.contains("shell_tool") else { throw ClaudeError.failed(String(localized: "its tools couldn't be turned off. Update Codex.")) }
+        guard known.contains("shell_tool") else { throw ClaudeError.failed(String(localized: "its tools couldn't be turned off. Update Codex."), .toolsNotLimited) }
         return Self.codexToolFeatures.intersection(known).sorted()
     }
 
@@ -115,7 +115,7 @@ extension ClaudeCLI {
                     if lower.contains("usage limit") || lower.contains("rate limit") || lower.contains("429") {
                         throw ClaudeError.usageLimit(resetsAt: nil, .inWords(detail))
                     }
-                    throw ClaudeError.failed(detail.isEmpty ? String(localized: "Codex returned no answer (code \(code)).") : String(detail.prefix(300)))
+                    throw ClaudeError.failed(detail.isEmpty ? String(localized: "Codex returned no answer (code \(code)).") : String(detail.prefix(300)), .init(in: detail, otherwise: .noAnswer))
                 }
                 try Task.checkCancellation()
                 return AssistantReply(text: answer, json: request.jsonSchema == nil ? nil : Data(answer.utf8), usage: usage)

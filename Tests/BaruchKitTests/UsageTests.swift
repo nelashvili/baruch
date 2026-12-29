@@ -1,5 +1,5 @@
 @testable import BaruchCore
-import BaruchNotes
+@testable import BaruchNotes
 import BaruchUI
 import Foundation
 import Testing
@@ -29,6 +29,25 @@ struct UsageTests {
         #expect(events.map { $0.values[.code] } == [UsageCode.other, .unavailable, .wrongFormat, .noDisplay, .noPort, .system].map(UsageValue.name))
         #expect(events.last?.values[.system] == .name(FakeSystem.files) && events.last?.values[.systemCode] == .number(4))
         #expect(!String(describing: events).contains("dana") && !String(describing: events).contains("Maya"))
+    }
+    @Test func aFailureOfTheAIHasItsOwnCode() {
+        let secret = "Dana's plan"
+        let events = told { for reason in ClaudeError.Reason.allCases { Usage.problem(.answer, ClaudeError.failed(secret, reason)) } }
+        // Each its own, or a failure would be left out as told already.
+        #expect(events.count == ClaudeError.Reason.allCases.count && events.count { $0.values[.code] == .name(UsageCode.other) } == 1)
+        #expect(!String(describing: events).contains("Dana"))
+    }
+
+    @Test func whatTheAIWasAskedIsRough() async throws {
+        let tally = CallTally()
+        func values() -> [UsageEvent.Key: UsageValue] { tally.values(ending: .user, began: nil, isKept: true) }
+        #expect(values()[.requests] == .name(CallTally.Requests.none) && values()[.tokens] == .name(CallTally.Tokens.none) && values()[.topics] == .rough(0))
+        let silent = CountingAssistant(HostAssistant { _ in AsyncThrowingStream { $0.yield("Hi"); $0.finish() } }, in: tally.requests)
+        _ = try await silent.run(AssistantRequest(instructions: "", prompt: "", job: .topic))
+        #expect(values()[.requests] == .name(CallTally.Requests.to25) && values()[.topics] == .rough(1))
+        #expect(values()[.tokens] == nil)  // It didn't tell.
+        #expect([25, 26, 100, 101, 300, 301].map { CallTally.Requests($0) } == [.to25, .to100, .to100, .to300, .to300, .over300])
+        #expect([1, 99_999, 100_000, 500_000, 2_000_000].map { CallTally.Tokens($0) } == [.under100k, .under100k, .to500k, .to2m, .over2m])
     }
     private enum FakeSystem: String, UsageName { case files }
 
@@ -63,7 +82,7 @@ struct UsageTests {
         func names<T: UsageName>(_: T.Type) -> [String] { T.allCases.map(\.rawValue) }
         let lists: [[String]] = [
             names(UsageEvent.Name.self), names(UsageEvent.Key.self), names(UsageArea.self), names(UsageCode.self), names(UsageStep.self), names(UsageApp.self),
-            names(UsageSetting.self), names(UsageAction.self), names(CallTally.Ending.self), names(CallTally.Length.self), names(UsageAmount.self), names(UsageSystem.self),
+            names(UsageSetting.self), names(UsageAction.self), names(CallTally.Ending.self), names(CallTally.Length.self), names(CallTally.Requests.self), names(CallTally.Tokens.self), names(UsageAmount.self), names(UsageSystem.self),
             names(UsageLimit.Kind.self), names(UsageLimit.Phrase.self),
             AssistantProvider.allCases.filter { $0 != .host }.map(\.rawValue), LanguageSetting.own.map(\.rawValue), ["macos", "chip", "platform", "app_version"],
         ]
@@ -77,7 +96,8 @@ struct UsageTests {
         let list = try #require(try String(contentsOf: file, encoding: .utf8).components(separatedBy: "SHARED_NAMES = \"\"\"").last?.components(separatedBy: "\"\"\"").first)
         func names<T: UsageName>(_: T.Type) -> [String] { T.allCases.map(\.rawValue) }
         let told: [[String]] = [names(UsageEvent.Name.self), names(UsageEvent.Key.self), names(UsageAmount.self), names(UsageArea.self), names(UsageCode.self),
-                                names(UsageLimit.Kind.self), names(UsageLimit.Phrase.self), names(UsageSystem.self), names(CallTally.Ending.self), names(CallTally.Length.self)]
+                                names(UsageLimit.Kind.self), names(UsageLimit.Phrase.self), names(UsageSystem.self), names(CallTally.Ending.self), names(CallTally.Length.self),
+                                names(CallTally.Requests.self), names(CallTally.Tokens.self)]
         #expect(Set(list.split(whereSeparator: \.isWhitespace).map(String.init)) == Set(told.flatMap { $0 }))
     }
 

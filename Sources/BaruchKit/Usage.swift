@@ -48,6 +48,7 @@ public struct UsageEvent: Equatable, Sendable {
         case answersSuggested = "answers_suggested", answersAsked = "answers_asked", answersFailed = "answers_failed"
         case accountLookups = "lookups_accounts", webLookups = "lookups_web", fileLookups = "lookups_files", lookupsFound = "lookups_found", lookupsFailed = "lookups_failed"
         case isTranslated = "translated", problems
+        case requests, tokens, topics
         case seconds, isRetry = "retry"
         case action
         case area, code, goesOn = "goes_on", system, systemCode = "system_code"
@@ -90,6 +91,9 @@ package enum UsageCode: String, UsageName {
     case modelNotDownloaded = "model_not_downloaded", modelDamaged = "model_damaged"
     case notInstalled = "not_installed", notSignedIn = "not_signed_in", usageLimit = "usage_limit", timedOut = "timed_out"
     case unavailable, wrongFormat = "wrong_format"
+    case noAnswer = "no_answer", commandNotStarted = "command_not_started", loginNotRead = "login_not_read"
+    case toolsNotLimited = "tools_not_limited", hooksOff = "hooks_off", toolsNotListed = "tools_not_listed", notKeptApart = "not_kept_apart"
+    case noConnection = "no_connection", overloaded, serverError = "server_error", requestRefused = "request_refused", tooLong = "too_long", noModel = "no_model"
     case missing, unreadable, folder, unsupported, tooBig = "too_big", noText = "no_text", scanned, locked, keys, tooMany = "too_many"
     case callNotSaved = "call_not_saved", callsNotRead = "calls_not_read", callNotDeleted = "call_not_deleted", exportFailed = "export_failed"
     case damaged, notGenuine = "not_genuine", wrongVersion = "wrong_version", needsNewerMacOS = "needs_newer_macos", notReplaced = "not_replaced"
@@ -170,7 +174,25 @@ extension ClaudeError: UsageCoded {
         case .usageLimit: .usageLimit
         case .timedOut: .timedOut
         case .unavailable: .unavailable
-        case .failed: self == .wrongFormat ? .wrongFormat : .other
+        // Never the words beside it.
+        case .failed(_, let reason):
+            switch reason {
+            case .wrongFormat: .wrongFormat
+            case .noAnswer: .noAnswer
+            case .notStarted: .commandNotStarted
+            case .loginNotRead: .loginNotRead
+            case .toolsNotLimited: .toolsNotLimited
+            case .hooksOff: .hooksOff
+            case .toolsNotListed: .toolsNotListed
+            case .notKeptApart: .notKeptApart
+            case .noConnection: .noConnection
+            case .overloaded: .overloaded
+            case .serverError: .serverError
+            case .requestRefused: .requestRefused
+            case .tooLong: .tooLong
+            case .noModel: .noModel
+            case .other: .other
+            }
         }
     }
 }

@@ -163,9 +163,9 @@ struct CopilotTests {
         (#"echo '{"type":"session.error","data":{"message":"You have exceeded your quota","statusCode":403}}'; exit 1"#, .usageLimit(resetsAt: nil, .init(phrase: .quota, message: "You have exceeded your quota"))),
         (#"echo '{"type":"session.error","data":{"message":"Bad login","statusCode":401}}'; exit 1"#, .notLoggedIn),
         ("echo 'Error: No authentication information found.' >&2; exit 1", ClaudeCLI.copilotLoginOutOfReach),
-        ("echo 'Error: Failed to load models' >&2; exit 1", .failed("Error: Failed to load models")),
+        ("echo 'Error: Failed to load models' >&2; exit 1", .failed("Error: Failed to load models", .noAnswer)),
         (#"echo '{"type":"session.error","data":{"message":"Execution failed: Model \"other\" is not available."}}'; exit 1"#,
-         .failed(#"Execution failed: Model "other" is not available."#)),
+         .failed(#"Execution failed: Model "other" is not available."#, .noModel)),
     ]) func otherErrorsDontChangeTheModel(script: String, error: ClaudeError) async throws {
         let fake = try FakeCopilot(script)
         await #expect(throws: error) { try await fake.cli.run(request) }

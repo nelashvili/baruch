@@ -37,7 +37,7 @@ struct CodexTests {
     @Test func reportsTurnFailure() async throws {
         let fake = try FakeClaude("[ $1 = features ] && echo shell_tool && echo apps && exit; echo '{\"type\":\"turn.failed\",\"error\":{\"message\":\"Busy\"}}'; exit 1")
         let cli = ClaudeCLI(executable: fake.folder.appending(path: "claude"), provider: .codex)
-        await #expect(throws: ClaudeError.failed("Busy")) {
+        await #expect(throws: ClaudeError.failed("Busy", .noAnswer)) {
             try await cli.run(.init(instructions: "Answer", prompt: "Hello"))
         }
     }

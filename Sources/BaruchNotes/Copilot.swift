@@ -85,7 +85,7 @@ extension ClaudeCLI {
             request.timeout -= ContinuousClock.now - started
             try await runCopilot(request, copilotChoice(for: request, login: login), login: login, onPart: onPart)
         } catch is CopilotModelMissing {
-            throw ClaudeError.failed(String(localized: "Copilot offers no model to this account."))
+            throw ClaudeError.failed(String(localized: "Copilot offers no model to this account."), .noModel)
         }
     }
 
@@ -226,7 +226,7 @@ extension ClaudeCLI {
         }
         if lower.contains("no authentication information") { return copilotLoginOutOfReach }
         if status == 401 { return .notLoggedIn }
-        return .failed(detail.isEmpty ? String(localized: "Copilot returned no answer (code \(code)).") : String(detail.prefix(300)))
+        return .failed(detail.isEmpty ? String(localized: "Copilot returned no answer (code \(code)).") : String(detail.prefix(300)), .init(in: detail, status: status, otherwise: .noAnswer))
     }
 }
 
@@ -290,7 +290,7 @@ struct CopilotHome: Sendable {
             try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: command.path)
         } catch {
             try? files.removeItem(at: root)
-            throw ClaudeError.failed(error.localizedDescription)
+            throw ClaudeError.failed(error.localizedDescription, .notStarted)
         }
     }
 
@@ -364,7 +364,7 @@ struct CopilotRun: Sendable {
         // One that has stopped gets nothing either, and its output says why.
         while !home.isInUse, program.isRunning {
             guard ContinuousClock.now < end else {
-                throw ClaudeError.failed(String(localized: "Copilot didn't keep to the folder Baruch gave it, so nothing was sent."))
+                throw ClaudeError.failed(String(localized: "Copilot didn't keep to the folder Baruch gave it, so nothing was sent."), .notKeptApart)
             }
             try await Task.sleep(for: .milliseconds(20))
         }
