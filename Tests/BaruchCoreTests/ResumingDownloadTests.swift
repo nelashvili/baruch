@@ -7,7 +7,7 @@ import Testing
 /// Stands in for the server. Each step says how much of the rest it sends, and how it ends.
 private final class FakeServer: URLProtocol, @unchecked Sendable {
     enum Step { case send(Int, thenFails: Bool), ignoresRange, status(Int) }
-    static let state = Mutex<(file: Data, steps: [Step], ranges: [String?])>((Data(), [], []))
+    static let state = Mutex<(file: Data, steps: [Step], ranges: [String?], partial: URL?)>((Data(), [], [], nil))
 
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
@@ -29,7 +29,9 @@ private final class FakeServer: URLProtocol, @unchecked Sendable {
         client?.urlProtocol(self, didReceive: HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: ["Content-Length": "\(rest.count)"])!, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: Data(rest.prefix(count)))
         if fails {
-            Thread.sleep(forTimeInterval: 0.1)  // Or what was sent is dropped with it.
+            // Not before what was sent is written, or it is dropped.
+            let partial = Self.state.withLock { $0.partial }
+            for _ in 0..<500 where count > 0 && (try? Data(contentsOf: partial!).count) ?? 0 < start + count { Thread.sleep(forTimeInterval: 0.01) }
             client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
         } else { client?.urlProtocolDidFinishLoading(self) }
     }
@@ -44,7 +46,7 @@ struct ResumingDownloadTests {
 
     private func fetch(_ steps: [FakeServer.Step], sha256: String? = nil, progress: @escaping @Sendable (Double) -> Void = { _ in }) async throws {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        FakeServer.state.withLock { $0 = (content, steps, []) }
+        FakeServer.state.withLock { $0 = (content, steps, [], partial) }
         let download = ResumingDownload(source: URL(string: "https://example.com/model")!, partial: partial, waits: [.milliseconds(1), .milliseconds(1)])
         download.configuration.protocolClasses = [FakeServer.self]
         try await HebrewModel.fetch(download, to: file, sha256: sha256 ?? SHA256.hash(data: content).map { String(format: "%02x", $0) }.joined(), progress: progress)

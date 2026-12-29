@@ -16,6 +16,17 @@ With Copilot, everything during a call uses GPT-6 Luna, or Copilot's own choice 
 
 To test with a sample transcript, run `swift run notes-demo transcript.txt --provider codex`, `--provider agy` or `--provider copilot`. Codex answers appear when complete; the others stream answers as they arrive.
 
+### When the AI can't answer
+
+Baruch goes on transcribing, and leaves the AI alone instead of failing over and over:
+
+- **At a usage limit**, everything that Baruch asks by itself waits until the limit resets: answers, hints, notes, lookups, names and translation, which macOS takes over. If the AI doesn't say when that is, one request tries again after 1, 5, 15 and then every 30 minutes. A limit of one model holds up only what uses that model.
+- **After three failures in a row**, because the AI is too slow or can't be reached, the same waits, and one request tries again after 30 seconds, 1, 2 and then every 5 minutes until one works. If only the lookups with tools fail, only those wait.
+
+The banner says which limit it is, if the AI told, and what is paused. No line is lost, and the notes catch up afterwards. What you ask for yourself, such as an answer, **Look it up** or the notes, is tried anyway, and ends the pause if it works.
+
+The final notes are tried a second time by themselves if the first try took too long or didn't get through. A long call gets more time: from 4 up to 10 minutes. After that, **Retry** writes them from the saved transcript.
+
 ## Languages
 
 English and Hebrew, both transcribed on your Mac. Baruch recognizes which one is spoken, also when it changes during a call. The language you pick is what the notes are written in: with **Hebrew** or **English** always that one, and with **Automatic** the one most of the call is in. Suggested answers and questions are always in the language being spoken, since you say them aloud.
@@ -26,7 +37,7 @@ With **Claude Code** as your provider, Claude Haiku translates: each line and qu
 
 With other providers, with that setting off, and whenever Claude can't be reached, macOS translates, on your Mac and without the internet once it has the languages; if they are missing, the tab offers to download them. Idioms and jargon can come out wrong, so check the original before you rely on a detail. This was tried on macOS 27.2. Hebrew needs an engine that Apple added for apps in macOS 26.4; where macOS can't translate Hebrew, there is no Translation tab.
 
-Apple's built-in engine is the default. If your Mac has a Hebrew keyboard or Hebrew among its languages, Baruch asks at its first start whether you want a better Hebrew model. **Download Hebrew model** (1.6 GB) is all it takes: what runs the model comes with Baruch. Otherwise, or later, click **Improve Hebrew…** beside the language of a new call. It is there when you pick Hebrew, and with **Automatic** once a call had Hebrew in it.
+Apple's built-in engine is the default. If your Mac has a Hebrew keyboard or Hebrew among its languages, Baruch asks at its first start whether you want a better Hebrew model. **Download Hebrew model** (1.6 GB) is all it takes: what runs the model comes with Baruch. If the connection drops, it goes on where it stopped, also after you quit Baruch and start the download again. Otherwise, or later, click **Improve Hebrew…** beside the language of a new call. It is there when you pick Hebrew, and with **Automatic** once a call had Hebrew in it.
 
 Words wrong, on 20 recordings per language of people reading aloud ([FLEURS](https://huggingface.co/datasets/google/fleurs)). It's a small test, and real calls are harder:
 
