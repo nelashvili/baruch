@@ -35,7 +35,7 @@ To test with a sample transcript, run `swift run notes-demo transcript.txt --pro
 Baruch goes on transcribing, and leaves the AI alone instead of failing over and over:
 
 - **At a usage limit**, everything that Baruch asks by itself waits until the limit resets: answers, hints, notes, lookups, names and translation, which macOS takes over. If the AI doesn't say when that is, one request tries again after 1, 5, 15 and then every 30 minutes. A limit of one model holds up only what uses that model.
-- **After three failures in a row**, because the AI is too slow or can't be reached, the same waits, and one request tries again after 30 seconds, 1, 2 and then every 5 minutes until one works. If only the lookups with tools fail, only those wait.
+- **After three failures in a row**, because the AI is too slow or can't be reached, the same waits, and one request tries again after 30 seconds, 1, 2 and then every 5 minutes until one works. Each model finds out for itself, so a small one that keeps failing stops the answers for half a minute at most. If a model is overloaded or not there for your account, or only the lookups with tools fail, only those wait.
 
 The banner says which limit it is, if the AI told, and what is paused. No line is lost, and the notes catch up afterwards. What you ask for yourself, such as an answer, **Look it up** or the notes, is tried anyway, and ends the pause if it works.
 
