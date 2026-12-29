@@ -190,6 +190,24 @@ public enum AssistantProvider: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+/// The models of the AI that is picked, for Settings.
+public struct ModelOptions: Equatable, Sendable {
+    public struct Choice: Identifiable, Equatable, Sendable {
+        public var id: String, name: String
+        public init(id: String, name: String) { (self.id, self.name) = (id, name) }
+    }
+    /// Empty for a host's AI, whose model is the host's matter: then there is no setting.
+    public var choices: [Choice]
+    /// The one in use: what the user picked, or else the default.
+    public var used: String
+    /// The user picked this one, but it isn't there.
+    public var gone: String?
+
+    public init(choices: [Choice] = [], used: String = "", gone: String? = nil) { (self.choices, self.used, self.gone) = (choices, used, gone) }
+
+    public var usedName: String { choices.first { $0.id == used }?.name ?? used }
+}
+
 /// What the user picks before a call.
 public struct CallSetup: Equatable, Sendable {
     public var provider = AssistantProvider.available[0]
@@ -214,6 +232,8 @@ public struct CallSetup: Equatable, Sendable {
     public var translatesWithAssistant = true
     /// Whether the user lifted the lock that keeps Claude Code to reading, so that only its instructions do. Remembered.
     public var isClaudeUnlocked = false
+    /// The model for notes and answers, of those of `provider`. Nil is the default. Remembered for each provider.
+    public var model: String?
 
     public init(appID: String? = nil, microphoneOnly: Bool = false, windowID: String? = nil, language: LanguageSetting = .english, userName: String = "",
                 participants: String = "", background: String = "") {

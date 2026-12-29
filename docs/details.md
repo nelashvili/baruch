@@ -12,7 +12,21 @@ Baruch then tells people apart by voice alone. A line is "Me" only if Baruch kno
 
 Choose **Claude Code** (default), **Codex CLI**, **Antigravity CLI** or **GitHub Copilot CLI** under **Notes and answers** before starting a call. Baruch remembers your choice. For Codex, use a recent CLI and run `codex login` in Terminal. Baruch also checks for the CLI bundled with ChatGPT or Codex on macOS. For Antigravity CLI, install `agy` and run `agy login` in Terminal. For GitHub Copilot CLI, run `npm install -g @github/copilot`, then `copilot login`, and let it save the login in the Keychain. A login of GitHub's other command, `gh`, isn't used.
 
-With Copilot, everything during a call uses GPT-6 Luna, or Copilot's own choice (`auto`) if your plan doesn't offer that model, as on Copilot Free. The final notes always use `auto`. An hour's call makes one to a few hundred requests, which count toward your plan; on older plans billed by premium requests, each one counts as a request.
+**Model** in **Settings** (⌘,) picks the model that writes the notes, answers, suggestions, names, final notes and briefing, and that looks things up. Baruch remembers one for each program, and a call going on keeps the one it began with.
+
+| Provider | Default | Also |
+|---|---|---|
+| Claude Code | Sonnet 5.6 | Opus 5.6, Haiku 5.5 |
+| Codex CLI | GPT-6.2-Sol | what `codex debug models` lists, the newest of each kind, such as Astra and Luna |
+| Antigravity CLI | Gemini Neon | the other Gemini models that `agy models` lists |
+| GitHub Copilot CLI | GPT-6 Luna | GPT-6.2 Sol, or Copilot's own choice (`auto`) |
+
+- **Larger models** use up your plan sooner. Until 0.5 Claude Code always used Opus: pick it here to have it back.
+- **Small jobs** keep a small model with Claude Code, whatever you pick: Haiku translates lines and chooses where to look, and Sonnet tells [what the call is about](#what-the-call-is-about) and looks into it.
+- **A choice stays with its kind:** when Codex gets a newer Astra, whoever picked Astra gets that one. If a model you picked isn't there any more, or not for your account, Baruch uses the default and says so in Settings and before the next call.
+- `Tests/model-check.sh claude`, `codex`, `agy` or `copilot` checks with one short request each that every model offered can write notes. The Claude models of Antigravity CLI aren't offered, because they couldn't.
+
+With Copilot, if your plan doesn't offer GPT-6 Luna, as on Copilot Free, `auto` takes its place. The final notes use `auto` too, unless you pick another model than Luna. An hour's call makes one to a few hundred requests, which count toward your plan. Sol costs 20 times as much as Luna for the same words ([GitHub's prices](https://docs.github.com/en/copilot/reference/copilot-billing/models-and-pricing), December 2026), so it isn't the default. On older yearly plans, billed by premium requests, each request counts as one times the model's multiplier; GitHub's list for those plans has neither Luna nor Sol, so there it is `auto`.
 
 To test with a sample transcript, run `swift run notes-demo transcript.txt --provider codex`, `--provider agy` or `--provider copilot`. Codex answers appear when complete; the others stream answers as they arrive.
 

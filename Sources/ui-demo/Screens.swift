@@ -24,9 +24,9 @@ struct Screen: Identifiable {
 }
 
 @MainActor enum Screens {
-    private static func settings(_ setup: CallSetup) -> some View {
+    private static func settings(_ setup: CallSetup, models: ModelOptions = Samples.models) -> some View {
         // As in the app, or the first row isn't there. Only once it is on screen, because it hides every window of the demo.
-        SettingsView(setup: .constant(setup)).onAppear { ScreenPrivacy.shared.start() }
+        SettingsView(setup: .constant(setup), models: models).onAppear { ScreenPrivacy.shared.start() }
     }
     private static func edited(_ setup: CallSetup, _ edit: (inout CallSetup) -> Void) -> CallSetup {
         var setup = setup
@@ -65,7 +65,9 @@ struct Screen: Identifiable {
                 UpdateSettingsView(version: "0.4", state: .ready("0.5"), isAutomatic: .constant(true), canRestart: true, check: {}, restart: {})
             }
         },
-        Screen("1-settings-codex") { settings(edited(CallSetup()) { $0.provider = .codex }) },
+        Screen("1-settings-codex") { settings(edited(CallSetup()) { $0.provider = .codex }, models: Samples.codexModels) },
+        Screen("1-settings-model-gone") { settings(CallSetup(), models: ModelOptions(choices: Samples.models.choices, used: "sonnet", gone: "Opus 5.6")) },
+        Screen("1-settings-host-ai") { settings(edited(CallSetup()) { $0.provider = .host }, models: ModelOptions()) },
         Screen("1-before-call-last-used", 340, 720) { pre(PreCall(apps: Samples.apps, automaticApp: .init(id: "chrome", reason: .lastTime), account: Samples.account), CallSetup(userName: "Dana")) },
         Screen("1-before-call-found-narrow", 340, 720) { pre(PreCall(apps: Samples.apps, automaticApp: .init(id: "chrome", reason: .microphone), account: Samples.account), CallSetup(userName: "Dana")) },
         Screen("1-before-call-long-name", 340, 720) { pre(PreCall(apps: [.init(id: "teams", name: "Microsoft Teams (work or school)", icon: nil)], automaticApp: .init(id: "teams", reason: .microphone), account: Samples.account), CallSetup(userName: "Dana")) },

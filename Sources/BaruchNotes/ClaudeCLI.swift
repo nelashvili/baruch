@@ -301,15 +301,16 @@ public struct ClaudeCLI: Assistant {
         }
     }
     public let provider: Provider
+    /// For all but the small jobs (`model(for:)`).
     public var model: String
-    private let executable: URL
+    let executable: URL
     let environment: [String: String]
     private let standby = Standby()
     let codexTools = CodexTools()
     let copilotStandby = CopilotStandby()
 
     /// Finds the command, including when the app was opened from Finder and has almost no PATH.
-    public static func find(provider: Provider = .claude, model: String = "claude-opus-5-6") async throws -> ClaudeCLI {
+    public static func find(provider: Provider = .claude, model: String? = nil) async throws -> ClaudeCLI {
         CopilotHome.sweepOnce()
         EarlierCallFiles.sweepOnce()
         let environment = ProcessInfo.processInfo.environment
@@ -324,11 +325,11 @@ public struct ClaudeCLI: Assistant {
         return ClaudeCLI(executable: found, provider: provider, model: model, environment: environment)
     }
 
-    public init(executable: URL, provider: Provider = .claude, model: String = "claude-opus-5-6",
+    public init(executable: URL, provider: Provider = .claude, model: String? = nil,
                 environment: [String: String] = ProcessInfo.processInfo.environment) {
         self.provider = provider
         self.executable = executable
-        self.model = model
+        self.model = model ?? provider.defaultModel.id
         self.environment = Self.cleanEnvironment(environment, executable: executable)
     }
 
@@ -388,9 +389,7 @@ public struct ClaudeCLI: Assistant {
     }
 
     func arguments(for request: AssistantRequest) -> [String] {
-        var model = request.isAboutCall && provider == .claude ? matterModel : request.isSmall ? smallModel : model
-        if case .sideAgent = request.tools { model = sideAgentModel ?? model }
-        var arguments = ["-p", "--model", model, "--effort", request.effort.rawValue]
+        var arguments = ["-p"] + (model(for: request).map { ["--model", $0] } ?? []) + ["--effort", request.effort.rawValue]
         switch request.tools {
         case .accounts(let lookUp): arguments += self.arguments(for: request, lookUp)
         case .sideAgent(let lookUp, let searchesWeb): arguments += self.arguments(for: request, lookUp, searchesWeb: searchesWeb, isSideAgent: true)
@@ -450,8 +449,10 @@ public struct ClaudeCLI: Assistant {
     /// For telling what a call is about, with Claude Code (`AssistantRequest.isAboutCall`). Haiku more often took the affairs of
     /// others for the user's own. Tests/matter-check.sh tries others.
     package var matterModel = "sonnet"
-    /// For what a call is about (`AssistantRequest.Tools.sideAgent`). Nil is the same as for the answers.
-    package var sideAgentModel: String?
+    /// For what a call is about (`AssistantRequest.Tools.sideAgent`), whatever is picked for the answers.
+    package var sideAgentModel = "sonnet"
+    /// The account doesn't have this model, so another is used. Told once for each.
+    public var onMissingModel: @Sendable (_ model: String) -> Void = { _ in }
 
     /// Whether the user lifted the lock in Settings. Asked at each start, so putting it back holds from the next one on.
     public var isUnlocked: @Sendable () -> Bool = { false }
@@ -527,6 +528,21 @@ public struct ClaudeCLI: Assistant {
     }
 
     private func send(_ request: AssistantRequest, onPart: (AssistantPart) -> Void) async throws {
+        let started = ContinuousClock.now
+        var request = request, triesLeft = 2
+        let timeout = request.timeout
+        while true {
+            do { return try await sendOnce(request, onPart: onPart) } catch let missing as ModelMissing {
+                guard goesOn(without: missing.model, for: request), triesLeft > 0 else {
+                    throw ClaudeError.failed(provider == .copilot ? String(localized: "Copilot offers no model to this account.") : String(localized: "its model isn't available to this account."))
+                }
+                triesLeft -= 1
+                request.timeout = timeout - (ContinuousClock.now - started)
+            }
+        }
+    }
+
+    private func sendOnce(_ request: AssistantRequest, onPart: (AssistantPart) -> Void) async throws {
         if provider == .codex { return try await sendCodex(request, onPart: onPart) }
         if provider == .agy { return try await sendAgy(request, onPart: onPart) }
         if provider == .copilot { return try await sendCopilot(request, onPart: onPart) }
@@ -589,6 +605,7 @@ public struct ClaudeCLI: Assistant {
                     throw ClaudeError.failed(detail.isEmpty ? String(localized: "it stopped without an answer (code \(code)).") : String(detail.prefix(300)))
                 }
                 if result.is_error == true {
+                    if let model = model(for: request), Self.saysModelIsMissing(result.result ?? "") { throw ModelMissing(model: model) }
                     throw Self.error(from: result, limitReached: limitReached, resetsAt: limitResets)
                 }
                 // Without that list nothing shows what it could use.
@@ -760,6 +777,11 @@ public struct ClaudeCLI: Assistant {
         content.append(["type": "text", "text": withoutFileMentions(request.prompt)])
         let message: [String: Any] = ["type": "user", "message": ["role": "user", "content": content]]
         return try JSONSerialization.data(withJSONObject: message) + Data("\n".utf8)
+    }
+
+    /// In the words of Claude Code 2.1.358, and those for a plan that lacks a model.
+    static func saysModelIsMissing(_ text: String) -> Bool {
+        text.contains("issue with the selected model") || text.contains(/is not available (with|on) (the|your) .*plan/)
     }
 
     private static func error(from result: StreamLine, limitReached: Bool, resetsAt: Date?) -> ClaudeError {

@@ -36,6 +36,8 @@ import SwiftUI
     }
 
     static let account = ClaudeAccount.signedIn(name: "dana@example.com", detail: "Max")
+    static let models = ModelOptions(choices: [.init(id: "sonnet", name: "Sonnet 5.6"), .init(id: "opus", name: "Opus 5.6"), .init(id: "haiku", name: "Haiku 5.5")], used: "sonnet")
+    static let codexModels = ModelOptions(choices: [.init(id: "sol", name: "GPT-6.2-Sol"), .init(id: "astra", name: "GPT-6.3-Astra"), .init(id: "luna", name: "GPT-6-Luna")], used: "sol")
     static let backgroundEnglish = "Call with Maya and Tom about the new checkout. Beta had 340 users; conversion went from 2.1% to 2.8%."
     static let backgroundHebrew = "שיחה עם מאיה ותומר על ה-checkout החדש. בבטא היו 340 משתמשים, וההמרה עלתה מ-2.1% ל-2.8%."
 

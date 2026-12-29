@@ -7,6 +7,7 @@ import Foundation
 let usage = """
     usage: notes-demo [transcript.txt] [options]
       --provider claude|codex|agy|copilot  default claude
+      --model MODEL               for notes and answers, as the provider calls it (default the one Baruch uses)
       --language english|hebrew   default english
       --spoken english|hebrew     what the call is in, for answers and questions (default: as --language)
       --speed N                   play N times faster than the call (default 1)
@@ -35,7 +36,7 @@ let usage = """
       --only-lookups              nothing but lookups: no notes, answers or summary
       --calls FOLDER              saved calls that this one may continue, as Baruch keeps them
       --before DATE               only those that began before, such as 2026-12-20T15:00:00Z
-      --side-model MODEL          for looking up what the call is about (default the one for the answers)
+      --side-model MODEL          for looking up what the call is about (default sonnet)
       --look-up-now               at the end, look up what was just said, as the button does
     Transcript lines look like: [19:50:12] Them: text
     """
@@ -61,7 +62,7 @@ while let argument = arguments.popFirst() {
         filePaths.append(file)
     } else if argument.hasPrefix("--") {
         let known = ["language", "spoken", "speed", "interval", "background", "name", "participants", "ask", "slide", "markdown",
-                     "events", "arrival", "summary", "app", "provider", "kinds", "servers", "readers", "calls", "before", "side-model"]
+                     "events", "arrival", "summary", "app", "provider", "kinds", "servers", "readers", "calls", "before", "side-model", "model"]
         let name = String(argument.dropFirst(2))
         guard known.contains(name), let value = arguments.popFirst() else { fail(usage) }
         options[name] = value
@@ -109,13 +110,14 @@ do {
     let participants = (options["participants"] ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
     guard let provider = ClaudeCLI.Provider(rawValue: options["provider"] ?? "claude") else { fail(usage) }
     if wantsBriefing && provider != .claude { fail("--briefing requires Claude Code.") }
-    var cli = try await ClaudeCLI.find(provider: provider)
+    var cli = try await ClaudeCLI.find(provider: provider, model: options["model"])
     if let servers = options["servers"] {
         guard provider == .claude, FileManager.default.isReadableFile(atPath: servers) else { fail("--servers needs Claude Code and a file that can be read.") }
         cli.testServers = URL(filePath: servers).absoluteURL
         cli.testReaders = Set((options["readers"] ?? "").split(separator: ",").map(String.init))
     }
-    cli.sideAgentModel = options["side-model"]
+    if let model = options["side-model"] { cli.sideAgentModel = model }
+    cli.onMissingModel = { print("This account has no \($0), so another model is used.") }
     var earlierCalls: [EarlierCall] = []
     if let folder = options["calls"] {
         var before = Date.distantFuture

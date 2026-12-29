@@ -78,6 +78,8 @@ extension ClaudeCLI {
             "--effort", request.effort.rawValue,
             "--settings", settingsFile.path,
         ]
+        let model = model(for: request)
+        if let model { args += ["--model", model] }
         if let schema = request.jsonSchema {
             let schemaFile = directory.appending(path: "schema.json")
             try Data(schema.utf8).write(to: schemaFile)
@@ -135,6 +137,7 @@ extension ClaudeCLI {
                 let response = (resultPayload?.response ?? streamed).trimmingCharacters(in: .whitespacesAndNewlines)
                 if code != 0 || (status != nil && status != "SUCCESS") || response.isEmpty {
                     let detail = resultPayload?.error ?? stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if let model, detail.contains("invalid model selection") { throw ModelMissing(model: model) }
                     throw Self.agyError(detail: detail, code: code)
                 }
 
@@ -178,7 +181,7 @@ extension ClaudeCLI {
 
     /// Whether a run has the lock, which is in files, or asks no model anything.
     static func isLimitedAgy(_ arguments: [String], in directory: URL) -> Bool {
-        if arguments == ["usage"] || arguments.count == 4 && arguments.starts(with: ["conversations", "clean", "--yes"]) { return true }
+        if arguments == ["usage"] || arguments == agyModelList || arguments.count == 4 && arguments.starts(with: ["conversations", "clean", "--yes"]) { return true }
         func read(_ file: URL) -> NSDictionary? { (try? Data(contentsOf: file)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? NSDictionary } }
         guard arguments.count(where: { $0 == "--settings" }) == 1, let settings = arguments.firstIndex(of: "--settings"), settings + 1 < arguments.count,
               !arguments.contains(where: { $0.hasPrefix("--dangerously") }),
