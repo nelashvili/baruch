@@ -112,9 +112,13 @@ struct CopilotTests {
         let fake = try FakeCopilot(FakeCopilot.answer("Hi"), keepsApart: false)
         var request = request
         request.timeout = .milliseconds(800)
+        // On a busy Mac the fake may not have said where its folder is by then, so it starts first.
+        fake.cli.prepare(request)
+        #expect(await eventually { fake.pid(run: 1) != nil })
+        let root = fake.root()
         await #expect { try await fake.cli.run(request) } throws: { "\($0)".contains("nothing was sent") }
-        #expect(fake.saved("input").isEmpty)
-        #expect(await eventually { !FileManager.default.fileExists(atPath: fake.root()) })
+        #expect(fake.runs == 1 && fake.saved("input").isEmpty)
+        #expect(await eventually { !FileManager.default.fileExists(atPath: root) })
     }
 
     @Test func readsJSONAndPassesTheSlide() async throws {
