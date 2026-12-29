@@ -31,7 +31,7 @@ macOS 26 is the oldest version supported.
 
 `Usage.report` (`BaruchKit`) gets what happens, as in [Usage](details.md#usage). By default it does nothing, so a host sends nothing. `UsageSettingsView`, and what stores and sends the events, are for the Baruch app.
 
-`UpdateSettingsView` and the menu bar's `update` action are for the Baruch app, which updates itself from GitHub. That code is in the app, not in the library: a host updates itself in its own way and leaves both out.
+`UpdateSettingsView` and the menu bar's `update` action are for the Baruch app, which updates itself from GitHub. That code is in the app, not in the library: a host updates itself in its own way and leaves both out. The same goes for `updateOnStart` and `explainsScreenPrivacy` in the SwiftUI environment, which show the update and a line about screenshots on the screen before a call: nothing is shown unless they are set.
 
 ## With only the microphone
 For people talking in one room, and for users who refuse the permission to record apps.

@@ -27,6 +27,7 @@ public struct PreCallView: View {
     @State private var isOnCredit = false
     @State private var isPicking = false
     @Environment(\.layoutDirection) private var layoutDirection
+    @Environment(\.explainsScreenPrivacy) private var explainsPrivacy
 
     public init(_ model: PreCall, setup: Binding<CallSetup>, actions: PreCallActions) {
         (self.model, self._setup, self.actions) = (model, setup, actions)
@@ -46,6 +47,7 @@ public struct PreCallView: View {
                     sourceMenu
                 }
                 if Brand.current.name != Self.ownName { credit }
+                StartNotices()
             }
             .frame(maxWidth: 480)
             .padding(24)
@@ -243,7 +245,10 @@ public struct PreCallView: View {
     // MARK: Start
 
     private var startButton: some View {
-        Button(action: actions.start) {
+        Button {
+            if explainsPrivacy { ScreenPrivacy.shared.explained() }  // It was there to read.
+            actions.start()
+        } label: {
             HStack(spacing: 8) {
                 if model.isStarting || model.isWaiting { ProgressView().controlSize(.small).environment(\.colorScheme, .dark).accessibilityHidden(true) }
                 Text(model.isStarting ? "Getting ready…" : model.isWaiting ? "Waiting for your call. Click to cancel" : hasClaude ? "Start listening" : "Start transcript only")

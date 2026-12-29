@@ -38,6 +38,8 @@ struct Screen: Identifiable {
         // 1. Before a call
         Screen("1-before-call-ready", 620, 720) { pre(PreCall(apps: Samples.apps, account: Samples.account), CallSetup(appID: "chrome", userName: "Dana")) },
         Screen("1-before-call-detected", 620, 780) { pre(PreCall(apps: Samples.apps, automaticApp: .init(id: "chrome", reason: .microphone), account: Samples.account), CallSetup( userName: "Dana", participants: "Maya, Tom", background: Samples.backgroundEnglish)) },
+        Screen("1-before-call-notices", 620, 780) { notices() },
+        Screen("1-before-call-notices-narrow", 340, 780) { notices() },
         Screen("1-before-call-hebrew", 620, 740) { pre(PreCall(apps: Samples.apps, account: Samples.account, hebrewModelReady: false), CallSetup(appID: "chrome", language: .hebrew, userName: "דנה", participants: "מאיה, תומר", background: Samples.backgroundHebrew)) },
         Screen("1-before-call-language-set", 620, 720) { pre(PreCall(apps: Samples.apps, account: Samples.account), CallSetup(appID: "chrome", language: .hebrew, userName: "Dana")) },
         Screen("1-before-call-waiting", 360, 720) { pre(PreCall(apps: Samples.apps, account: Samples.account, isWaiting: true), CallSetup(userName: "Dana")) },
@@ -231,6 +233,14 @@ struct Screen: Identifiable {
         return actions
     }()
     static let reportActions = CallReportActions(copy: {}, email: {}, shared: { "" }, exportMarkdown: {}, retry: {}, delete: {}, rename: { _ in }, fix: { _ in })
+
+    /// Below the form: an update, and the line about screenshots, which is there only while windows are hidden.
+    private static func notices() -> some View {
+        pre(PreCall(apps: Samples.apps, account: Samples.account), CallSetup(userName: "Dana"))
+            .environment(\.updateOnStart, UpdateOnStart(version: "0.7") {})
+            .environment(\.explainsScreenPrivacy, true)
+            .onAppear { ScreenPrivacy.shared.start() }
+    }
 
     private static func pre(_ model: PreCall, _ setup: CallSetup) -> PreCallDemo { PreCallDemo(model: model, setup: setup) }
 
