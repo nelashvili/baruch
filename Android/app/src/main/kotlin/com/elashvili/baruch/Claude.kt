@@ -39,7 +39,7 @@ class ReadTool(val name: String, val description: String, val schema: JSONObject
  * Sends the shared code's requests to the Claude API with the user's own key, on the models the Mac app uses. Nothing of a
  * request or an answer is ever logged.
  */
-class Claude(private val key: () -> String?, private val spending: Spending, private val tools: () -> List<ReadTool>) {
+class Claude(private val key: () -> String?, private val spending: Spending, private val picked: () -> String, private val tools: () -> List<ReadTool>) {
     private class Run { @Volatile var isCancelled = false; @Volatile var stream: AutoCloseable? = null }
     /** What went wrong, for the shared code: "key", "limit" or a sentence. */
     class Refused(val why: String, val code: UsageCode? = null) : Exception()
@@ -111,7 +111,7 @@ class Claude(private val key: () -> String?, private val spending: Spending, pri
             "side", "sideWeb" -> tools().filter { it.name in allowed } + EarlierCalls.tool(ask.getString("prompt"))
             else -> emptyList()
         }
-        val model = when (ask.getString("model")) { "small" -> HAIKU; "matter" -> SONNET; else -> OPUS }
+        val model = model(ask.getString("model"), picked())
         val request = MessageCreateParams.builder().model(model).maxTokens(if (model == HAIKU) 16_000 else 32_000)  // Its thinking counts too.
             .system(ask.getString("instructions"))
         val output = BetaOutputConfig.builder().effort(BetaOutputConfig.Effort.of(ask.getString("effort")))
@@ -206,6 +206,14 @@ class Claude(private val key: () -> String?, private val spending: Spending, pri
     companion object {
         // As on the Mac: see ClaudeCLI.swift.
         const val OPUS = "claude-opus-5-6"; const val SONNET = "claude-sonnet-5-6"; const val HAIKU = "claude-haiku-5-5"
+        /** The first is the default. By what `Choices.model` remembers, so that a newer version takes the place of the old. */
+        val MODELS = listOf("Sonnet" to "sonnet", "Opus" to "opus", "Haiku" to "haiku")
+        /** `job` is one of PhoneAssistant.Ask.Model. What the user picked is only for the main work. */
+        fun model(job: String, picked: String) = when (job) {
+            "small" -> HAIKU
+            "matter" -> SONNET
+            else -> when (picked) { "opus" -> OPUS; "haiku" -> HAIKU; else -> SONNET }
+        }
         private const val MOST_TURNS = 10
         private const val MOST_READ = 40_000
 

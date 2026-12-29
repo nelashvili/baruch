@@ -58,6 +58,13 @@ public struct PhoneAssistant: Assistant {
     public var canLookUp: Bool { !setup.accountTools.isEmpty }
     public func lookUpTools(timeout: Duration) async throws -> ClaudeCLI.LookUp { ClaudeCLI.LookUp(mcpTools: setup.accountTools) }
 
+    private func model(for request: AssistantRequest) -> Ask.Model {
+        // As on the Mac, the side agent keeps its model whatever the user picks for the notes.
+        if case .sideAgent = request.tools { return .matter }
+        return request.isAboutCall ? .matter : request.isSmall ? .small : .main
+    }
+    public func modelName(for request: AssistantRequest) -> String? { model(for: request).rawValue }
+
     public func stream(_ request: AssistantRequest) -> AsyncThrowingStream<AssistantPart, any Error> {
         var allowed: [String] = []
         let tools: Ask.Tools
@@ -69,7 +76,7 @@ public struct PhoneAssistant: Assistant {
         }
         let ask = Ask(instructions: request.instructions, prompt: request.prompt, jpeg: request.jpeg?.base64EncodedString(), schema: request.jsonSchema,
                       effort: request.effort.rawValue, seconds: request.timeout / .seconds(1),
-                      model: request.isAboutCall ? .matter : request.isSmall ? .small : .main, tools: tools, allowed: allowed)
+                      model: model(for: request), tools: tools, allowed: allowed)
         return AsyncThrowingStream { continuation in
             let work = Task {
                 for await reply in send(ask) {

@@ -136,7 +136,9 @@ extension UsageValue: Encodable {
 
     private static func live(_ call: PhoneCall) -> Live {
         let notes = call.notes
-        let error = call.callID.flatMap { call.library.failures[$0] } ?? call.setupError ?? notes?.pause?.error ?? notes?.notesError
+        // Without Proactive mode nothing goes by itself, so nothing is paused either. And one of the lookups alone hides no other trouble.
+        let pause = call.settings.isProactive ? notes?.pause : nil
+        let error = call.callID.flatMap { call.library.failures[$0] } ?? call.setupError ?? (pause?.isOnlyLookups == true ? notes?.notesError : nil) ?? pause?.error ?? notes?.notesError
         return Live(
             id: call.callID, state: call.state, appName: call.appName, began: call.began?.timeIntervalSince1970, language: call.language,
             microphoneOnly: call.microphoneOnly, knowsMyVoice: call.knowsMyVoice, notes: notes?.notes ?? .init(), isUpdatingNotes: notes?.isUpdatingNotes ?? false,

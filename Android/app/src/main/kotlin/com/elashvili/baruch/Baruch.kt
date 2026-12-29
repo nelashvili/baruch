@@ -15,8 +15,8 @@ class Baruch(private val context: Context) {
     val secrets = Secrets(context)
     val spending = Spending(context.getSharedPreferences("spending", Context.MODE_PRIVATE))
     val accounts = Accounts(context, PastCalls(File(context.filesDir, "calls")) { nowId })
-    val claude = Claude({ secrets["claude"] }, spending) { accounts.tools() }
     val choices = Choices(context.getSharedPreferences("choices", Context.MODE_PRIVATE))
+    val claude = Claude({ secrets["claude"] }, spending, { choices.model }) { accounts.tools() }
     private val shared = SharedCall(claude)
     var inCall by mutableStateOf(InCall(choices.isProactive, choices.looksThingsUp, choices.searchesWeb)); private set
 
@@ -116,7 +116,7 @@ class Baruch(private val context: Context) {
 
     private fun settings(): JSONObject = JSONObject().put("userName", choices.userName).put("isProactive", choices.isProactive).put("looksThingsUp", choices.looksThingsUp)
         .put("searchesWeb", choices.searchesWeb).put("writesBriefing", choices.writesBriefing).put("tellsVoicesApart", choices.tellsVoicesApart)
-        .put("translatesWithAssistant", choices.translatesCalls)
+        .put("translatesWithAssistant", choices.translatesCalls).put("monthlyLimit", spending.limit)
         .put("hasKey", secrets["claude"] != null).put("accountTools", org.json.JSONArray(accounts.tools().map { it.name }))
 
     /** After any choice changed. */
@@ -129,8 +129,12 @@ class Baruch(private val context: Context) {
         if (new.looksThingsUp != inCall.looksThingsUp) Usage.changed(UsageSetting.LOOKS_THINGS_UP, new.looksThingsUp, duringCall = true)
         if (new.searchesWeb != inCall.searchesWeb) Usage.changed(UsageSetting.SEARCHES_WEB, new.searchesWeb, duringCall = true)
         inCall = new
-        shared.send("settings", "settings" to settings().put("isProactive", new.isProactive).put("looksThingsUp", new.looksThingsUp).put("searchesWeb", new.searchesWeb))
+        tellInCall()
     }
+    private fun tellInCall() = shared.send("settings", "settings" to settings().put("isProactive", inCall.isProactive).put("looksThingsUp", inCall.looksThingsUp).put("searchesWeb", inCall.searchesWeb))
+
+    /** A call that waits because the old limit was reached goes on at once. Its own switches stay. */
+    fun setLimit(dollars: Double) { spending.limit = dollars; tellInCall() }
 
     fun setKey(key: String?) {
         secrets["claude"] = key

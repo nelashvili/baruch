@@ -10,7 +10,7 @@ import Observation
 final class PhoneCall {
     struct Settings: Codable, Equatable {
         var userName = ""
-        /// Suggests answers by itself, and prepares a briefing.
+        /// Suggests answers, keeps a summary, looks things up and prepares a briefing by itself.
         var isProactive = true
         var looksThingsUp = true
         var searchesWeb = true
@@ -19,6 +19,8 @@ final class PhoneCall {
         /// Nobody else translates on the phone.
         var translatesWithAssistant = true
         var hasKey = false
+        /// In dollars. Kotlin holds to it; here it only matters that it changed.
+        var monthlyLimit: Double?
         /// Read-only tools of the accounts the user connected.
         var accountTools: [String] = []
     }
@@ -160,6 +162,7 @@ final class PhoneCall {
             Array(library.calls.lazy.filter { $0.id != callID }.compactMap(EarlierCall.init).prefix(EarlierCall.most))
         }
         let notes = CallNotes(assistant: assistant, configuration: configuration)
+        notes.isQuiet = !settings.isProactive
         (self.assistant, self.notes) = (notes.assistant, notes)  // What pauses the answers pauses the names and translations too.
         callTranslator.use(notes.assistant)
         translator.recheck()
@@ -198,10 +201,12 @@ final class PhoneCall {
             isBriefing = false
         }
         callTranslator.allow(settings.translatesWithAssistant)
-        if settings.hasKey != old.hasKey { notes?.assistant.startOver() }
+        if settings.hasKey != old.hasKey || settings.monthlyLimit != old.monthlyLimit { notes?.assistant.startOver() }
         if settings.hasKey != old.hasKey { callTranslator.use(settings.hasKey ? assistant : nil) }  // A new key is tried at once.
         translator.recheck()
         notes?.answersAutomatically = settings.isProactive
+        // The end of a call must not wake what it just ended.
+        if state == .listening || !settings.isProactive { notes?.isQuiet = !settings.isProactive }
         notes?.lookups.allowed = lookupKinds
         if state == .listening, notes == nil, settings.hasKey { startNotes() }
     }

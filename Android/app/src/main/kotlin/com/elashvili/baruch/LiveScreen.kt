@@ -97,7 +97,7 @@ enum class Tab(val label: String) { SUMMARY("Summary"), TRANSCRIPT("Transcript")
         else Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), Arrangement.spacedBy(12.dp)) {
             LiveHelp(live)
             if (live.briefing != null && live.answers.isEmpty()) Card { Column(Modifier.padding(16.dp), Arrangement.spacedBy(8.dp)) { SectionLabel("Before you start"); SelectionContainer { Summary(live.briefing) } } }
-            if (live.summary.isEmpty()) Note(if (baruch.hasKey) "The first summary comes after about a minute." else "Add a Claude key in Settings for notes and answers. The transcript is being saved.")
+            if (live.summary.isEmpty()) Note(if (baruch.hasKey && !baruch.inCall.isProactive) "Proactive mode is off. The notes come after the call." else if (baruch.hasKey) "The first summary comes after about a minute." else "Add a Claude key in Settings for notes and answers. The transcript is being saved.")
             else { SectionLabel("So far"); SelectionContainer { Summary(live.summary) } }
             if (live.decisions.isNotEmpty()) { SectionLabel("Decided"); Bullets(live.decisions) }
             Gap(16)

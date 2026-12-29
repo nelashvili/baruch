@@ -13,6 +13,8 @@ class Choices(private val saved: SharedPreferences) {
     /** Of the notes. Automatic is the one most of the call is in. */
     var language by text("language", "automatic")
     var isProactive by flag("proactiveMode", true)
+    /** One of Claude.MODELS. */
+    var model by text("model", "sonnet")
     var looksThingsUp by flag("looksThingsUp", true)
     var searchesWeb by flag("searchesWeb", true)
     var translatesCalls by flag("translatesWithAssistant", true)
