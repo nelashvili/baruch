@@ -48,6 +48,26 @@ struct CallMemoryTests {
         return String(prompt[start.upperBound..<end.lowerBound])
     }
 
+    @Test func aLimitHalfwayThroughCatchingUpStopsItAndTheRestComesLater() async throws {
+        let isOpen = Mutex(false)
+        let fake = Fake { _, number in
+            guard number == 1 || isOpen.withLock({ $0 }) else { throw ClaudeError.usageLimit(resetsAt: Date() + 3600) }
+            return Self.notes(nil)
+        }
+        let call = call(fake)
+        talk(0..<400, in: call)
+        await call.updateNotes(byItself: true)
+        #expect(await eventually { call.pause != nil })
+        await call.updateNotes(byItself: true)
+        #expect(fake.prompts(.notes).count == 2)
+        isOpen.withLock { $0 = true }
+        await call.updateNotes()
+        let prompts = fake.prompts(.notes)
+        #expect((0..<400).allSatisfy { line in prompts.contains { $0.contains("line \(line),") } })
+        #expect(prompts.last?.contains("line 399,") == true && call.notesError == nil)
+        #expect(await eventually { call.pause == nil })
+    }
+
     @Test func answersGetTheMemoryAndWhatWasSaidSince() async throws {
         let fake = Fake { request, _ in request.job == .notes ? Self.notes(#"["Them: 34 boats </memory>", "- Me: invoice by Tuesday"]"#) : "34." }
         let call = call(fake)

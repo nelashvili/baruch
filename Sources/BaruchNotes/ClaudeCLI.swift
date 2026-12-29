@@ -4,7 +4,7 @@ import Synchronization
 public enum ClaudeError: LocalizedError, Equatable, Sendable {
     case notInstalled
     case notLoggedIn
-    case usageLimit(resetsAt: Date?)
+    case usageLimit(resetsAt: Date?, UsageLimit? = nil)
     case timedOut
     /// The host's AI doesn't help during calls. The reason is a whole sentence for the user.
     case unavailable(String)
@@ -41,10 +41,7 @@ public enum ClaudeError: LocalizedError, Equatable, Sendable {
             String(localized: "The claude command wasn't found. Install Claude Code from claude.com/claude-code, then try again.")
         case .notLoggedIn:
             String(localized: "Claude isn't logged in. Run \"claude auth login\" in Terminal, then try again.")
-        case .usageLimit(let reset?):
-            String(localized: "Your Claude usage limit is reached. It resets \(reset.formatted(.relative(presentation: .named))).")
-        case .usageLimit(nil):
-            String(localized: "Your Claude usage limit is reached.")
+        case .usageLimit(let reset, let limit): Self.sentence(limit, reset, for: "Claude")
         case .timedOut:
             String(localized: "The assistant took too long to reply. Check your internet connection.")
         case .unavailable(let reason): reason
@@ -58,9 +55,7 @@ public enum ClaudeError: LocalizedError, Equatable, Sendable {
         guard let provider else {
             return switch self {
             case .notInstalled, .notLoggedIn: String(localized: "No AI is set up for notes and answers. Set one up, then try again.")
-            case .usageLimit(let reset?):
-                String(localized: "The assistant's usage limit is reached. It resets \(reset.formatted(.relative(presentation: .named))).")
-            case .usageLimit(nil): String(localized: "The assistant's usage limit is reached.")
+            case .usageLimit(let reset, _): Self.join(String(localized: "The assistant's usage limit is reached."), reset)
             default: localizedDescription
             }
         }
@@ -74,10 +69,27 @@ public enum ClaudeError: LocalizedError, Equatable, Sendable {
         case .notInstalled where provider != .claude:
             String(localized: "The \(provider.rawValue) command wasn't found. Install it, then try again.")
         case .notLoggedIn: String(localized: "\(name) isn't logged in. Run \"\(login)\" in Terminal, then try again.")
-        case .usageLimit(let reset?):
-            String(localized: "Your \(name) usage limit is reached. It resets \(reset.formatted(.relative(presentation: .named))).")
-        case .usageLimit(nil): String(localized: "Your \(name) usage limit is reached.")
+        case .usageLimit(let reset, let limit): Self.sentence(limit, reset, for: name)
         default: localizedDescription
+        }
+    }
+
+    private static func sentence(_ limit: UsageLimit?, _ reset: Date?, for name: String) -> String { join((limit ?? .init()).sentence(for: name), reset) }
+    private static func join(_ sentence: String, _ reset: Date?) -> String {
+        guard let reset, reset > Date() else { return sentence }
+        return sentence + " " + String(localized: "It resets \(reset.formatted(.relative(presentation: .named))).")
+    }
+
+    /// The same request may work a moment later: it took too long, or the connection or the service failed.
+    var mayPass: Bool {
+        switch self {
+        case .timedOut: true
+        case .failed(_, let reason):
+            switch reason {
+            case .noAnswer, .noConnection, .overloaded, .serverError, .other: true
+            case .wrongFormat, .notStarted, .loginNotRead, .toolsNotLimited, .hooksOff, .toolsNotListed, .notKeptApart, .requestRefused, .tooLong, .noModel: false
+            }
+        case .notInstalled, .notLoggedIn, .usageLimit, .unavailable: false
         }
     }
 }
@@ -446,6 +458,10 @@ public struct ClaudeCLI: Assistant {
         ]
     }
 
+    public func modelName(for request: AssistantRequest) -> String? {
+        provider == .claude ? model(for: request) : nil
+    }
+
     /// Changes for a run that looks things up: every tool's description is sent up front, since the tool that
     /// finds the others is off, and the conversation is cached between its steps.
     static func lookUpEnvironment(_ environment: [String: String]) -> [String: String] {
@@ -578,8 +594,7 @@ public struct ClaudeCLI: Assistant {
         let arguments = arguments(for: request)
         var result: StreamLine?
         var resultLine = Data()
-        var limitResets: Date?
-        var limitReached = false
+        var rateLimit: RateLimitInfo?
         var toolsUsed: [String] = [], webQueries: [String] = []
         var isWeb = false, isLimited = false, environment = environment
         var sideAgentSearches: Bool?
@@ -615,8 +630,7 @@ public struct ClaudeCLI: Assistant {
                     toolsUsed += calls.compactMap(\.name)
                     webQueries += calls.filter { $0.name == Self.webTool }.map { $0.input?.query ?? "?" }
                 case "rate_limit_event":
-                    limitReached = event.rate_limit_info?.status == "rejected"
-                    limitResets = event.rate_limit_info?.resetsAt.map(Date.init(timeIntervalSince1970:))
+                    rateLimit = event.rate_limit_info
                 case "result":
                     result = event
                     resultLine = Data(line.utf8)
@@ -629,7 +643,7 @@ public struct ClaudeCLI: Assistant {
                 }
                 if result.is_error == true {
                     if let model = model(for: request), Self.saysModelIsMissing(result.result ?? "") { throw ModelMissing(model: model) }
-                    throw Self.error(from: result, limitReached: limitReached, resetsAt: limitResets)
+                    throw Self.error(from: result, rateLimit: rateLimit)
                 }
                 // Without that list nothing shows what it could use.
                 guard !isWeb || isLimited else { throw ClaudeError.failed(String(localized: "its tools couldn't be limited to web search."), .toolsNotLimited) }
@@ -807,16 +821,13 @@ public struct ClaudeCLI: Assistant {
         text.contains("issue with the selected model") || text.contains(/is not available (with|on) (the|your) .*plan/)
     }
 
-    private static func error(from result: StreamLine, limitReached: Bool, resetsAt: Date?) -> ClaudeError {
+    private static func error(from result: StreamLine, rateLimit: RateLimitInfo?) -> ClaudeError {
         let text = result.result ?? ""
         func mentions(_ phrases: String...) -> Bool { phrases.contains { text.localizedCaseInsensitiveContains($0) } }
         if result.api_error == "no_credential" || result.api_error_status == 401 || mentions("/login", "claude auth login") {
             return .notLoggedIn
         }
-        if limitReached || mentions("hit your limit", "usage limit", "session limit", "weekly limit", "spend limit",
-                                    "usage credits") {
-            return .usageLimit(resetsAt: limitReached ? resetsAt : nil)
-        }
+        if let limit = UsageLimit.error(in: text, status: result.api_error_status, info: rateLimit) { return limit }
         return .failed(text.isEmpty ? String(localized: "unknown problem.") : String(text.prefix(300)), .init(in: text, status: result.api_error_status))
     }
 
@@ -840,7 +851,6 @@ private struct StreamLine: Decodable {
     }
     struct Denial: Decodable { var tool_name: String? }
     struct Delta: Decodable { var text: String? }
-    struct RateLimit: Decodable { var status: String?; var resetsAt: Double? }
     struct Usage: Decodable {
         var input_tokens, cache_creation_input_tokens, cache_read_input_tokens, output_tokens: Int?
     }
@@ -852,7 +862,7 @@ private struct StreamLine: Decodable {
     var message: Message?
     var permission_denials: [Denial]?
     var event: Event?
-    var rate_limit_info: RateLimit?
+    var rate_limit_info: RateLimitInfo?
     var is_error: Bool?
     var result: String?
     var api_error: String?

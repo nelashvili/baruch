@@ -30,6 +30,17 @@ With Copilot, if your plan doesn't offer GPT-6 Luna, as on Copilot Free, `auto` 
 
 To test with a sample transcript, run `swift run notes-demo transcript.txt --provider codex`, `--provider agy` or `--provider copilot`. Codex answers appear when complete; the others stream answers as they arrive.
 
+### When the AI can't answer
+
+Baruch goes on transcribing, and leaves the AI alone instead of failing over and over:
+
+- **At a usage limit**, everything that Baruch asks by itself waits until the limit resets: answers, hints, notes, lookups, names and translation, which macOS takes over. If the AI doesn't say when that is, one request tries again after 1, 5, 15 and then every 30 minutes. A limit of one model holds up only what uses that model.
+- **After three failures in a row**, because the AI is too slow or can't be reached, the same waits, and one request tries again after 30 seconds, 1, 2 and then every 5 minutes until one works. If only the lookups with tools fail, only those wait.
+
+The banner says which limit it is, if the AI told, and what is paused. No line is lost, and the notes catch up afterwards. What you ask for yourself, such as an answer, **Look it up** or the notes, is tried anyway, and ends the pause if it works.
+
+The final notes are tried a second time by themselves if the first try took too long or didn't get through. A long call gets more time: from 4 up to 10 minutes. After that, **Retry** writes them from the saved transcript.
+
 ## Languages
 
 English and Hebrew, both transcribed on your Mac. Baruch recognizes which one is spoken, also when it changes during a call. The language you pick is what the notes are written in: with **Hebrew** or **English** always that one, and with **Automatic** the one most of the call is in. Suggested answers and questions are always in the language being spoken, since you say them aloud.
@@ -40,7 +51,7 @@ With **Claude Code** as your provider, Claude Haiku translates: each line and qu
 
 With other providers, with that setting off, and whenever Claude can't be reached, macOS translates, on your Mac and without the internet once it has the languages; if they are missing, the tab offers to download them. Idioms and jargon can come out wrong, so check the original before you rely on a detail. This was tried on macOS 27.2. Hebrew needs an engine that Apple added for apps in macOS 26.4; where macOS can't translate Hebrew, there is no Translation tab.
 
-Apple's built-in engine is the default. If your Mac has a Hebrew keyboard or Hebrew among its languages, Baruch asks at its first start whether you want a better Hebrew model. **Download Hebrew model** (1.6 GB) is all it takes: what runs the model comes with Baruch. Otherwise, or later, click **Improve Hebrew…** beside the language of a new call. It is there when you pick Hebrew, and with **Automatic** once a call had Hebrew in it.
+Apple's built-in engine is the default. If your Mac has a Hebrew keyboard or Hebrew among its languages, Baruch asks at its first start whether you want a better Hebrew model. **Download Hebrew model** (1.6 GB) is all it takes: what runs the model comes with Baruch. If the connection drops, it goes on where it stopped, also after you quit Baruch and start the download again. Otherwise, or later, click **Improve Hebrew…** beside the language of a new call. It is there when you pick Hebrew, and with **Automatic** once a call had Hebrew in it.
 
 Words wrong, on 20 recordings per language of people reading aloud ([FLEURS](https://huggingface.co/datasets/google/fleurs)). It's a small test, and real calls are harder:
 
@@ -198,7 +209,9 @@ Baruch tells its developer which features are used and what fails, on the Mac an
 | `notes_written` | The final notes are there | `seconds` it took, `retry`, and on the Mac `provider` |
 | `past_call_opened`, `search_used` | You open a saved call, or search | Nothing more |
 | `report_used` | You use a finished call | `action`: `copy`, `email`, `share`, `export`, `delete`, `retry`, `share_recording`, `export_recording`, `keep_recording`, `delete_recording` |
-| `error` | Something fails, once for each call | `area`, `code`, `goes_on` (whether you could carry on), and for the AI on the Mac `provider`. For an error of the system itself often also `system`, which part (`screen_capture`, `audio_video`, `speech`, `network`, `files`, `posix`, `status`), and its number, `system_code` |
+| `error` | Something fails, once for each call | `area`, `code`, `goes_on` (whether you could carry on), and for the AI on the Mac `provider`. For an error of the system itself often also `system`, which part (`screen_capture`, `audio_video`, `speech`, `network`, `files`, `posix`, `status`), and its number, `system_code`. For a `usage_limit`, once for each kind: which `limit` it was, the `limit_phrase` that showed it, whether Claude Code's own flag did too (`limit_flagged`), and whether it `knows_reset`, but not when |
+
+A `limit` is `five_hour`, `weekly`, `one_model`, `spending`, `other` (one that Baruch doesn't know) or `unknown` (it didn't say). A `limit_phrase` stands for known words, never for what was written: `spend_limit`, `budget`, `credit_balance`, `usage_credits`, `session_limit`, `weekly_limit`, `model_limit`, `hit_limit`, `usage_limit`, `rate_limit`, `quota`, `http_status` (only the number of the error) or `none`.
 
 How many is always one of `0`, `1_to_5`, `6_to_20` and `over_20`, except for `requests` and `tokens`. A `provider` is `claude`, `codex`, `agy` (Antigravity CLI) or `copilot`. A `step` is `shown`, `dismissed`, `started`, `finished`, `cancelled`, `failed`, `found` or `installed`.
 

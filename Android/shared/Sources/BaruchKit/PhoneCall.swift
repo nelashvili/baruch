@@ -160,18 +160,18 @@ final class PhoneCall {
             Array(library.calls.lazy.filter { $0.id != callID }.compactMap(EarlierCall.init).prefix(EarlierCall.most))
         }
         let notes = CallNotes(assistant: assistant, configuration: configuration)
-        (self.assistant, self.notes) = (assistant, notes)
-        callTranslator.use(assistant)
+        (self.assistant, self.notes) = (notes.assistant, notes)  // What pauses the answers pauses the names and translations too.
+        callTranslator.use(notes.assistant)
         translator.recheck()
         knownQuestions = []
         watchQuestions(of: notes)
         for line in lines where !heldBack.contains(line.id) { note(line) }
         notes.start()
-        if settings.writesBriefing, settings.looksThingsUp, settings.isProactive, assistant.canLookUp { brief(notes, using: assistant) }
+        if settings.writesBriefing, settings.looksThingsUp, settings.isProactive, assistant.canLookUp { brief(notes, using: notes.assistant) }
         // The first summary shouldn't take the whole interval.
         firstNotes = Task {
             try? await Task.sleep(for: .seconds(45))
-            if !Task.isCancelled { await notes.updateNotes() }
+            if !Task.isCancelled { await notes.updateNotes(byItself: true) }
         }
     }
 
@@ -198,6 +198,7 @@ final class PhoneCall {
             isBriefing = false
         }
         callTranslator.allow(settings.translatesWithAssistant)
+        if settings.hasKey != old.hasKey { notes?.assistant.startOver() }
         if settings.hasKey != old.hasKey { callTranslator.use(settings.hasKey ? assistant : nil) }  // A new key is tried at once.
         translator.recheck()
         notes?.answersAutomatically = settings.isProactive

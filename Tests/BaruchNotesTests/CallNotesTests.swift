@@ -352,13 +352,36 @@ struct CallNotesTests {
 
     @Test func finishesAndCanRetry() async throws {
         let good = FakeClaude.result(json: #"{"summary":"S","decisions":[],"actionItems":[{"task":"Send it","owner":"Dana","due":null},{"task":" ","owner":null,"due":null}]}"#)
-        let fake = try FakeClaude("if [ $n = 1 ]; then\n\(FakeClaude.failure("Overloaded"))\nfi\n\(good)")
+        let fake = try FakeClaude("if [ $n -le 2 ]; then\n\(FakeClaude.failure("Overloaded"))\nfi\n\(good)")
         let call = call(fake)
+        call.finalNotesWait = .zero
         call.add(line(.them, "words"))
         await #expect(throws: ClaudeError.failed("Overloaded", .overloaded)) { try await call.finish() }
+        #expect(fake.runs == 2)  // Once more by itself.
         let summary = try await call.finish()
         #expect(summary.actionItems == [ActionItem(task: "Send it", owner: "Dana", due: nil)])
         #expect(summary.decisions.isEmpty)
+    }
+
+    @Test(arguments: ["You've hit your session limit", "Please run /login"]) func whatWaitingWontFixIsNotTriedAgain(message: String) async throws {
+        let fake = try FakeClaude(FakeClaude.failure(message))
+        let call = call(fake)
+        call.add(line(.them, "words"))
+        await #expect(throws: ClaudeError.self) { try await call.finish() }
+        #expect(fake.runs == 1)
+    }
+
+    @Test func quittingEndsTheWaitForTheSecondTry() async throws {
+        let fake = try FakeClaude(FakeClaude.failure("Overloaded"))
+        let call = call(fake)
+        call.finalNotesWait = .seconds(60)
+        call.add(line(.them, "words"))
+        let run = Task { try await call.finish() }
+        #expect(await eventually { fake.runs == 1 })
+        try await Task.sleep(for: .milliseconds(300))
+        run.cancel()
+        await #expect(throws: CancellationError.self) { try await run.value }
+        #expect(fake.runs == 1)
     }
 
     @Test func silentCallNeedsNoClaude() async throws {

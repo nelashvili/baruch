@@ -82,5 +82,6 @@ public struct CountingAssistant: Assistant {
     public var lookups: Set<LookupKind> { assistant.lookups }
     public var translatesLines: Bool { assistant.translatesLines }
     public var canLookUp: Bool { assistant.canLookUp }
+    public func modelName(for request: AssistantRequest) -> String? { assistant.modelName(for: request) }
     public func lookUpTools(timeout: Duration) async throws -> ClaudeCLI.LookUp { try await assistant.lookUpTools(timeout: timeout) }
 }

@@ -580,7 +580,8 @@ public final class AppModel {
         if session.isMicrophoneMissing { problems.append(.noMicrophone) }
         if let problem = sessionProblem { problems.append(problem) }
         if let renameProblem, renameProblem.call == session.callID { problems.append(renameProblem.problem) }
-        if let error = session.notesError { problems.append(Problem(error, from: command)) }
+        if session.state == .listening, let pause = session.notes?.pause { problems.append(Problem(pause)) }
+        else if let error = session.notesError { problems.append(Problem(error, from: command)) }
         if let problem = library.problem { problems.append(.other(problem)) }
         let notes = session.notes
         var call = LiveCall(
@@ -977,7 +978,10 @@ public final class AppModel {
         hebrew.download = .running(0)
         let start = ContinuousClock.now
         Usage.tell(.hebrewDownload, [.step: .name(UsageStep.started)])
+        let earlier = download
         download = Task {
+            await earlier?.value  // One that was cancelled may still be writing to the same file.
+            guard !Task.isCancelled else { return }
             do {
                 try await HebrewModel.download { progress in
                     Task { @MainActor in if case .running = self.hebrew.download { self.hebrew.download = .running(progress) } }
@@ -1001,9 +1005,27 @@ extension Problem {
         self = switch error {
         case .notInstalled: .claudeNotInstalled
         case .notLoggedIn: .claudeNotLoggedIn
-        case .usageLimit(let resets): .usageLimit(resets: resets)
+        case .usageLimit(let resets, let limit): .usageLimit(resets: resets, limit.map(PlanLimit.init) ?? .unknown(nil))
         case .unavailable(let reason): .transcriptOnly(reason)
         default: .notesFailed(error.localizedDescription)
+        }
+    }
+
+    init(_ pause: AssistantPause) {
+        self = if case .usageLimit(let resets, let limit) = pause.error {
+            .usageLimit(resets: resets, limit.map(PlanLimit.init) ?? .unknown(nil))
+        } else { .paused(why: pause.error.localizedDescription, onlyLookups: pause.isOnlyLookups) }
+    }
+}
+
+extension PlanLimit {
+    init(_ limit: UsageLimit) {
+        self = switch limit.kind {
+        case .fiveHour: .fiveHour
+        case .weekly: .weekly
+        case .model: .model(limit.model ?? "")
+        case .spending: .spending
+        case .other, .unknown: .unknown(limit.message)
         }
     }
 }

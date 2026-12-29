@@ -129,7 +129,7 @@ public final class CallLookups {
     @ObservationIgnored var conversation: () -> Conversation? = { nil }
     @ObservationIgnored var onUsage: (ClaudeUsage) -> Void = { _ in }
 
-    @ObservationIgnored private let assistant: any Assistant
+    @ObservationIgnored private let assistant: PausingAssistant
     @ObservationIgnored private var run: (id: UUID, task: Task<Void, Never>, kind: LookupKind?)?
     /// Talk about a file isn't always a question, so it counts as a reason to look, but not on every line.
     @ObservationIgnored private var lastTouch: Date?
@@ -165,7 +165,7 @@ public final class CallLookups {
     /// The one being looked into.
     @ObservationIgnored private var currentMatter: MatterDecision.Topic?
 
-    init(assistant: any Assistant, allowed: Set<LookupKind>) {
+    init(assistant: PausingAssistant, allowed: Set<LookupKind>) {
         self.assistant = assistant
         choice = allowed.intersection(assistant.lookups)
     }
@@ -174,7 +174,7 @@ public final class CallLookups {
     func heard(_ line: TranscriptLine, language: NotesLanguage, userName: String, isLate: Bool = false) {
         guard !isQuiet else { return }
         followMatter(after: line)
-        guard !isLate, !isOver, !kinds.isEmpty, automaticCount < Self.maximum else { return }
+        guard !isLate, !isOver, !kinds.isEmpty, automaticCount < Self.maximum, !isPaused() else { return }
         if !LookupCue.isIn(line.text, language: language, userName: userName) {
             guard lastTouch.map({ Date().timeIntervalSince($0) >= touchInterval }) ?? true, files.isTouched(by: line.text) else { return }
             lastTouch = Date()
@@ -210,6 +210,10 @@ public final class CallLookups {
         }
     }
     var isBusy: Bool { run != nil }
+    /// Whether the small model that decides about lookups is left alone for now.
+    private func isPaused(aboutCall: Bool = false) -> Bool {
+        assistant.isPaused(AssistantRequest(instructions: "", prompt: "", isSmall: true, isAboutCall: aboutCall, job: aboutCall ? .topicCheck : .lookupChoice))
+    }
     /// For tests.
     var isFollowing: Bool { matterRun != nil }
 
@@ -266,7 +270,7 @@ public final class CallLookups {
         // With no new topic left to look into, a check can only bring more of an earlier one, so it needn't be asked as often.
         let interval = matters.count < Self.maximumTopics ? matterInterval : 4 * matterInterval
         guard matterRun == nil, lastMatterCheck.map({ Date().timeIntervalSince($0) >= interval }) ?? true,
-              unread.reduce(0, { $0 + $1.wordCount }) >= matterWords else { return }
+              unread.reduce(0, { $0 + $1.wordCount }) >= matterWords, !isPaused(aboutCall: true) else { return }
         lastMatterCheck = Date()
         follow { [weak self] in await self?.checkMatter() }
     }
@@ -340,6 +344,7 @@ public final class CallLookups {
         var lookup = Lookup(isRequested: false)
         (lookup.kind, lookup.query, lookup.isAboutCall) = (.accounts, topic.query, true)
         do {
+            guard !assistant.isPaused(AssistantRequest(instructions: "", prompt: "", tools: .sideAgent(.init(), searchesWeb: false), job: .topic)) else { throw AssistantPaused() }
             // Listed anew each time, as for the other lookups. On a busy Mac that alone can take ten seconds.
             let tools = try await assistant.lookUpTools(timeout: min(.seconds(25), try left(until: end)))
             try Task.checkCancellation()
@@ -369,6 +374,7 @@ public final class CallLookups {
             show(lookup)
         } catch {
             guard !Task.isCancelled else { return }
+            if error is AssistantPaused { return failedMatters.append(topic) }  // It wasn't tried.
             if !isRetry { failedMatters.append(topic) }
             lookup.state = .failed(error as? ClaudeError ?? .failed(error.localizedDescription))
             ended[lookup.id] = lookup
@@ -412,7 +418,7 @@ public final class CallLookups {
             }
             run?.kind = kind
             let excerpts = kind == .files ? files.excerpts(for: decision.query, length: CallFiles.lookupLength, fills: true) : []
-            let reply = try await fetch(kind, decision.query, excerpts, in: conversation, before: end)
+            let reply = try await fetch(kind, decision.query, excerpts, in: conversation, isByHand: lookup.isRequested, before: end)
             onUsage(reply.usage)
             try Task.checkCancellation()
             lookup.facts = kind == .files ? Lookup.facts(in: reply.text, from: excerpts) : Lookup.facts(in: reply.text)
@@ -420,7 +426,9 @@ public final class CallLookups {
             if lookup.state == .found { dealtWith = conversation.recent.last?.id }
             trace?(.ended(lookup, seconds: seconds(), reply))
         } catch {
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, !(error is AssistantPaused) else { return }
+            // Choosing where to look failed. That counts too, or it could fail all call long. Finding nothing to look up doesn't.
+            if !lookup.isRequested, lookup.kind == nil { automaticCount += 1 }
             lookup.state = .failed(error as? ClaudeError ?? .failed(error.localizedDescription))
             trace?(.ended(lookup, seconds: seconds(), nil))
         }
@@ -464,7 +472,7 @@ public final class CallLookups {
             prompt: Prompts.lookupPrompt(conversation, files: files.overview(talk: conversation.justSaid.map(\.text)),
                                          // Asked for again, it should come back, not be left out.
                                          earlier: isRequested ? [] : done.map(\.query), isRequested: isRequested),
-            timeout: min(.seconds(10), try left(until: end)), isSmall: true, job: .lookupChoice))
+            timeout: min(.seconds(10), try left(until: end)), isSmall: true, job: .lookupChoice, isByHand: isRequested))
         onUsage(reply.usage)
         // Asked for in words: Claude Code's own way to return JSON took a second turn, 7.7 seconds in place of 1.6.
         guard let json = HostAssistant.json(in: reply.text), let decision = try? JSONDecoder().decode(LookupDecision.self, from: json) else {
@@ -474,24 +482,25 @@ public final class CallLookups {
     }
 
     private func fetch(_ kind: LookupKind, _ query: String, _ excerpts: [CallFiles.Excerpt], in conversation: Conversation,
-                       before end: ContinuousClock.Instant) async throws -> AssistantReply {
+                       isByHand: Bool, before end: ContinuousClock.Instant) async throws -> AssistantReply {
         switch kind {
         case .files:
             return try await assistant.run(AssistantRequest(
                 instructions: Prompts.filesInstructions(conversation.language), prompt: Prompts.filesPrompt(query, excerpts),
-                timeout: try left(until: end), job: .lookup))
+                timeout: try left(until: end), job: .lookup, isByHand: isByHand))
         case .accounts:
+            guard !assistant.isPaused(AssistantRequest(instructions: "", prompt: "", tools: .accounts(.init()), job: .lookup, isByHand: isByHand)) else { throw AssistantPaused() }
             // Listed anew each time. A tool that appeared since the last time could be allowed by the user's own settings.
             let tools = try await assistant.lookUpTools(timeout: min(.seconds(10), try left(until: end)))
             try Task.checkCancellation()
             return try await assistant.run(AssistantRequest(
                 instructions: Prompts.accountsInstructions(conversation.language),
                 prompt: Prompts.accountsPrompt(query, now: Date(), userName: conversation.userName, participants: conversation.participants),
-                timeout: try left(until: end), tools: .accounts(tools), job: .lookup))
+                timeout: try left(until: end), tools: .accounts(tools), job: .lookup, isByHand: isByHand))
         case .web:
             return try await assistant.run(AssistantRequest(
                 instructions: Prompts.webInstructions(conversation.language), prompt: Prompts.webPrompt(query),
-                timeout: try left(until: end), tools: .web, job: .lookup))
+                timeout: try left(until: end), tools: .web, job: .lookup, isByHand: isByHand))
         }
     }
 

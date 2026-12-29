@@ -52,6 +52,7 @@ public struct UsageEvent: Equatable, Sendable {
         case seconds, isRetry = "retry"
         case action
         case area, code, goesOn = "goes_on", system, systemCode = "system_code"
+        case limit, limitPhrase = "limit_phrase", isLimitFlagged = "limit_flagged", knowsReset = "knows_reset"
     }
 
     package let name: Name
@@ -64,6 +65,19 @@ package enum UsageArea: String, UsageName {
     case start, sound, speech, hebrewDownload = "hebrew_download", files, saving, update
     // The AI, by what it was doing.
     case account, notes, liveNotes = "live_notes", answer, lookup, translation, names, briefing
+
+    init(_ job: RequestJob) {
+        self = switch job {
+        case .notes: .liveNotes
+        case .finalNotes: .notes
+        case .names: .names
+        case .briefing: .briefing
+        case .translation: .translation
+        case .answer, .hints: .answer
+        case .lookupChoice, .topicCheck, .lookup, .topic: .lookup
+        case .other: .account
+        }
+    }
 }
 
 /// Every failure Baruch knows. The words shown for one can hold names, paths or what an AI wrote, so only this is ever reported.
@@ -126,21 +140,31 @@ enum UsageSystem: String, UsageName {
 
     /// `goesOn` is whether what the user was doing carried on. Giving something up is not a failure.
     package static func problem(_ area: UsageArea, _ error: any Error, goesOn: Bool = true) {
-        if error is CancellationError || (error as? URLError)?.code == .cancelled { return }
+        if error is CancellationError || error is AssistantPaused || (error as? URLError)?.code == .cancelled { return }
+        if case ClaudeError.usageLimit(let reset, let limit) = error { return usageLimit(area, limit ?? .init(), knowsReset: reset != nil, goesOn: goesOn) }
         if let coded = error as? any UsageCoded { return problem(area, coded.usageCode, goesOn: goesOn) }
         let error = error as NSError
         guard let system = UsageSystem(domain: error.domain) else { return problem(area, .other, goesOn: goesOn) }
         problem(area, .system, goesOn: goesOn, more: [.system: .name(system), .systemCode: .number(error.code)])
     }
 
-    package static func problem(_ area: UsageArea, _ code: UsageCode, goesOn: Bool = true, more: [UsageEvent.Key: UsageValue] = [:]) {
-        guard told.insert([area.rawValue, code.rawValue, more[.systemCode].map { "\($0.kind)" } ?? ""]).inserted else { return }
+    /// Which one and what gave it away, so that a failure taken for a limit can be told from a real one. Never the words or the time.
+    /// The same limit is met by everything that asks, so it is told once for each call and not for each area.
+    private static func usageLimit(_ area: UsageArea, _ limit: UsageLimit, knowsReset: Bool, goesOn: Bool) {
+        problem(area, .usageLimit, goesOn: goesOn, once: [UsageCode.usageLimit.rawValue, limit.kind.rawValue], more: [.limit: .name(limit.kind), .limitPhrase: .name(limit.phrase), .isLimitFlagged: .flag(limit.isFlagged), .knowsReset: .flag(knowsReset)])
+    }
+
+    package static func problem(_ area: UsageArea, _ code: UsageCode, goesOn: Bool = true, once: [String]? = nil, more: [UsageEvent.Key: UsageValue] = [:]) {
+        guard told.insert(once ?? [area.rawValue, code.rawValue, more[.systemCode].map { "\($0.kind)" } ?? ""]).inserted else { return }
         var values = more
         (values[.area], values[.code], values[.goesOn]) = (.name(area), .name(code), .flag(goesOn))
         if [.account, .notes, .liveNotes, .answer, .lookup, .translation, .names, .briefing].contains(area) { values[.provider] = provider }
         tell(.error, values)
     }
 }
+
+extension UsageLimit.Kind: UsageName {}
+extension UsageLimit.Phrase: UsageName {}
 
 extension ClaudeError: UsageCoded {
     package var usageCode: UsageCode {

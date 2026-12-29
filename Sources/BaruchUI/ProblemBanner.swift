@@ -55,9 +55,10 @@ public struct ProblemBanner: View {
                     Text("Or go on without it: the microphone alone hears you and the people in this room.")
                         .font(.system(size: 12)).foregroundStyle(Theme.body).fixedSize(horizontal: false, vertical: true)
                 }
-                if !compact && (fix != nil || onMicrophoneOnly != nil) || settings != nil {
+                if !compact && (fix != nil || onMicrophoneOnly != nil) || settings != nil || pointsToModels {
                     HStack(spacing: 8) {
                         if let settings { Button("Open Settings", action: settings).buttonStyle(PillButtonStyle()) }
+                        if pointsToModels { SettingsLink { Text("Open Settings") }.buttonStyle(PillButtonStyle()) }
                         if let fix { Button(fix) { onFix(problem) }.buttonStyle(PillButtonStyle()) }
                         if let onMicrophoneOnly { Button("Start with the microphone only", action: onMicrophoneOnly).buttonStyle(PillButtonStyle()) }
                     }
@@ -83,17 +84,24 @@ public struct ProblemBanner: View {
         }
     }
 
+    /// Settings has the model that Claude writes with.
+    private var pointsToModels: Bool {
+        guard provider == .claude, !isHosts, case .usageLimit(_, let limit) = problem else { return false }
+        return limit != .spending
+    }
+
     private var shape: RoundedRectangle { .init(cornerRadius: compact ? Theme.innerRadius : Theme.cardRadius, style: .continuous) }
     private var foreground: Color { isWarning ? Theme.amberText : Theme.redText }
     private var isWarning: Bool {
         switch problem {
-        case .usageLimit, .transcriptOnly, .noSound, .noMicrophone: true
+        case .usageLimit, .paused, .transcriptOnly, .noSound, .noMicrophone: true
         default: false
         }
     }
     private var icon: String {
         switch problem {
         case .usageLimit: "clock.badge.exclamationmark"
+        case .paused: "pause.circle.fill"
         case .transcriptOnly: "text.alignleft"
         case .noSound: "speaker.slash.fill"
         case .noMicrophone: "mic.slash.fill"
@@ -108,7 +116,13 @@ public struct ProblemBanner: View {
         case .claudeNotInstalled where provider == .host, .claudeNotLoggedIn where provider == .host: String(localized: "\(provider.label) isn't set up")
         case .claudeNotInstalled: String(localized: "\(provider.label) isn't installed")
         case .claudeNotLoggedIn: String(localized: "\(provider.label) isn't logged in")
+        case .usageLimit(_, .fiveHour): String(localized: "\(aiName)'s five-hour limit is reached")
+        case .usageLimit(_, .weekly): String(localized: "\(aiName)'s weekly limit is reached")
+        case .usageLimit(_, .model(let model)): String(localized: "\(aiName)'s limit for \(model) is reached")
+        case .usageLimit(_, .spending): String(localized: "\(aiName)'s spending limit is reached")
         case .usageLimit: String(localized: "Assistant usage limit reached")
+        case .paused(_, onlyLookups: true): String(localized: "Lookups are paused")
+        case .paused: String(localized: "Answers and notes are paused")
         case .transcriptOnly: String(localized: "Only a transcript during the call")
         case .noSound(let app): String(localized: "No sound from \(app) yet")
         case .noMicrophone: String(localized: "No microphone")
@@ -151,16 +165,44 @@ public struct ProblemBanner: View {
         case .claudeNotLoggedIn:
             return compact ? String(localized: "Still transcribing. For notes, run “claude auth login” in Terminal.")
                 : String(localized: "You can still get a transcript. For notes and answers, paste this in Terminal and log in:")
-        case .usageLimit(let resets?):
-            let time = resets.formatted(date: .omitted, time: .shortened)
-            return callEnded ? String(localized: "The notes can be written after \(time).") : String(localized: "Still transcribing. Notes catch up after \(time).")
-        case .usageLimit(nil):
-            return callEnded ? String(localized: "The notes can be written when it resets.") : String(localized: "Still transcribing. Notes catch up when it resets.")
+        case .usageLimit(let resets, let limit):
+            return [says(limit), waits(until: resets, limit), pointsToModels ? models(limit) : nil].compactMap { $0 }.joined(separator: " ")
+        case .paused(let why, onlyLookups: true):
+            return String(localized: "\(why) Nothing is looked up by itself until it works again, which \(name) tries less and less often. “Look it up” still tries at once.")
+        case .paused(let why, _):
+            return String(localized: "Still transcribing. \(why) \(name) tries again by itself, less and less often, and the notes catch up once it works. What you ask for is tried at once.")
         case .transcriptOnly(let reason): return reason
         case .noSound: return String(localized: "If someone is talking, check that the call or its browser tab isn't muted.")
         case .noMicrophone: return String(localized: "Connect one, and \(name) goes on listening.")
         case .notesFailed(let text), .failure(_, let text), .other(let text): return text
         }
+    }
+
+    /// The plan is Claude's, not the command's.
+    private var aiName: String { provider == .claude ? "Claude" : provider.label }
+
+    /// Claude's own words, when nothing better is known.
+    private func says(_ limit: PlanLimit) -> String? {
+        guard case .unknown(let words?) = limit else { return nil }
+        return String(localized: "\(aiName) says: “\(words)”.")
+    }
+
+    private func waits(until resets: Date?, _ limit: PlanLimit) -> String {
+        guard let resets, resets > Date() else {
+            return callEnded ? String(localized: "The notes can be written when it resets.")
+                : String(localized: "Still transcribing. Answers, notes and lookups are paused and tried again now and then, and the notes catch up. What you ask for is still tried.")
+        }
+        // A weekly limit may take days.
+        let time = resets.formatted(date: Calendar.current.isDateInToday(resets) ? .omitted : .abbreviated, time: .shortened)
+        if callEnded { return String(localized: "The notes can be written after \(time).") }
+        if case .model(let model) = limit { return String(localized: "Still transcribing. What needs \(model) is paused until \(time), and the notes catch up then. What you ask for is still tried.") }
+        return String(localized: "Still transcribing. Answers, notes and lookups are paused until \(time), and the notes catch up then. What you ask for is still tried.")
+    }
+
+    /// The other limits hold for all models, so there a smaller one only helps from then on.
+    private func models(_ limit: PlanLimit) -> String {
+        if case .model = limit { return String(localized: "Another model may still work: choose one in Settings for the next call.") }
+        return String(localized: "A smaller model, chosen in Settings, uses less of your plan.")
     }
 
     private var command: String? {
@@ -181,7 +223,7 @@ public struct ProblemBanner: View {
         switch problem {
         case .microphonePermission, .screenRecordingPermission: "Open System Settings"
         case .claudeNotInstalled, .claudeNotLoggedIn: "Check again"
-        case .usageLimit, .transcriptOnly, .noSound, .noMicrophone, .notesFailed, .failure, .other: nil
+        case .usageLimit, .paused, .transcriptOnly, .noSound, .noMicrophone, .notesFailed, .failure, .other: nil
         }
     }
 }

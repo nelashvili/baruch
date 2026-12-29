@@ -59,8 +59,8 @@ struct ClaudeCLITests {
 
     @Test(arguments: [
         ("Not logged in · Please run /login", ClaudeError.notLoggedIn),
-        ("You've hit your limit · resets 3pm", .usageLimit(resetsAt: nil)),
-        ("You've hit your weekly limit", .usageLimit(resetsAt: nil)),
+        ("You've hit your limit · resets 3pm", .usageLimit(resetsAt: nil, .init(phrase: .hitLimit, message: "You've hit your limit · resets 3pm"))),
+        ("You've hit your weekly limit", .usageLimit(resetsAt: nil, .init(kind: .weekly, phrase: .weeklyLimit, message: "You've hit your weekly limit"))),
         ("Overloaded", .failed("Overloaded", .overloaded)),
         ("API Error: Connection error.", .failed("API Error: Connection error.", .noConnection)),
     ])
@@ -72,7 +72,7 @@ struct ClaudeCLITests {
     @Test func saysWhenTheLimitResets() async throws {
         let limit = #"{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1797735000}}"#
         let fake = try FakeClaude(FakeClaude.say(limit) + "\n" + FakeClaude.failure("API Error"))
-        await #expect(throws: ClaudeError.usageLimit(resetsAt: Date(timeIntervalSince1970: 1_797_735_000))) {
+        await #expect(throws: ClaudeError.usageLimit(resetsAt: Date(timeIntervalSince1970: 1_797_735_000), .init(isFlagged: true, message: "API Error"))) {
             try await fake.cli.run(request)
         }
     }

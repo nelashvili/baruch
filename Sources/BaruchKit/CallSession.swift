@@ -611,8 +611,8 @@ public final class CallSession {
                 call.isQuiet = !answersAutomatically
                 // Stopped while this was getting ready: the last words are still to come, and nothing is looked up for them.
                 if state != .listening { call.lookups.stop() }
-                self.assistant = assistant
-                callTranslator.use(assistant)
+                self.assistant = call.assistant  // What pauses the answers pauses the names and translations too.
+                callTranslator.use(call.assistant)
                 let recheck = translator.recheck()
                 Task {
                     await recheck.value
@@ -624,7 +624,7 @@ public final class CallSession {
                 watchQuestions(of: call)
                 for line in lines where line.isFinal && !heldBack.contains(line.id) { note(line) }
                 call.start()
-                if wantsBriefing, assistant.canLookUp { startBriefing(using: assistant, for: call, language: language) }
+                if wantsBriefing, assistant.canLookUp { startBriefing(using: call.assistant, for: call, language: language) }
                 // The first summary shouldn't take the whole interval.
                 try await Task.sleep(for: .seconds(45))
                 await call.updateNotes(byItself: true)

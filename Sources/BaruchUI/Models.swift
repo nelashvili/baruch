@@ -107,7 +107,9 @@ public enum Problem: Hashable, Sendable {
     case claudeNotInstalled
     case claudeNotLoggedIn
     /// Transcription carries on; notes and answers wait.
-    case usageLimit(resets: Date?)
+    case usageLimit(resets: Date?, PlanLimit = .unknown(nil))
+    /// The AI kept failing, so what nobody asked for waits and is tried again now and then. Why, as a sentence.
+    case paused(why: String, onlyLookups: Bool)
     /// The AI doesn't help during calls, so there is only a transcript until the call ends. Why, as a sentence.
     case transcriptOnly(String)
     /// The meeting app has been silent since the call began, which usually means it's muted there.
@@ -118,6 +120,15 @@ public enum Problem: Hashable, Sendable {
     case notesFailed(String)
     case failure(title: String, detail: String)
     case other(String)
+}
+
+/// Which limit of the AI's plan is reached.
+public enum PlanLimit: Hashable, Sendable {
+    case fiveHour, weekly, spending
+    /// Of this model only.
+    case model(String)
+    /// What the AI's program said about it, if anything.
+    case unknown(String?)
 }
 
 public enum ClaudeAccount: Equatable, Sendable {

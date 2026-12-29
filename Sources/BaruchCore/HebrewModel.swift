@@ -18,19 +18,21 @@ public enum HebrewModel {
     public static var isReady: Bool { isDownloaded && hasWhisper }
 
     public static func download(progress: @escaping @Sendable (Double) -> Void) async throws {
-        let delegate = ProgressDelegate(progress)
-        let (temporary, response) = try await URLSession.shared.download(from: source, delegate: delegate)
-        defer { try? FileManager.default.removeItem(at: temporary) }
-        guard (response as? HTTPURLResponse)?.statusCode == 200 else {
-            throw TranscriberError(.modelNotDownloaded, String(localized: "The Hebrew model could not be downloaded."))
-        }
-        guard try checksum(of: temporary) == sha256 else {
-            throw TranscriberError(.modelDamaged, String(localized: "The downloaded Hebrew model is damaged. Please try again."))
-        }
         let fileURL = fileURL
         try FileManager.default.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? FileManager.default.removeItem(at: fileURL)
-        try FileManager.default.moveItem(at: temporary, to: fileURL)
+        try await fetch(.init(source: source, partial: fileURL.appendingPathExtension("part")), to: fileURL, sha256: sha256, progress: progress)
+    }
+
+    static func fetch(_ download: ResumingDownload, to file: URL, sha256: String, progress: @escaping @Sendable (Double) -> Void) async throws {
+        do { try await download.run(progress: progress) } catch is ResumingDownload.Refused {
+            throw TranscriberError(.modelNotDownloaded, String(localized: "The Hebrew model could not be downloaded."))
+        }
+        guard try checksum(of: download.partial) == sha256 else {
+            try? FileManager.default.removeItem(at: download.partial)  // Going on from it would never help.
+            throw TranscriberError(.modelDamaged, String(localized: "The downloaded Hebrew model is damaged. Please try again."))
+        }
+        try? FileManager.default.removeItem(at: file)
+        try FileManager.default.moveItem(at: download.partial, to: file)
     }
 
     /// Runs the model once and lets it go. macOS prepares it for the graphics chip on its first start, which takes some ten
@@ -46,16 +48,5 @@ public enum HebrewModel {
         var hash = SHA256()
         while let data = try file.read(upToCount: 8 << 20), !data.isEmpty { hash.update(data: data) }
         return hash.finalize().map { String(format: "%02x", $0) }.joined()
-    }
-}
-
-private final class ProgressDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
-    private let report: @Sendable (Double) -> Void
-    private var observation: NSKeyValueObservation?
-    init(_ report: @escaping @Sendable (Double) -> Void) { self.report = report }
-    func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) {
-        observation = task.progress.observe(\.fractionCompleted) { [report] progress, _ in
-            report(progress.fractionCompleted)
-        }
     }
 }

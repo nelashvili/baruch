@@ -128,7 +128,7 @@ struct AgyTests {
 
         let quotaFake = try FakeClaude("echo '{\"event\":\"result\",\"result\":{\"status\":\"ERROR\",\"error\":\"RESOURCE_EXHAUSTED quota\"}}'; exit 1")
         let quotaCLI = ClaudeCLI(executable: quotaFake.folder.appending(path: "claude"), provider: .agy)
-        await #expect(throws: ClaudeError.usageLimit(resetsAt: nil)) {
+        await #expect(throws: ClaudeError.usageLimit(resetsAt: nil, .init(phrase: .quota, message: "RESOURCE_EXHAUSTED quota"))) {
             try await quotaCLI.run(.init(instructions: "Answer", prompt: "Hi"))
         }
 

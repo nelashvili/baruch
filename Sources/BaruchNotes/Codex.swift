@@ -116,7 +116,7 @@ extension ClaudeCLI {
                     if let model, lower.contains("model is not supported") || lower.contains("model does not exist") || lower.contains("do not have access to the model") { throw ModelMissing(model: model) }
                     if lower.contains("not logged in") || lower.contains("401") || lower.contains("codex login") { throw ClaudeError.notLoggedIn }
                     if lower.contains("usage limit") || lower.contains("rate limit") || lower.contains("429") {
-                        throw ClaudeError.usageLimit(resetsAt: nil)
+                        throw ClaudeError.usageLimit(resetsAt: nil, .inWords(detail))
                     }
                     throw ClaudeError.failed(detail.isEmpty ? String(localized: "Codex returned no answer (code \(code)).") : String(detail.prefix(300)), .init(in: detail, otherwise: .noAnswer))
                 }

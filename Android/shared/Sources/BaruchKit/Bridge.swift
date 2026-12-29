@@ -136,7 +136,7 @@ extension UsageValue: Encodable {
 
     private static func live(_ call: PhoneCall) -> Live {
         let notes = call.notes
-        let error = call.callID.flatMap { call.library.failures[$0] } ?? call.setupError ?? notes?.notesError
+        let error = call.callID.flatMap { call.library.failures[$0] } ?? call.setupError ?? notes?.pause?.error ?? notes?.notesError
         return Live(
             id: call.callID, state: call.state, appName: call.appName, began: call.began?.timeIntervalSince1970, language: call.language,
             microphoneOnly: call.microphoneOnly, knowsMyVoice: call.knowsMyVoice, notes: notes?.notes ?? .init(), isUpdatingNotes: notes?.isUpdatingNotes ?? false,

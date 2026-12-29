@@ -1,0 +1,158 @@
+import Foundation
+import Testing
+@testable import BaruchNotes
+
+/// When the AI is left alone, without waiting for any of it.
+struct PauseTests {
+    private let start = Date(timeIntervalSince1970: 1_000_000)
+    private let opus = RequestPauses.Key(model: "claude-opus-5-6"), haiku = RequestPauses.Key(model: "haiku"), mail = RequestPauses.Key(model: "claude-opus-5-6", usesTools: true)
+
+    /// Whether it was let through.
+    @discardableResult
+    private func ask(_ pauses: inout RequestPauses, _ key: RequestPauses.Key, _ outcome: RequestPauses.Outcome, at second: TimeInterval, job: RequestJob = .answer, isByHand: Bool = false) -> Bool {
+        guard let ticket = pauses.begin(key, job: job, isByHand: isByHand, now: start + second) else { return false }
+        pauses.end(ticket, outcome, now: start + second)
+        return true
+    }
+    private func failing(_ key: RequestPauses.Key, job: RequestJob = .answer) -> RequestPauses {
+        var pauses = RequestPauses()
+        for second in 0..<3 { ask(&pauses, key, .failed(.timedOut), at: Double(second), job: job) }
+        return pauses
+    }
+
+    @Test func threeInARowPauseEverything() {
+        var pauses = RequestPauses()
+        ask(&pauses, opus, .failed(.timedOut), at: 0)
+        ask(&pauses, opus, .failed(.timedOut), at: 1)
+        ask(&pauses, opus, .worked, at: 2)
+        ask(&pauses, opus, .failed(.timedOut), at: 3)
+        ask(&pauses, opus, .unknown, at: 4)  // Cancelled: neither.
+        ask(&pauses, opus, .failed(.failed("Overloaded")), at: 5)
+        #expect(pauses.pause == nil)
+        ask(&pauses, opus, .failed(.timedOut), at: 6)
+        #expect(pauses.pause?.error == .timedOut && pauses.pause?.until == start + 36)
+        #expect(pauses.isPaused(opus, now: start + 35) && pauses.isPaused(haiku, now: start + 35) && pauses.isPaused(mail, now: start + 35))
+    }
+
+    @Test func itTriesWithOneRequestLessAndLessOften() throws {
+        var pauses = failing(opus), now = 2.0
+        for wait in [30.0, 60, 120, 300, 300] {
+            #expect(!ask(&pauses, opus, .worked, at: now + wait - 1))
+            now += wait
+            let oneTicket = pauses.begin(opus, job: .answer, isByHand: false, now: start + now)
+            let one = try #require(oneTicket)
+            #expect(pauses.begin(haiku, job: .lookupChoice, isByHand: false, now: start + now) == nil)
+            pauses.end(one, .failed(.timedOut), now: start + now)
+        }
+        now += 300
+        let givenTicket = pauses.begin(opus, job: .answer, isByHand: false, now: start + now)
+        let given = try #require(givenTicket)
+        pauses.end(given, .unknown, now: start + now)  // The next one tries instead.
+        #expect(pauses.pause != nil)
+        #expect(ask(&pauses, opus, .worked, at: now))
+        #expect(pauses.pause == nil)
+        #expect(ask(&pauses, haiku, .worked, at: now))
+    }
+
+    @Test func aModelThatWorksGoesOn() {
+        var pauses = failing(opus)
+        ask(&pauses, haiku, .worked, at: 40)
+        #expect(!pauses.isPaused(haiku, now: start + 41) && pauses.pause?.isOnlyLookups == false)
+        ask(&pauses, opus, .failed(.timedOut), at: 42)
+        #expect(pauses.isPaused(opus, now: start + 43) && !pauses.isPaused(haiku, now: start + 43))
+    }
+
+    @Test func aSlowMailboxPausesOnlyLookups() {
+        let pauses = failing(mail, job: .lookup)
+        #expect(pauses.pause?.isOnlyLookups == true)
+        #expect(pauses.isPaused(mail, now: start + 5) && !pauses.isPaused(opus, now: start + 5))
+    }
+
+    @Test func whatTheUserAsksForIsTriedAndEndsIt() {
+        var pauses = failing(opus)
+        #expect(ask(&pauses, opus, .failed(.timedOut), at: 5, isByHand: true))
+        #expect(pauses.pause?.until == start + 32)  // No worse for it.
+        #expect(ask(&pauses, opus, .worked, at: 6, isByHand: true))
+        #expect(pauses.pause == nil)
+    }
+
+    @Test func aLimitPausesAtOnceUntilItResets() throws {
+        var pauses = RequestPauses()
+        let oldTicket = pauses.begin(haiku, job: .translation, isByHand: false, now: start)
+        let old = try #require(oldTicket)
+        ask(&pauses, opus, .failed(.usageLimit(resetsAt: start + 7200, .init(kind: .fiveHour))), at: 1)
+        pauses.end(old, .worked, now: start + 2)
+        #expect(pauses.pause?.isLimit == true && pauses.pause?.until == start + 7205)
+        #expect(pauses.isPaused(haiku, now: start + 7000))
+        #expect(ask(&pauses, haiku, .worked, at: 7206))
+        #expect(pauses.pause == nil)
+    }
+
+    @Test func aLimitWithoutAResetIsTriedNowAndThen() {
+        var pauses = RequestPauses(), now = 0.0
+        let limit = RequestPauses.Outcome.failed(.usageLimit(resetsAt: start - 5))  // Long gone, so it says nothing.
+        ask(&pauses, opus, limit, at: now)
+        for wait in [60.0, 300, 900, 1800, 1800] {
+            #expect(!ask(&pauses, opus, limit, at: now + wait - 1))
+            now += wait
+            #expect(ask(&pauses, opus, limit, at: now))
+        }
+    }
+
+    @Test func aLimitOfOneModelLeavesTheOthers() {
+        var pauses = RequestPauses()
+        ask(&pauses, opus, .failed(.usageLimit(resetsAt: start + 7200, .init(kind: .model, model: "Opus"))), at: 0)
+        #expect(pauses.isPaused(opus, now: start + 1) && pauses.isPaused(mail, now: start + 1) && !pauses.isPaused(haiku, now: start + 1))
+        #expect(!pauses.isPaused(.init(model: "sonnet"), now: start + 1))
+    }
+
+    // MARK: Which limit
+
+    private func read(_ text: String, status: Int? = 429, _ info: RateLimitInfo? = nil) -> UsageLimit? {
+        guard case .usageLimit(_, let limit)? = UsageLimit.error(in: text, status: status, info: info) else { return nil }
+        return limit
+    }
+
+    /// The messages in Claude Code's own error reference.
+    @Test(arguments: [
+        ("You've hit your session limit · resets 3:45pm", UsageLimit.Kind.fiveHour, UsageLimit.Phrase.sessionLimit),
+        ("You've hit your weekly limit · resets Mon 12:00am", .weekly, .weeklyLimit),
+        ("You've hit your Opus limit · resets 3:45pm", .model, .modelLimit),
+        ("You've hit your monthly spend limit · your session limit resets 3:45pm", .spending, .spendLimit),
+        ("You've hit your individual usage limit", .spending, .spendLimit),
+        ("You've hit your team's shared budget · ask your admin to raise it", .spending, .budget),
+        ("Credit balance is too low", .spending, .creditBalance),
+        ("Your organization is out of usage credits for Claude Code", .spending, .usageCredits),
+        ("You've hit your limit", .unknown, .hitLimit),
+    ]) func knowsTheWordsOfALimit(text: String, kind: UsageLimit.Kind, phrase: UsageLimit.Phrase) throws {
+        let limit = try #require(read(text))
+        #expect(limit.kind == kind && limit.phrase == phrase && limit.message == text && !limit.isFlagged)
+        #expect(limit.model == (kind == .model ? "Opus" : nil))
+    }
+
+    @Test(arguments: ["API Error: Server is temporarily limiting requests (not your usage limit)", "API Error: Request rejected (429) · this may be a temporary capacity issue",
+                      "API Error: Usage credits required for 1M context · run /usage-credits to turn them on", "spend limit unavailable"])
+    func whatOnlySoundsLikeALimitIsNone(text: String) { #expect(read(text) == nil) }
+
+    @Test func theFlagCountsOnlyWhenRequestsAreRefused() {
+        let refused = RateLimitInfo(status: "rejected", resetsAt: 5, rateLimitType: "five_hour", overageStatus: "rejected")
+        #expect(read("API Error", refused)?.kind == .fiveHour && read("API Error", status: nil, refused)?.isFlagged == true)
+        // The connection failed, whatever the flag of an earlier request said.
+        #expect(read("Unable to connect to API. Check your internet connection", status: nil, refused) == nil && read("Internal server error", status: 500, refused) == nil)
+        for paid in [RateLimitInfo(status: "rejected", isUsingOverage: true), .init(status: "rejected", overageStatus: "allowed"), .init(status: "rejected", overageInUse: true), .init(status: "allowed_warning")] {
+            #expect(read("API Error", paid) == nil)
+        }
+    }
+
+    @Test func aKindWithoutAnyKnownWordsComesFromTheType() {
+        func kind(_ type: String?, code: String? = nil) -> UsageLimit? { read("API Error", .init(status: "rejected", rateLimitType: type, errorCode: code)) }
+        #expect(kind("seven_day")?.kind == .weekly && kind("overage")?.kind == .spending && kind("seven_day_new_model")?.kind == .other)
+        #expect(kind("seven_day_sonnet")?.model == "Sonnet" && kind(nil)?.kind == .unknown && kind(nil, code: "credits_required")?.kind == .spending)
+    }
+
+    @Test func anUnknownLimitIsShownInItsOwnWords() {
+        let error = ClaudeError.usageLimit(resetsAt: nil, .init(message: "Weekly pace exceeded\nmore"))
+        #expect(error.message(for: .claude).contains("Weekly pace exceeded") && !error.message(for: .claude).contains("more"))
+        #expect(ClaudeError.usageLimit(resetsAt: Date() + 7200, .init(kind: .weekly)).message(for: .claude).hasPrefix("Your Claude weekly limit is reached. It resets"))
+    }
+}

@@ -90,7 +90,10 @@ public final class CallNotes {
     /// For tests.
     package var earlierCalls: [EarlierCall] { configuration.earlierCalls() }
 
-    private let assistant: any Assistant
+    /// Everything else that asks the AI during this call should go through it too, so that a pause covers it all.
+    package let assistant: PausingAssistant
+    /// The AI is left alone for now, except for what the user asks for. The lines wait, and the notes catch up.
+    public private(set) var pause: AssistantPause?
     private var configuration: Configuration
     /// What the notes are written in. It may differ from what is spoken, and can change during the call.
     public var language: NotesLanguage {
@@ -152,6 +155,8 @@ public final class CallNotes {
     private var isOver = false
 
     public init(assistant: any Assistant, configuration: Configuration) {
+        let changed = Changed()
+        let assistant = PausingAssistant(assistant) { Task { @MainActor in changed.tell() } }
         self.assistant = assistant
         self.configuration = configuration
         interval = configuration.interval
@@ -170,6 +175,14 @@ public final class CallNotes {
                          participants: self.configuration.participants, recent: Array(lines[start...]), microphoneOnly: self.configuration.microphoneOnly)
         }
         lookups.onUsage = { [weak self] in self?.usage += $0 }
+        changed.tell = { [weak self] in
+            guard let self else { return }
+            pause = self.assistant.pause
+        }
+    }
+    @MainActor private final class Changed {
+        var tell: () -> Void = {}
+        nonisolated init() {}
     }
 
     /// Starts the notes timer.
@@ -268,9 +281,9 @@ public final class CallNotes {
     }
 
     /// Updates the notes without waiting for the timer. Does nothing if nobody spoke or an update is running, nor when it
-    /// comes `byItself` in a quiet call.
+    /// comes `byItself` in a quiet call or during a pause.
     public func updateNotes(byItself: Bool = false) async {
-        guard !isOver, notesRun == nil, !(byItself && isQuiet) else { return }
+        guard !isOver, notesRun == nil, !(byItself && (isQuiet || assistant.isPaused(.notes))) else { return }
         updatesSkipped = 0
         // What piles up while updates fail goes in pieces, oldest first, so no request grows without limit and nothing is left out.
         let left = lines.filter { !linesInNotes.contains($0.id) }
@@ -281,16 +294,19 @@ public final class CallNotes {
         let context = Self.latest(lines[..<start], from: max(0, min(missed, start - 4)), most: Self.recentLength)
         let memoryIsFull = memory.isFull
         let slide = slideIsInNotes ? nil : self.slide
-        let request = AssistantRequest(
+        var request = AssistantRequest(
             instructions: Prompts.notesInstructions(configuration.language, spoken: spokenLanguage, microphoneOnly: configuration.microphoneOnly),
             prompt: Prompts.notesPrompt(background: configuration.background, userName: configuration.userName,
                                         participants: configuration.participants, previous: notes, memory: memory,
                                         context: context, new: new, slide: slide),
             jpeg: slide?.jpeg, jsonSchema: Prompts.notesSchema, job: .notes)
+        request.isByHand = !byItself
+        // After a pause there is more to read than the usual minute's talk.
+        request.timeout = .seconds(min(180, 60 + new.reduce(0) { $0 + $1.text.count } / 500))
 
         isUpdatingNotes = true
         renamedMeanwhile = []
-        let run = Task {
+        let run = Task { [request] in
             do {
                 let reply = try await decode(NotesUpdate.self, from: request)
                 guard !Task.isCancelled else { return }
@@ -306,7 +322,7 @@ public final class CallNotes {
                 if slide == self.slide { slideIsInNotes = true }
                 notesError = nil
             } catch {
-                if !Task.isCancelled { notesError = ClaudeError(error) }
+                if !Task.isCancelled, !(error is AssistantPaused) { notesError = ClaudeError(error) }
             }
         }
         (notesRun, notesRunByItself) = (run, byItself)
@@ -314,18 +330,32 @@ public final class CallNotes {
         guard notesRun == run else { return }  // Called off, and another may have begun.
         notesRun = nil
         isUpdatingNotes = false
-        if notesError == nil, new.count < left.count { await updateNotes(byItself: byItself) }
+        // Only after a piece that worked: one that a pause held back leaves no error.
+        if linesInNotes.contains(first.id), new.count < left.count { await updateNotes(byItself: byItself) }
     }
 
-    /// Ends live work and writes the final notes. If it throws, call it again to retry.
+    /// How long to wait before the final notes are tried once more by themselves.
+    @ObservationIgnored package var finalNotesWait = Duration.seconds(5)
+
+    /// Ends live work and writes the final notes. One that takes too long or doesn't get through is tried once more. If it
+    /// throws, call it again to retry.
     public func finish() async throws -> CallSummary {
         cancel()
         guard !lines.isEmpty else { return CallSummary() }
-        var summary = try await decode(CallSummary.self, from: AssistantRequest(
+        var request = AssistantRequest(
             instructions: Prompts.summaryInstructions(configuration.language, microphoneOnly: configuration.microphoneOnly),
             prompt: Prompts.summaryPrompt(background: configuration.background, userName: configuration.userName,
                                           participants: configuration.participants, transcript: lines, slides: slideTexts),
-            jsonSchema: Prompts.summarySchema, effort: .high, timeout: .seconds(240), job: .finalNotes))
+            jsonSchema: Prompts.summarySchema, effort: .high,
+            // Four minutes is plenty for half an hour of talk, and little for three hours of it.
+            timeout: .seconds(min(600, 240 + lines.reduce(0) { $0 + $1.text.count } / 500)), job: .finalNotes)
+        request.isByHand = true
+        var summary: CallSummary
+        do { summary = try await decode(CallSummary.self, from: request) } catch {
+            guard ClaudeError(error).mayPass, !(error is CancellationError) else { throw error }
+            try await Task.sleep(for: finalNotesWait)
+            summary = try await decode(CallSummary.self, from: request)
+        }
         summary.title = summary.title?.cleaned()
         summary.decisions = summary.decisions.cleaned()
         // Only what is really in the transcript, and never a whole sentence: this repairs words, it doesn't rewrite.
@@ -414,7 +444,7 @@ public final class CallNotes {
     }
 
     private func heardThem(_ line: TranscriptLine) {
-        if isLate(line) { return }
+        if isLate(line) || assistant.isPaused(.answer) { return }
         let question = QuestionDetector.question(in: line.text, language: spoken(in: line.text), userName: configuration.userName)
         if var latest, !latest.meSpoke, latest.runsInto(line), ContinuousClock.now - latest.began < .seconds(15),
            latest.wasSkipped ? question == nil && latest.isMidSentence : question != nil || latest.isMidSentence {
@@ -472,17 +502,18 @@ public final class CallNotes {
     private func answer(_ start: Answer, detected: Bool) {
         var entry = start
         let id = entry.id
-        let request = AssistantRequest(
+        var request = AssistantRequest(
             instructions: Prompts.answerInstructions(spoken(in: entry.question ?? ""), microphoneOnly: configuration.microphoneOnly),
             prompt: Prompts.answerPrompt(background: configuration.background, notes: notes, memory: memory, recent: recentLines(),
                                          slide: slide, question: entry.question, userName: configuration.userName,
                                          participants: configuration.participants,
                                          detected: detected, found: found, files: fileText(for: entry.question)),
             jpeg: slide?.jpeg, timeout: .seconds(40), job: .answer)
+        request.isByHand = !detected
         trace?(.asked(id, question: entry.question, detected: detected))
         // Words the user may be reading aloud must not vanish and grow back.
         let replaces = detected && answers.contains { $0.id == id }
-        answerRuns[id] = Task {
+        answerRuns[id] = Task { [request] in
             func sinceAsked() -> Double { Date().timeIntervalSince(entry.askedAt) }
             @MainActor func show() {
                 if let index = answers.firstIndex(where: { $0.id == id }) {
@@ -530,7 +561,9 @@ public final class CallNotes {
                 }
             } catch {
                 guard !Task.isCancelled else { return }
-                if !answers.contains(where: { $0.id == id && $0.state == .done }) {
+                if error is AssistantPaused {
+                    remove { $0.id == id && $0.state != .done }
+                } else if !answers.contains(where: { $0.id == id && $0.state == .done }) {
                     entry.state = .failed(ClaudeError(error))
                     show()
                 }
@@ -580,7 +613,7 @@ public final class CallNotes {
 
     /// Updates the hints once enough was said, one update at a time.
     private func followTalk() {
-        guard let followed, followed.newWords >= 6, followRun == nil else { return }
+        guard let followed, followed.newWords >= 6, followRun == nil, !assistant.isPaused(.hints) else { return }
         followRun = Task {
             do {
                 try await Task.sleep(until: followed.updated + configuration.hintInterval, clock: .continuous)
@@ -588,8 +621,8 @@ public final class CallNotes {
             } catch {
                 guard !Task.isCancelled else { return }
                 // The hints on screen still help, so this fails quietly, and gives up if it keeps failing.
-                self.followed?.failures += 1
                 self.followed?.updated = .now
+                if !(error is AssistantPaused) { self.followed?.failures += 1 }
                 if let failures = self.followed?.failures, failures >= 3 { self.followed = nil }
             }
             guard !Task.isCancelled else { return }
