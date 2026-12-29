@@ -62,7 +62,7 @@ public struct SpeakerNamer: Sendable {
         let reply = try await assistant.run(AssistantRequest(
             instructions: Prompts.speakerInstructions(language),
             prompt: Prompts.speakerPrompt(userName: userName, participants: participants, lines: lines),
-            jsonSchema: Prompts.speakerSchema, effort: .medium, timeout: .seconds(300)))
+            jsonSchema: Prompts.speakerSchema, effort: .medium, timeout: .seconds(300), job: .names))
         guard let json = reply.json, let answer = try? JSONDecoder().decode(Answer.self, from: json) else {
             throw ClaudeError.wrongFormat
         }

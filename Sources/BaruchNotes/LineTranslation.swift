@@ -14,7 +14,7 @@ extension Assistant {
 
     private static func request(_ text: String, from: NotesLanguage, to: NotesLanguage) -> AssistantRequest {
         // Short, because the talk goes on and there is another translator to turn to. Real replies take 1 to 2.6 seconds.
-        AssistantRequest(instructions: Prompts.translationInstructions(from: from, to: to), prompt: Prompts.translationPrompt(text, to: to), timeout: .seconds(5), isSmall: true)
+        AssistantRequest(instructions: Prompts.translationInstructions(from: from, to: to), prompt: Prompts.translationPrompt(text, to: to), timeout: .seconds(5), isSmall: true, job: .translation)
     }
 }
 

@@ -260,7 +260,7 @@ public final class CallLookups {
         do {
             let reply = try await assistant.run(AssistantRequest(
                 instructions: Prompts.matterInstructions(searchesWeb: allowed.contains(.web), microphoneOnly: conversation.microphoneOnly),
-                prompt: Prompts.matterPrompt(conversation, soFar: callSoFar, new: unread, earlier: matters.map(\.remembered)), timeout: .seconds(25), isSmall: true, isAboutCall: true))
+                prompt: Prompts.matterPrompt(conversation, soFar: callSoFar, new: unread, earlier: matters.map(\.remembered)), timeout: .seconds(25), isSmall: true, isAboutCall: true, job: .topicCheck))
             onUsage(reply.usage)
             try Task.checkCancellation()
             guard let json = HostAssistant.json(in: reply.text) else { return }
@@ -320,7 +320,7 @@ public final class CallLookups {
                                                 pastCalls: zip(earlier, transcripts.paths).map { $0.described(at: $1) },
                                                 // What is in the user's files stays out of the accounts and the web.
                                                 shown: shown.filter { $0.kind != .files }.flatMap(\.facts).suffix(12).map(\.text)),
-                timeout: try left(until: end), tools: .sideAgent(tools, searchesWeb: !topic.web.isEmpty)))
+                timeout: try left(until: end), tools: .sideAgent(tools, searchesWeb: !topic.web.isEmpty), job: .topic))
             onUsage(found.usage)
             try Task.checkCancellation()
             if let index = matters.lastIndex(where: { Lookup.isSame($0.query, topic.query) }) {
@@ -430,7 +430,7 @@ public final class CallLookups {
             prompt: Prompts.lookupPrompt(conversation, files: files.overview(talk: conversation.justSaid.map(\.text)),
                                          // Asked for again, it should come back, not be left out.
                                          earlier: isRequested ? [] : done.map(\.query), isRequested: isRequested),
-            timeout: min(.seconds(10), try left(until: end)), isSmall: true))
+            timeout: min(.seconds(10), try left(until: end)), isSmall: true, job: .lookupChoice))
         onUsage(reply.usage)
         // Asked for in words: Claude Code's own way to return JSON took a second turn, 7.7 seconds in place of 1.6.
         guard let json = HostAssistant.json(in: reply.text), let decision = try? JSONDecoder().decode(LookupDecision.self, from: json) else {
@@ -445,7 +445,7 @@ public final class CallLookups {
         case .files:
             return try await assistant.run(AssistantRequest(
                 instructions: Prompts.filesInstructions(conversation.language), prompt: Prompts.filesPrompt(query, excerpts),
-                timeout: try left(until: end)))
+                timeout: try left(until: end), job: .lookup))
         case .accounts:
             // Listed anew each time. A tool that appeared since the last time could be allowed by the user's own settings.
             let tools = try await assistant.lookUpTools(timeout: min(.seconds(10), try left(until: end)))
@@ -453,11 +453,11 @@ public final class CallLookups {
             return try await assistant.run(AssistantRequest(
                 instructions: Prompts.accountsInstructions(conversation.language),
                 prompt: Prompts.accountsPrompt(query, now: Date(), userName: conversation.userName, participants: conversation.participants),
-                timeout: try left(until: end), tools: .accounts(tools)))
+                timeout: try left(until: end), tools: .accounts(tools), job: .lookup))
         case .web:
             return try await assistant.run(AssistantRequest(
                 instructions: Prompts.webInstructions(conversation.language), prompt: Prompts.webPrompt(query),
-                timeout: try left(until: end), tools: .web))
+                timeout: try left(until: end), tools: .web, job: .lookup))
         }
     }
 

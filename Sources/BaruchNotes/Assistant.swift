@@ -33,6 +33,16 @@ extension Assistant {
     }
 }
 
+/// What a request is for. For counting what each costs, and for picking its model.
+public enum RequestJob: String, Sendable, Codable, CaseIterable, Hashable {
+    case notes, answer, hints, finalNotes = "final_notes", names, briefing, translation
+    /// Whether and where to look something up, and what the call is about. Both without tools.
+    case lookupChoice = "lookup_choice", topicCheck = "topic_check"
+    /// A lookup for something that was said, and the side agent for what the call is about.
+    case lookup, topic
+    case other
+}
+
 public struct AssistantRequest: Sendable {
     public enum Effort: String, Sendable { case low, medium, high }
 
@@ -61,6 +71,7 @@ public struct AssistantRequest: Sendable {
         case sideAgent(ClaudeCLI.LookUp, searchesWeb: Bool)
     }
     var tools = Tools.none
+    public var job = RequestJob.other
 }
 
 public enum AssistantPart: Sendable { case text(String), reply(AssistantReply) }

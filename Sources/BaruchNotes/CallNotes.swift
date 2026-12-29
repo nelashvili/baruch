@@ -161,8 +161,8 @@ public final class CallNotes {
 
     private func getReady() {
         guard configuration.keepsClaudeReady, !isOver else { return }
-        if answersAutomatically { assistant.prepare(.init(instructions: Prompts.answerInstructions(spokenLanguage, microphoneOnly: configuration.microphoneOnly), prompt: "")) }
-        if followed != nil { assistant.prepare(.init(instructions: Prompts.hintsInstructions(spokenLanguage, microphoneOnly: configuration.microphoneOnly), prompt: "")) }
+        if answersAutomatically { assistant.prepare(.init(instructions: Prompts.answerInstructions(spokenLanguage, microphoneOnly: configuration.microphoneOnly), prompt: "", job: .answer)) }
+        if followed != nil { assistant.prepare(.init(instructions: Prompts.hintsInstructions(spokenLanguage, microphoneOnly: configuration.microphoneOnly), prompt: "", job: .hints)) }
     }
 
     /// Adds a finished line. Lines may arrive slightly out of order. A line that may be the user's own gets no answer by
@@ -260,7 +260,7 @@ public final class CallNotes {
             prompt: Prompts.notesPrompt(background: configuration.background, userName: configuration.userName,
                                         participants: configuration.participants, previous: notes,
                                         context: Array(context), new: new, slide: slide),
-            jpeg: slide?.jpeg, jsonSchema: Prompts.notesSchema)
+            jpeg: slide?.jpeg, jsonSchema: Prompts.notesSchema, job: .notes)
 
         isUpdatingNotes = true
         renamedMeanwhile = []
@@ -292,7 +292,7 @@ public final class CallNotes {
             instructions: Prompts.summaryInstructions(configuration.language, microphoneOnly: configuration.microphoneOnly),
             prompt: Prompts.summaryPrompt(background: configuration.background, userName: configuration.userName,
                                           participants: configuration.participants, transcript: lines, slides: slideTexts),
-            jsonSchema: Prompts.summarySchema, effort: .high, timeout: .seconds(240)))
+            jsonSchema: Prompts.summarySchema, effort: .high, timeout: .seconds(240), job: .finalNotes))
         summary.title = summary.title?.cleaned()
         summary.decisions = summary.decisions.cleaned()
         // Only what is really in the transcript, and never a whole sentence: this repairs words, it doesn't rewrite.
@@ -422,7 +422,7 @@ public final class CallNotes {
                                          slide: slide, question: entry.question, userName: configuration.userName,
                                          participants: configuration.participants,
                                          detected: detected, found: found, files: fileText(for: entry.question)),
-            jpeg: slide?.jpeg, timeout: .seconds(40))
+            jpeg: slide?.jpeg, timeout: .seconds(40), job: .answer)
         trace?(.asked(id, question: entry.question, detected: detected))
         // Words the user may be reading aloud must not vanish and grow back.
         let replaces = detected && answers.contains { $0.id == id }
@@ -549,7 +549,7 @@ public final class CallNotes {
             prompt: Prompts.hintsPrompt(background: configuration.background, notes: notes, recent: recentLines(), slide: slide,
                                         question: answer.question, userName: configuration.userName,
                                         participants: configuration.participants, hints: answer.text, found: found, files: fileText(for: answer.question)),
-            jpeg: slide?.jpeg, timeout: .seconds(40)))
+            jpeg: slide?.jpeg, timeout: .seconds(40), job: .hints))
         try Task.checkCancellation()
         usage += reply.usage
         getReady()
