@@ -128,9 +128,9 @@ struct CallNotesTests {
         #expect(await eventually { call.answers.last?.state == .done })
         _ = try await call.finish()
         let sent = (1...3).map { fake.saved("arguments", run: $0) }
-        #expect(sent[0].contains("Write in Hebrew") && sent[0].contains("Write these questions in English"))
+        #expect(sent[0].contains("Write in Hebrew") && sent[0].contains("Write the questions in followUps in English"))
         #expect(sent[1].contains("Write in English") && !sent[1].contains("Hebrew"))
-        #expect(sent[2].contains("Write in Hebrew") && !sent[2].contains("Write these questions"))
+        #expect(sent[2].contains("Write in Hebrew") && !sent[2].contains("Write the questions"))
     }
 
     @Test(arguments: [("מתי אתה יכול לשלוח את הדוח?", NotesLanguage.english, "Hebrew"), ("When can you send the report?", .hebrew, "English")])

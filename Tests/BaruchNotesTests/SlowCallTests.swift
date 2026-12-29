@@ -59,7 +59,7 @@ struct SlowCallTests {
             """)
         let call = CallNotes(assistant: fake.cli, configuration: .init(language: .english))
         call.add(question(0))
-        #expect(await eventually { call.pause?.limit?.kind == .fiveHour })
+        #expect(await eventually { call.pause?.limit?.kind == .fiveHour && call.answers.count == 1 })
         let before = fake.runs
         call.add(question(1))
         await call.updateNotes(byItself: true)
