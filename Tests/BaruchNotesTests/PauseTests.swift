@@ -41,7 +41,7 @@ struct PauseTests {
             now += wait
             let oneTicket = pauses.begin(opus, job: .answer, isByHand: false, now: start + now)
             let one = try #require(oneTicket)
-            #expect(pauses.begin(haiku, job: .lookupChoice, isByHand: false, now: start + now) == nil)
+            #expect(pauses.begin(opus, job: .notes, isByHand: false, now: start + now) == nil)
             pauses.end(one, .failed(.timedOut), now: start + now)
         }
         now += 300
@@ -60,6 +60,34 @@ struct PauseTests {
         #expect(!pauses.isPaused(haiku, now: start + 41) && pauses.pause?.isOnlyLookups == false)
         ask(&pauses, opus, .failed(.timedOut), at: 42)
         #expect(pauses.isPaused(opus, now: start + 43) && !pauses.isPaused(haiku, now: start + 43))
+    }
+
+    /// The small model asks all the time, and always first.
+    @Test func aModelThatKeepsFailingDoesNotStopTheOthers() {
+        var pauses = RequestPauses()
+        ask(&pauses, opus, .worked, at: 0)
+        for time in 1...3 { ask(&pauses, haiku, .failed(.timedOut), at: Double(time)) }
+        #expect(!ask(&pauses, opus, .worked, at: 20))  // It may be the connection.
+        ask(&pauses, haiku, .failed(.timedOut), at: 33)
+        #expect(ask(&pauses, opus, .worked, at: 33))
+        for time in 34...900 {
+            ask(&pauses, haiku, .failed(.timedOut), at: Double(time))
+            #expect(!pauses.isPaused(opus, now: start + Double(time)))
+        }
+    }
+
+    @Test func anotherThatFailsTooWaitsAsLong() {
+        var pauses = failing(opus)
+        ask(&pauses, opus, .failed(.timedOut), at: 32)
+        #expect(ask(&pauses, haiku, .failed(.timedOut), at: 32))
+        #expect(pauses.pause?.until == start + 92)  // Not twice as long for two that fail at once.
+        #expect(pauses.isPaused(haiku, now: start + 91) && !pauses.isPaused(haiku, now: start + 92))
+    }
+
+    @Test(arguments: [ClaudeError.Reason.overloaded, .noModel, .requestRefused, .tooLong]) func whatConcernsOneModelPausesOnlyThat(reason: ClaudeError.Reason) {
+        var pauses = RequestPauses()
+        for time in 0...2 { ask(&pauses, haiku, .failed(.failed("x", reason)), at: Double(time)) }
+        #expect(pauses.isPaused(haiku, now: start + 3) && !pauses.isPaused(opus, now: start + 3))
     }
 
     @Test func aSlowMailboxPausesOnlyLookups() {

@@ -43,8 +43,25 @@ struct RequestPauses {
         let since: Date
         var pause: AssistantPause
         var wait = 0
-        /// One request finds out whether it is over.
-        var isTrying = false
+        /// Each finds out with one request whether it is over. For a limit, one request does so for all.
+        var trying: Set<Key> = []
+        /// When others than `key` get their first try. A model that keeps failing mustn't stop one that may work.
+        let firstTry: Date
+        /// Of those others, the ones whose try failed as well.
+        var alsoFailed: Set<Key> = []
+
+        init(key: Key, since: Date, pause: AssistantPause) { (self.key, self.since, self.pause, firstTry) = (key, since, pause, pause.until) }
+
+        func waits(_ key: Key, now: Date) -> Bool {
+            if pause.isLimit { return !trying.isEmpty || now < pause.until }
+            return trying.contains(key) || now < (key == self.key || alsoFailed.contains(key) ? pause.until : firstTry)
+        }
+
+        /// Another may well work, so only this one waits.
+        var isOfOneModel: Bool {
+            guard case .failed(_, let reason) = pause.error else { return false }
+            return [.overloaded, .noModel, .requestRefused, .tooLong].contains(reason)
+        }
 
         mutating func goOn(_ error: ClaudeError, now: Date) {
             wait += 1
@@ -68,12 +85,13 @@ struct RequestPauses {
             return key.model == outage.key.model || limit.model.map { key.model.localizedCaseInsensitiveContains($0) } ?? false
         }
         if key == outage.key { return true }
+        if outage.isOfOneModel { return false }
         // Another model that has worked meanwhile shows that it isn't the connection.
         return !outage.key.usesTools && lastWorked[key].map { $0 < outage.since } ?? true
     }
 
     func isPaused(_ key: Key, now: Date) -> Bool {
-        outages.contains { holdsUp($0, key) && ($0.isTrying || now < $0.pause.until) }
+        outages.contains { holdsUp($0, key) && $0.waits(key, now: now) }
     }
 
     /// Nil if it must wait. `end` has to follow.
@@ -82,7 +100,7 @@ struct RequestPauses {
         guard !isPaused(key, now: now) else { return nil }
         var tries: [Key] = []
         for index in outages.indices where holdsUp(outages[index], key) {
-            outages[index].isTrying = true
+            outages[index].trying.insert(key)
             tries.append(outages[index].key)
         }
         return Ticket(key: key, job: job, began: now, tries: tries)
@@ -91,7 +109,7 @@ struct RequestPauses {
     mutating func end(_ ticket: Ticket, _ outcome: Outcome, now: Date) {
         let key = ticket.key
         let tried = outages.indices.filter { ticket.tries.contains(outages[$0].key) }
-        for index in tried { outages[index].isTrying = false }
+        for index in tried { outages[index].trying.remove(key) }
         switch outcome {
         case .unknown: return
         case .worked:
@@ -114,7 +132,10 @@ struct RequestPauses {
             }
             guard tried.isEmpty else {
                 for index in tried {
-                    if outages[index].pause.isLimit { outages[index].pause.until = now + Self.waits[0] } else { outages[index].goOn(error, now: now) }
+                    if outages[index].pause.isLimit { outages[index].pause.until = now + Self.waits[0]; continue }
+                    if key != outages[index].key { outages[index].alsoFailed.insert(key) }
+                    // Two that fail at the same time make it no longer.
+                    if now >= outages[index].pause.until { outages[index].goOn(error, now: now) }
                 }
                 return
             }
@@ -169,7 +190,7 @@ package final class PausingAssistant: Assistant {
         let key = key(for: request)
         return !request.isByHand && pauses.withLock { $0.isPaused(key, now: Date()) }
     }
-    package func isPaused(_ job: RequestJob) -> Bool { isPaused(AssistantRequest(instructions: "", prompt: "", job: job)) }
+    package func isPaused(_ job: RequestJob) -> Bool { isPaused(AssistantRequest(instructions: "", prompt: "", isSmall: job == .translation, job: job)) }
 
     /// The user changed something that may help, such as the key.
     package func startOver() {

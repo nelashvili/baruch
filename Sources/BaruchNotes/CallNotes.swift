@@ -665,7 +665,7 @@ public final class CallNotes {
         guard !memory.isEmpty else { return Self.latest(lines[...], from: 0, most: Self.recentLength) }
         let start = startOfTalkSinceMemory
         let context = Self.latest(lines[..<start], from: 0, most: 2_000)
-        // More than that is only there when updates have failed for long.
+        // More than that is only there when updates have failed for long, or after a long time without Proactive mode.
         return Self.latest(lines[...], from: start - context.count, most: 2 * Self.recentLength)
     }
 

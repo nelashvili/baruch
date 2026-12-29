@@ -63,6 +63,28 @@ struct AssistantModelTests {
         }
     }
 
+    /// Both are on their way with it before the first fails.
+    @Test func twoThatMissAModelAtOnceBlameOnlyThatOne() async throws {
+        let failure = FakeClaude.failure("There's an issue with the selected model (gone-2). It may not exist or you may not have access to it.")
+        let fake = try FakeClaude("""
+            if grep -qx gone-2 "$folder/run$n/arguments"; then
+            touch "$folder/asked$n"
+            while [ "$(ls "$folder" | grep -c asked)" -lt 2 ]; do sleep 0.02; done
+            [ $n = 1 ] || sleep 0.5
+            \(failure)
+            fi
+            \(FakeClaude.result("Hi"))
+            """)
+        var cli = ClaudeCLI(executable: fake.cli.executable, model: "gone-2", environment: ["HOME": "/nowhere"])
+        let told = Told()
+        cli.onMissingModel = { model in told.models.withLock { $0.append(model) } }
+        let ready = cli
+        async let one = ready.run(request()), other = ready.run(request())
+        #expect(try await [one.text, other.text] == ["Hi", "Hi"])
+        #expect(told.models.withLock { $0 } == ["gone-2"])
+        #expect(cli.model(for: request()) == ClaudeCLI.Provider.claude.defaultModel.id)
+    }
+
     /// As the real programs say it.
     @Test(arguments: [
         (ClaudeCLI.Provider.claude, FakeClaude.failure("There's an issue with the selected model (gone-1). It may not exist or you may not have access to it."), FakeClaude.result("Hi")),

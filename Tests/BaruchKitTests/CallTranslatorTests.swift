@@ -94,6 +94,15 @@ struct CallTranslatorTests {
         #expect(ai.count == 1 && translator.takeFailures().isEmpty)
     }
 
+    /// The small model translates, so a limit of the big one leaves it alone.
+    @Test func translationGoesOnWithoutTheBigModel() async throws {
+        let ai = TwoModels(), shared = PausingAssistant(ai), translator = CallTranslator(macOS: FakeTranslator())
+        translator.use(shared)
+        _ = try? await shared.run(.init(instructions: "", prompt: "", job: .answer))
+        #expect(shared.isPaused(.answer))
+        #expect(try await translate(translator) == "from the small one")
+    }
+
     @Test func theAIMakesUpForALanguageThatMacOSLacks() async {
         let ai = FakeAssistant(), both = CallTranslator(macOS: FakeTranslator(.unsupported)), lines = LineTranslator(both), id = UUID()
         lines.start(into: .hebrew)
@@ -142,5 +151,24 @@ struct CallTranslatorTests {
             try? await Task.sleep(for: .milliseconds(25))
         }
         return false
+    }
+}
+
+private struct TwoModels: Assistant {
+    var translatesLines: Bool { true }
+    func prepare(_ request: AssistantRequest) {}
+    func stopWaiting() {}
+    var canLookUp: Bool { false }
+    func lookUpTools(timeout: Duration) async throws -> ClaudeCLI.LookUp { throw ClaudeError.notInstalled }
+    func modelName(for request: AssistantRequest) -> String? { request.isSmall ? "claude-haiku-5-5" : "claude-opus-5-6" }
+    func account() async throws -> ClaudeAccount { throw ClaudeError.notLoggedIn }
+    func stream(_ request: AssistantRequest) -> AsyncThrowingStream<AssistantPart, any Error> {
+        AsyncThrowingStream { continuation in
+            guard request.isSmall else {
+                return continuation.finish(throwing: ClaudeError.usageLimit(resetsAt: Date() + 3600, .init(kind: .model, model: "Opus")))
+            }
+            continuation.yield(.reply(.init(text: "from the small one", usage: ClaudeUsage())))
+            continuation.finish()
+        }
     }
 }

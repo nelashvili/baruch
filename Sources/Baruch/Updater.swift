@@ -128,7 +128,11 @@ final class Updater {
         // One that is ready stays so, or its button would go away for a moment every hour.
         func show(_ new: UpdateState) { if staged == nil { state = new } }
         show(.checking)
-        guard let release = try await newest(above: current) else { return state = .upToDate }
+        guard let release = try await newest(above: current) else {
+            discard()  // It was taken back.
+            return state = .upToDate
+        }
+        if let staged, staged.version > release.version { discard() }
         if let staged, staged.version >= release.version { return state = .ready(staged.version.description) }
         let app = Bundle.main.bundleURL
         // Also false for an app opened right from its disk image or from Downloads, which macOS runs from a read-only copy.

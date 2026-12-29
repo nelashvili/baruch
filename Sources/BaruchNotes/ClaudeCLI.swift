@@ -642,7 +642,8 @@ public struct ClaudeCLI: Assistant {
                     throw ClaudeError.failed(detail.isEmpty ? String(localized: "it stopped without an answer (code \(code)).") : String(detail.prefix(300)), .init(in: detail, otherwise: .noAnswer))
                 }
                 if result.is_error == true {
-                    if let model = model(for: request), Self.saysModelIsMissing(result.result ?? "") { throw ModelMissing(model: model) }
+                    // The one it was asked with. By now another request may have found it missing, and `model(for:)` gives its stand-in.
+                    if let index = arguments.firstIndex(of: "--model"), Self.saysModelIsMissing(result.result ?? "") { throw ModelMissing(model: arguments[index + 1]) }
                     throw Self.error(from: result, rateLimit: rateLimit)
                 }
                 // Without that list nothing shows what it could use.
