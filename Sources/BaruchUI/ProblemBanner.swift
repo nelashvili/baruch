@@ -184,7 +184,7 @@ public struct ProblemBanner: View {
     /// Claude's own words, when nothing better is known.
     private func says(_ limit: PlanLimit) -> String? {
         guard case .unknown(let words?) = limit else { return nil }
-        return String(localized: "\(aiName) says: “\(words)”")
+        return String(localized: "\(aiName) says: “\(words)”.")
     }
 
     private func waits(until resets: Date?, _ limit: PlanLimit) -> String {

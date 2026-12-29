@@ -200,7 +200,7 @@ extension UsageValue: Encodable {
         case .answerNow:
             call.tally.asked += 1
             call.notes?.answerNow(command.text)
-        case .updateNotes: Task { await call.notes?.updateNotes(isByHand: true) }
+        case .updateNotes: Task { await call.notes?.updateNotes() }
         case .lookUp: call.notes?.lookups.lookUpNow()
         case .renameSpeaker: if let id = command.id, let was = command.was, let name = command.name { call.rename(was, to: name, in: id) }
         case .renameCall: if let id = command.id, let name = command.name { call.library.rename(id, to: name) }

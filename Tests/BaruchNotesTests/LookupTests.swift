@@ -65,7 +65,9 @@ final class FakeLookups: Assistant {
                 case .decision:
                     do { try await waitForTheTest() } catch { return continuation.finish(throwing: error) }
                     text = "```json\n" + decisions.withLock { $0.count > 1 ? $0.removeFirst() : $0[0] } + "\n```"
-                case .notes: json = Data(#"{"summary":"S","decisions":[],"followUps":[],"actionItems":[]}"#.utf8)
+                case .notes:
+                    do { try await waitForTheTest() } catch { return continuation.finish(throwing: error) }
+                    json = Data(#"{"summary":"S","decisions":[],"followUps":[],"actionItems":[]}"#.utf8)
                 case .accounts, .web, .sideAgent, .files:
                     running.withLock { $0.now += 1; $0.most = max($0.most, $0.now) }
                     defer { running.withLock { $0.now -= 1 } }

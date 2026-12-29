@@ -12,7 +12,21 @@ Baruch then tells people apart by voice alone. A line is "Me" only if Baruch kno
 
 Choose **Claude Code** (default), **Codex CLI**, **Antigravity CLI** or **GitHub Copilot CLI** under **Notes and answers** before starting a call. Baruch remembers your choice. For Codex, use a recent CLI and run `codex login` in Terminal. Baruch also checks for the CLI bundled with ChatGPT or Codex on macOS. For Antigravity CLI, install `agy` and run `agy login` in Terminal. For GitHub Copilot CLI, run `npm install -g @github/copilot`, then `copilot login`, and let it save the login in the Keychain. A login of GitHub's other command, `gh`, isn't used.
 
-With Copilot, everything during a call uses GPT-6 Luna, or Copilot's own choice (`auto`) if your plan doesn't offer that model, as on Copilot Free. The final notes always use `auto`. An hour's call makes one to a few hundred requests, which count toward your plan; on older plans billed by premium requests, each one counts as a request.
+**Model** in **Settings** (⌘,) picks the model that writes the notes, answers, suggestions, names, final notes and briefing, and that looks things up. Baruch remembers one for each program, and a call going on keeps the one it began with.
+
+| Provider | Default | Also |
+|---|---|---|
+| Claude Code | Sonnet 5.6 | Opus 5.6, Haiku 5.5 |
+| Codex CLI | GPT-6.2-Sol | what `codex debug models` lists, the newest of each kind, such as Astra and Luna |
+| Antigravity CLI | Gemini Neon | the other Gemini models that `agy models` lists |
+| GitHub Copilot CLI | GPT-6 Luna | GPT-6.2 Sol, or Copilot's own choice (`auto`) |
+
+- **Larger models** use up your plan sooner. Until 0.5 Claude Code always used Opus: pick it here to have it back.
+- **Small jobs** keep a small model with Claude Code, whatever you pick: Haiku translates lines and chooses where to look, and Sonnet tells [what the call is about](#what-the-call-is-about) and looks into it.
+- **A choice stays with its kind:** when Codex gets a newer Astra, whoever picked Astra gets that one. If a model you picked isn't there any more, or not for your account, Baruch uses the default and says so in Settings and before the next call.
+- `Tests/model-check.sh claude`, `codex`, `agy` or `copilot` checks with one short request each that every model offered can write notes. The Claude models of Antigravity CLI aren't offered, because they couldn't.
+
+With Copilot, if your plan doesn't offer GPT-6 Luna, as on Copilot Free, `auto` takes its place. The final notes use `auto` too, unless you pick another model than Luna. An hour's call makes one to a few hundred requests, which count toward your plan. Sol costs 20 times as much as Luna for the same words ([GitHub's prices](https://docs.github.com/en/copilot/reference/copilot-billing/models-and-pricing), December 2026), so it isn't the default. On older yearly plans, billed by premium requests, each request counts as one times the model's multiplier; GitHub's list for those plans has neither Luna nor Sol, so there it is `auto`.
 
 To test with a sample transcript, run `swift run notes-demo transcript.txt --provider codex`, `--provider agy` or `--provider copilot`. Codex answers appear when complete; the others stream answers as they arrive.
 
@@ -48,9 +62,22 @@ Words wrong, on 20 recordings per language of people reading aloud ([FLEURS](htt
 
 On ivrit.ai's [public 5-minute benchmark](https://huggingface.co/datasets/ivrit-ai/turbo-benchmark), a two-person podcast interview, Baruch's Hebrew gets 2.8% of words wrong, and about half of those are spellings such as ד"ר for דוקטור. Giving Whisper the participants' names as a hint made it worse (3.5–4.1%), because it dropped lines, so Baruch doesn't do that.
 
+## Proactive mode
+
+On, Baruch works by itself while people talk: it suggests answers, keeps a summary, looks things up, follows what the call is about and prepares the briefing. All of that uses your AI plan.
+
+Off, it stays quiet. The transcript goes on, with the speakers' names and a translation if you chose one, and the notes are written once after the call. The **Summary** tab says so meanwhile. What you ask for still works: **Look it up** (⌘K), **Answer what was just said** (⌘↩) and **Update the summary now** (⌘R). The hints of an answer you asked for keep up with the talk.
+
+The switch in the call window is for that call only, and works both ways:
+
+- **Turned off,** what is on its way by itself is called off. What is on screen stays, and an answer that is already being written there is finished.
+- **Turned on again,** the summary catches up on what was said meanwhile. Lookups and answers go by what is said from then on. A topic whose lookup was called off is tried once more.
+
+On Android, turning it off stops only the suggested answers and the briefing.
+
 ## Briefing before the call
 
-With Claude Code selected, Claude may spend up to a minute looking things up with the connectors you already set up in Claude Code, such as your calendar, mail, Slack or Drive: the meeting, recent threads with the people on it, related documents. It may also read files on this Mac, except folders with keys and passwords. Its short briefing helps the answers during the call. It can't send or change anything: see [Reading only](#reading-only). Web search, fetching web pages, file edits and shell commands are refused too. Live answers don't use tools, so they stay fast. There is no briefing when **Proactive mode** or **Look things up** is off in **Settings** (⌘,). To turn off only the briefing:
+With Claude Code selected, Claude may spend up to a minute looking things up with the connectors you already set up in Claude Code, such as your calendar, mail, Slack or Drive: the meeting, recent threads with the people on it, related documents. It may also read files on this Mac, except folders with keys and passwords. Its short briefing helps the answers during the call. It can't send or change anything: see [Reading only](#reading-only). Web search, fetching web pages, file edits and shell commands are refused too. Live answers don't use tools, so they stay fast. There is no briefing when [**Proactive mode**](#proactive-mode) or **Look things up** is off in **Settings** (⌘,). To turn off only the briefing:
 
 ```sh
 defaults write com.elashvili.baruch briefsBeforeCall -bool false
@@ -64,7 +91,7 @@ There are two ways, and both show a card with a few facts, each with where it's 
 
 ### When something comes up
 
-When someone asks something, or you or anyone else says they'll check or find it, Baruch may look it up while you go on talking. A small model without tools gets what was just said, with the last minutes and your background to understand it, decides whether looking it up would help, and writes a short query. A second run gets that query, and a card shows one to three lines, each with where it's from. Later answers use them. Questions from others count as well as yours. **Look it up** (⌘K) does it at once for whatever was just said, and also says when nothing was found.
+When someone asks something, or you or anyone else says they'll check or find it, Baruch may look it up while you go on talking. A small model without tools gets what was just said, with the last minutes and your background to understand it, decides whether looking it up would help, and writes a short query. A second run gets that query, and a card shows one to three lines, each with where it's from. Later answers use them. Questions from others count as well as yours. **Look it up** (⌘K) does it at once for whatever was just said, and also says when nothing was found. With [**Proactive mode**](#proactive-mode) off, it is the only way.
 
 | | Your accounts | The web |
 |---|---|---|
@@ -94,19 +121,21 @@ What it doesn't stop: what is read goes to Anthropic, and a web search can carry
 
 ### What the call is about
 
-With Claude Code, Baruch also works out what a call is about, without a question and without anything filled in, such as the plans your architect owes you, the next round with a company or the daily. Every half minute at most, when there was enough new talk, a model without tools (Sonnet) gets what was said since the last time and its own short summary of what came before. If something from before the call would help, a side agent looks for it while the call goes on, for up to 75 seconds, and a card shows up to four facts. A call without such a history shows nothing. There is no limit on how many topics a call can have; one that was looked up comes up again only if the talk needs something new about it, such as the web, or if the first try failed.
+With Claude Code, Baruch also works out what a call is about, without a question and without anything filled in, such as the plans your architect owes you, the next round with a company or the daily. Every half minute at most, when there was enough new talk, a model without tools (Sonnet) gets what was said since the last time and its own short summary of what came before. If something from before the call would help, it also says how much that is to this call, and why. Only an important topic is looked into: what the call is mainly about, or something you have to decide, answer or present in it. One that only comes up in passing is left alone, unless the talk turns to it later. For an important one a side agent looks while the call goes on, for up to 75 seconds, and a card shows up to four facts. A call without such a history shows nothing.
+
+At most three topics are looked into in one call. One that was looked up comes up again only if the talk needs something new about it, such as the web, or once more if the first try failed. Neither counts as another topic. With **Proactive mode** off, none of this happens.
 
 - **It looks** in your accounts and files as above, in the notes of your last 20 calls, and, if **Search the web too** is on and the talk names a company or other public name, on the web. If you have to present yourself, it also looks for your CV. The transcripts of those calls are put in temporary files that only you can read, while it runs. They are removed when it ends or Baruch quits, and after a crash the next time Baruch looks for its assistant.
 - **It gets** the topic, your name, the participants if an app that embeds Baruch gave them, what the cards already show and the notes of those earlier calls, never the transcript of this one.
 - **Accounts and the web are in one run here**, unlike for something that comes up. It can only read and search: the same [lock](#reading-only) holds here, with search on its list. Baruch stops the run if Claude Code gives it a built-in tool it shouldn't have, such as a shell. But that an email, a file or a past call can't get something private into a search rests on its instructions (search only for the public name of the organisation, and never for anything else it read), not on a lock. It may read your accounts first, because a name heard on a call is often clear only from there. Turn **Search the web too** off, and it has no web.
-- **It costs** more than the rest: about half a dollar a topic at API list prices with many connectors, or that much of your plan's limits.
+- **It costs** more than the rest: about half a dollar a topic at API list prices with many connectors, or that much of your plan's limits. With three topics at most, that is about a dollar and a half a call, and a little more if one is tried again or needs the web later. The checks that pick the topics are small, and go on through the call.
 
 
 What was found is saved with the call under **Looked up during the call**, apart from the notes, because nobody said it. It is in the saved Markdown file, but not in what you email, copy or share. Turn lookups, or only those on the web, off in **Settings** (⌘,), or for one call only in its **…** menu. The next call follows Settings again.
 
 After updating one of the programs, `Tests/lookup-lock.sh claude`, `agy` or `codex` checks the limits with the real one and made-up accounts, also with settings that would let an email be sent. `Tests/lookup-lock.sh side` checks the side agent alone, also with an email that asks it to search the web for a secret.
 
-`Tests/decision-check.sh all` plays 17 made-up moments, in English and Hebrew, through the choice of where to look, and counts needless lookups, missed ones and wrong queries. Each takes one short request. Add a model, such as `Tests/decision-check.sh all sonnet`, to try another one for that choice; the app itself uses Haiku with Claude Code. `Tests/matter-check.sh all` does the same for telling what a call is about, with made-up openings of calls; `BARUCH_MATTERS_MODEL=haiku` tries another model than Sonnet.
+`Tests/decision-check.sh all` plays 17 made-up moments, in English and Hebrew, through the choice of where to look, and counts needless lookups, missed ones and wrong queries. Each takes one short request. Add a model, such as `Tests/decision-check.sh all sonnet`, to try another one for that choice; the app itself uses Haiku with Claude Code. `Tests/matter-check.sh all` does the same for telling what a call is about, with made-up openings of calls, some with a topic that only comes up in passing; `BARUCH_MATTERS_MODEL=haiku` tries another model than Sonnet.
 
 ## Files for a call
 

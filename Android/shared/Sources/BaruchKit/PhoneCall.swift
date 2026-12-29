@@ -171,7 +171,7 @@ final class PhoneCall {
         // The first summary shouldn't take the whole interval.
         firstNotes = Task {
             try? await Task.sleep(for: .seconds(45))
-            if !Task.isCancelled { await notes.updateNotes() }
+            if !Task.isCancelled { await notes.updateNotes(byItself: true) }
         }
     }
 

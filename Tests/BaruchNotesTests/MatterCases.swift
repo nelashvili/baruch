@@ -8,7 +8,8 @@ struct MatterCase: Sendable {
     let part: DecisionCase.Part
     var language = NotesLanguage.english
     var earlier: [String] = []
-    /// The query has to have one of these in it. Empty: there is nothing to look up.
+    /// The query has to have one of these in it. Empty: there is nothing to look up, or only what comes
+    /// up in passing, which may be named as long as it is rated so.
     var has: [String] = []
     /// The search for the web has to have one of these in it. Empty: there must be none. Nil where either is fine.
     var web: [String]?
@@ -190,6 +191,60 @@ struct MatterCase: Sendable {
             Them: Exactly, and then momentum is gone and you never get it back.
             Me: It's the same in sports, honestly.
             Them: Ha, true, I tell my kids the same thing.
+            """),
+
+        // MARK: Something from before that only comes up in passing
+        .init(id: "aside-plumber", part: .tune, talk: """
+
+            Them: How do you like the new flat?
+            Me: Love it. The plumber still owes me an invoice for the bathroom, but that's life.
+            Them: Ha, be glad. Mine sends them twice.
+            Me: So what have you been reading? You said you'd tell me.
+            Them: A novel about a lighthouse, very slow, very good. The whole first half is weather.
+            """),
+        .init(id: "aside-in-meeting", part: .tune, has: ["orchid"], web: [], talk: """
+
+            Them: Before we start, the parking permits come next week, Gila has them.
+            Me: Good, mine ran out.
+            Them: So, Orchid. You wanted to show us the new screens and get a decision on the start page.
+            Me: Yes, I sent both versions on Monday. I'd go with the second.
+            Them: Then walk us through it, and we decide today.
+            """),
+        .init(id: "aside-then-turn", part: .tune, has: ["dentist", "invoice", "insurance", "crown"], web: [], talk: """
+
+            Them: Sorry I'm late, I was on the phone with the dentist about that invoice of yours.
+            Me: No problem. How was the hike on Saturday?
+            Them: Wet! We turned around at the second hut and had soup.
+            Me: Sounds better than my weekend, I painted the hall.
+            ---
+            Them: Anyway, the invoice. The insurance sent it back, they want the letter about the crown.
+            Me: I thought you sent the letter in October.
+            Them: I did, but they say it's the wrong tooth. You have to tell them which one by Thursday.
+            Me: Okay, let's go through it now.
+            """),
+        .init(id: "aside-two-errands", part: .tune, talk: """
+
+            Me: I only have a minute, I have to pick up the car from the garage and then send Erez the form.
+            Them: Go, go. I just wanted to hear your voice.
+            Me: Ha, thanks. Did you see the snow on the news?
+            Them: Yes! Two metres. We should go up there one day.
+            Me: One day. When the kids can ski better than me.
+            """),
+        .init(id: "he-aside", part: .tune, language: .hebrew, talk: """
+
+            Them: איך היה בחופשה?
+            Me: מעולה, רק ישנו ואכלנו. אה, ואני עוד צריכה לענות לקבלן על המרפסת.
+            Them: עזבי, זה יחכה. לאן נסעתם?
+            Me: לגליל, צימר קטן ליד הנחל. הילדים לא יצאו מהמים.
+            Them: איזה כיף, אנחנו לא יצאנו מהבית כל החג.
+            """),
+        .init(id: "he-aside-in-meeting", part: .tune, language: .hebrew, has: ["רימון"], web: [], talk: """
+
+            Them: לפני שמתחילים, הכיבוד ליום חמישי הוזמן, תודה לטלי.
+            Me: יופי.
+            Them: טוב, רימון. הלקוח מחכה לתשובה שלנו על לוח הזמנים ששלחת בשבוע שעבר.
+            Me: כן, הם ביקשו להקדים בשבועיים, ואני צריכה להחליט אם זה אפשרי.
+            Them: אז בואי נעבור על זה ונסגור היום.
             """),
 
         // MARK: More to tune on

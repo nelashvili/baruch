@@ -64,7 +64,11 @@ public final class AppModel {
                 Usage.tell(.settingChanged, [.setting: .name(UsageSetting.provider), .provider: setup.provider.usage, .duringCall: .flag(isLive)])
                 defaults.set(setup.provider.rawValue, forKey: "provider")
                 account = .checking
+                setup.model = Self.storedModel(of: setup.provider)
                 Task { await checkAccount() }
+            } else if setup.model != oldValue.model, setup.model != Self.storedModel(of: setup.provider) {
+                defaults.set(setup.model, forKey: Self.modelKey(setup.provider))
+                goneModel = nil
             }
         }
     }
@@ -129,10 +133,13 @@ public final class AppModel {
     /// `store` nil keeps calls in memory only. `assistant` is the host's own AI, which `Brand.assistantName` names. It is asked
     /// unless the user chose another. With `hostCalls` past calls are the host's, and `store` should be nil.
     public convenience init(store: (any CallStore)?, assistant: HostAssistant? = nil, hostCalls: HostCalls? = nil) {
-        let unlocking = Unlocking()
+        let unlocking = Unlocking(), missing = MissingModels()
         let library = CallLibrary(store: store) {
             if let command = ClaudeCLI.Provider(rawValue: Self.picked.rawValue) {
-                var cli = try await ClaudeCLI.find(provider: command)
+                let stored = Self.storedModel(of: Self.picked)
+                // Without a list the choice is taken at its word. If it isn't there, the first request says so.
+                var cli = try await ClaudeCLI.find(provider: command, model: ModelLists.shared[command].map { command.model(for: stored, in: $0).model.id } ?? stored)
+                cli.onMissingModel = { model in Task { @MainActor in missing.told?(command, model) } }
                 cli.isUnlocked = { unlocking.isOn }
                 return cli
             }
@@ -140,6 +147,7 @@ public final class AppModel {
             return assistant
         }
         self.init(session: CallSession(library: library), library: library, hostCalls: hostCalls, unlocking: unlocking)
+        missing.told = { [weak self] in self?.isMissing($1, of: $0) }
     }
 
     init(session: CallSession, library: CallLibrary, hostCalls: HostCalls? = nil, unlocking: Unlocking = .init()) {
@@ -151,6 +159,7 @@ public final class AppModel {
         var setup = CallSetup(language: defaults.string(forKey: Key.language).flatMap(LanguageSetting.init).flatMap { HostSettings.languages.contains($0) ? $0 : nil } ?? HostSettings.languages.first ?? .automatic,
                           userName: defaults.string(forKey: Key.userName) ?? NSFullUserName())
         setup.provider = Self.picked
+        setup.model = Self.storedModel(of: setup.provider)
         (setup.looksThingsUp, setup.searchesWeb, setup.isProactive) = (session.looksThingsUp, session.searchesWeb, session.answersAutomatically)
         setup.translatesWithAssistant = session.translatesWithAssistant
         if setup.provider != .claude { defaults.removeObject(forKey: Self.unlockedKey) }  // As when another AI is picked.
@@ -188,6 +197,69 @@ public final class AppModel {
     nonisolated private static var picked: AssistantProvider {
         let defaults = HostSettings.defaults
         return .picked(stored: defaults.string(forKey: "provider"), useCodex: defaults.bool(forKey: "useCodex"))
+    }
+
+    // MARK: Models
+
+    nonisolated static func modelKey(_ provider: AssistantProvider) -> String { "model." + provider.rawValue }
+    nonisolated private static func storedModel(of provider: AssistantProvider) -> String? { HostSettings.defaults.string(forKey: modelKey(provider)) }
+
+    /// What each program listed, for as long as the app runs.
+    final class ModelLists: Sendable {
+        static let shared = ModelLists()
+        private let lists = Mutex<[ClaudeCLI.Provider: [AssistantModel]]>([:])
+        subscript(provider: ClaudeCLI.Provider) -> [AssistantModel]? {
+            get { lists.withLock { $0[provider] } }
+            set { lists.withLock { $0[provider] = newValue } }
+        }
+    }
+    @MainActor private final class MissingModels {
+        var told: ((ClaudeCLI.Provider, String) -> Void)?
+        nonisolated init() {}
+    }
+
+    private var listed: [ClaudeCLI.Provider: [AssistantModel]] = [:]
+    /// Not offered although they are listed: a request found out that the account doesn't have them.
+    private var missing: [ClaudeCLI.Provider: Set<String>] = [:]
+    private func offered(_ provider: ClaudeCLI.Provider) -> [AssistantModel] {
+        (listed[provider] ?? provider.knownModels).filter { missing[provider]?.contains($0.id) != true }
+    }
+    /// The user's choice that turned out not to be there, until they pick again.
+    private var goneModel: (provider: ClaudeCLI.Provider, name: String)?
+
+    public var models: ModelOptions {
+        guard let command else { return .init() }
+        let list = offered(command)
+        return .init(choices: list.map { .init(id: $0.id, name: $0.name) }, used: command.model(for: setup.model, in: list).model.id,
+                     gone: goneModel?.provider == command ? goneModel?.name : nil)
+    }
+
+    /// Asks the program that is picked what models it has.
+    public func listModels() async {
+        guard let command, command.listsModels, let cli = try? await library.findAssistant() as? ClaudeCLI, cli.provider == command, let list = await cli.listModels() else { return }
+        offer(list, of: command)
+    }
+
+    func offer(_ list: [AssistantModel], of provider: ClaudeCLI.Provider) {
+        ModelLists.shared[provider] = list
+        listed[provider] = list
+        guard let stored = AssistantProvider(rawValue: provider.rawValue).flatMap(Self.storedModel), provider.model(for: stored, in: list).isGone else { return }
+        dropChoice(stored, of: provider)
+    }
+
+    /// A request found out that the account doesn't have this model.
+    func isMissing(_ model: String, of provider: ClaudeCLI.Provider) {
+        let before = offered(provider)
+        missing[provider, default: []].insert(model)
+        guard let stored = AssistantProvider(rawValue: provider.rawValue).flatMap(Self.storedModel), provider.model(for: stored, in: before).model.id == model else { return }
+        dropChoice(stored, of: provider)
+    }
+
+    /// Back to the default, and the user is told.
+    private func dropChoice(_ model: String, of provider: ClaudeCLI.Provider) {
+        defaults.removeObject(forKey: "model." + provider.rawValue)
+        if command == provider { setup.model = nil }
+        goneModel = (provider, provider.knownModels.first { $0.id == model }?.name ?? model)
     }
 
     /// Whether a description of the user's voice is kept. Looked at when Settings opens, since a call can teach it.
@@ -281,6 +353,7 @@ public final class AppModel {
         if !CGPreflightScreenCaptureAccess() { permissionProblems.append(.screenRecordingPermission) }
         if [.denied, .restricted].contains(AVCaptureDevice.authorizationStatus(for: .audio)) { permissionProblems.append(.microphonePermission) }
         await checkAccount()
+        if let command, command.listsModels, ModelLists.shared[command] == nil { Task { await listModels() } }
     }
 
     /// Runs while the choice of app is on screen.
@@ -334,6 +407,9 @@ public final class AppModel {
         // With the permission missing, the list fails too and the banner above already says why.
         if !permissionProblems.contains(.screenRecordingPermission), let error = session.appListError { problems.append(.other(error)) }
         if session.callID == nil, let error = session.error { problems.append(.other(error)) }
+        if let gone = models.gone {
+            problems.append(.failure(title: String(localized: "\(gone) isn't available"), detail: String(localized: "\(models.usedName) writes the notes and answers instead. You can pick another model in Settings.")))
+        }
         if let notice { problems.append(.failure(title: String(localized: "Nothing was kept of the last call"), detail: notice)) }
         if let problem = library.problem { problems.append(.other(problem)) }
         var form = PreCall(apps: session.apps.map { app in
@@ -542,7 +618,7 @@ public final class AppModel {
                 session.tally.asked += 1
                 session.notes?.answerNow()
             },
-            updateNotes: { [self] in Task { await session.notes?.updateNotes(isByHand: true) } },
+            updateNotes: { [self] in Task { await session.notes?.updateNotes() } },
             answerAutomatically: { [self] in setForThisCall(\.answersAutomatically, $0) },
             copy: { Self.copy($0) },
             fix: { [self] in fix($0) },

@@ -62,12 +62,12 @@ struct SlowCallTests {
         #expect(await eventually { call.pause?.limit?.kind == .fiveHour })
         let before = fake.runs
         call.add(question(1))
-        await call.updateNotes()
+        await call.updateNotes(byItself: true)
         #expect(fake.runs == before && call.answers.count == 1 && call.notesError == nil)
 
         // Credits were bought, say: what the user asks for finds out.
         FileManager.default.createFile(atPath: fake.folder.appending(path: "open").path, contents: nil)
-        await call.updateNotes(isByHand: true)
+        await call.updateNotes()
         #expect(call.notes.summary == "S" && fake.saved("input", run: before + 1).contains("phase 0") && fake.saved("input", run: before + 1).contains("phase 1"))
         #expect(await eventually { call.pause == nil })
         call.cancel()

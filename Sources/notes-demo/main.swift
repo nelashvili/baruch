@@ -7,6 +7,7 @@ import Foundation
 let usage = """
     usage: notes-demo [transcript.txt] [options]
       --provider claude|codex|agy|copilot  default claude
+      --model MODEL               for notes and answers, as the provider calls it (default the one Baruch uses)
       --language english|hebrew   default english
       --spoken english|hebrew     what the call is in, for answers and questions (default: as --language)
       --speed N                   play N times faster than the call (default 1)
@@ -36,7 +37,7 @@ let usage = """
       --only-lookups              nothing but lookups: no notes, answers or summary
       --calls FOLDER              saved calls that this one may continue, as Baruch keeps them
       --before DATE               only those that began before, such as 2026-12-20T15:00:00Z
-      --side-model MODEL          for looking up what the call is about (default the one for the answers)
+      --side-model MODEL          for looking up what the call is about (default sonnet)
       --look-up-now               at the end, look up what was just said, as the button does
     Transcript lines look like: [19:50:12] Them: text
     """
@@ -62,7 +63,7 @@ while let argument = arguments.popFirst() {
         filePaths.append(file)
     } else if argument.hasPrefix("--") {
         let known = ["language", "spoken", "speed", "interval", "background", "name", "participants", "ask", "slide", "markdown",
-                     "events", "arrival", "summary", "app", "provider", "kinds", "servers", "readers", "calls", "before", "side-model"]
+                     "events", "arrival", "summary", "app", "provider", "kinds", "servers", "readers", "calls", "before", "side-model", "model"]
         let name = String(argument.dropFirst(2))
         guard known.contains(name), let value = arguments.popFirst() else { fail(usage) }
         options[name] = value
@@ -133,13 +134,14 @@ do {
     let participants = (options["participants"] ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
     guard let provider = ClaudeCLI.Provider(rawValue: options["provider"] ?? "claude") else { fail(usage) }
     if wantsBriefing && provider != .claude { fail("--briefing requires Claude Code.") }
-    var cli = try await ClaudeCLI.find(provider: provider)
+    var cli = try await ClaudeCLI.find(provider: provider, model: options["model"])
     if let servers = options["servers"] {
         guard provider == .claude, FileManager.default.isReadableFile(atPath: servers) else { fail("--servers needs Claude Code and a file that can be read.") }
         cli.testServers = URL(filePath: servers).absoluteURL
         cli.testReaders = Set((options["readers"] ?? "").split(separator: ",").map(String.init))
     }
-    cli.sideAgentModel = options["side-model"]
+    if let model = options["side-model"] { cli.sideAgentModel = model }
+    cli.onMissingModel = { print("This account has no \($0), so another model is used.") }
     var earlierCalls: [EarlierCall] = []
     if let folder = options["calls"] {
         var before = Date.distantFuture
@@ -218,7 +220,7 @@ do {
     }
     log.write("start", ["transcript": path, "speed": speed, "interval": interval, "arrival": options["arrival"] ?? "start",
                         "language": language.rawValue, "name": options["name"], "lines": lines.count])
-    var lookupsDone = 0, looksAbout = false
+    var lookupsDone = 0, looksAbout: String?
     /// The topic being looked into, as the check that picked it told: what goes in the log beside what came of it.
     var picked: [String: Any?]?
     func logTopic(_ state: String, _ more: [String: Any?] = [:]) {
@@ -239,19 +241,20 @@ do {
         switch trace {
         case .cue(let text): print("  LOOK UP?  \(text)")
         case .decided(let kind, let query, let seconds): print("    \(kind?.rawValue ?? "nothing") after \(time(seconds)): \(query)")
-        case .matter(let query, let web, let wantsCV, let summary, let seconds):
-            looksAbout = query != nil
+        case .matter(let query, let importance, let why, let web, let wantsCV, let summary, let seconds):
+            looksAbout = importance == .passing ? nil : query
             logTopic("cancelled")
-            log.write("topic_check", ["query": query, "so_far": summary, "seconds": seconds])
-            // Why it was picked: the call as the model summed it up. How important it found the topic belongs here too.
-            if let query { picked = ["query": query, "web": web, "wants_cv": wantsCV, "so_far": summary] }
-            print("  ABOUT  \(query ?? "nothing yet") (\(time(seconds)))"
-                + (web.isEmpty ? "" : "\n    online: \(web)") + (wantsCV ? "\n    with the CV" : "") + "\n    so far: \(summary)")
-        case .dropped(let query): print("    already looked up, or over the limit: \(query)")
+            log.write("topic_check", ["query": query, "importance": importance?.rawValue, "why": why, "so_far": summary, "seconds": seconds])
+            if let query, importance != .passing { picked = ["query": query, "importance": importance?.rawValue, "why": why, "web": web, "wants_cv": wantsCV, "so_far": summary] }
+            print("  ABOUT  \(query ?? "nothing yet") (\([importance?.rawValue, time(seconds)].compactMap { $0 }.joined(separator: ", ")))"
+                + (why.isEmpty ? "" : "\n    why: \(why)") + (web.isEmpty ? "" : "\n    online: \(web)") + (wantsCV ? "\n    with the CV" : "") + "\n    so far: \(summary)")
+        case .dropped(let query):
+            if query == looksAbout { (looksAbout, picked) = (nil, nil) }
+            print("    already looked up, or over the limit: \(query)")
         case .ended(let lookup, let seconds, let reply):
             let tools = reply?.toolsUsed ?? [], denied = reply?.deniedTools ?? []
             lookupsDone += 1
-            if lookup.isAboutCall { looksAbout = false }
+            if lookup.isAboutCall { looksAbout = nil }
             let result: [String: Any?] = ["seconds": seconds, "facts": lookup.facts.map { "\($0.text) [\($0.source)]" }, "tools": tools, "web_queries": reply?.webQueries]
                 .merging(tokens(reply?.usage, hasPrices: hasPrices)) { a, _ in a }
             if lookup.isAboutCall {
@@ -372,7 +375,7 @@ do {
         addingLine = nil
     }
     try await wait(wantsLookups ? 26 : 6)
-    for _ in 0..<60 where looksAbout { try await wait(1) }
+    for _ in 0..<60 where looksAbout != nil { try await wait(1) }
     if looksUpNow {
         call.lookups.lookUpNow()
         while call.lookups.isLooking { try await wait(0.2) }

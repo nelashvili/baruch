@@ -158,6 +158,18 @@ struct CopilotTests {
         #expect(fake.model(run: 2) == "auto")
     }
 
+    @Test func aPickedModelAlsoWritesTheFinalNotes() async throws {
+        let fake = try FakeCopilot(FakeCopilot.answer("Hi"))
+        var cli = fake.cli, final = request
+        final.effort = .high
+        cli.model = "gpt-6.2-sol"
+        _ = try await cli.run(final)
+        #expect(fake.saved("arguments").contains("gpt-6.2-sol\n--reasoning-effort\nhigh"))
+        cli.model = "auto"
+        _ = try await cli.run(request)
+        #expect(fake.model(run: 2) == "auto" && !fake.saved("arguments", run: 2).contains("--reasoning-effort"))
+    }
+
     @Test(arguments: [
         (#"echo '{"type":"session.error","data":{"message":"402 Budget spent","statusCode":402}}'; exit 1"#, ClaudeError.usageLimit(resetsAt: nil, .init(phrase: .status, message: "402 Budget spent"))),
         (#"echo '{"type":"session.error","data":{"message":"You have exceeded your quota","statusCode":403}}'; exit 1"#, .usageLimit(resetsAt: nil, .init(phrase: .quota, message: "You have exceeded your quota"))),
