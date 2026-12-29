@@ -474,7 +474,7 @@ struct LookupToolTests {
     }
 
     @Test func theAccountsRunHasNoWayToTheWeb() async throws {
-        let fake = try FakeClaude(FakeClaude.result("ok"))
+        let fake = try FakeClaude(FakeClaude.say(#"{"type":"system","subtype":"init","tools":["Read","Glob","Grep","mcp__mail__get_message"]}"#) + "\n" + FakeClaude.result("ok"))
         var cli = fake.cli
         cli.testReaders = ["mcp__mail__get_message"]
         _ = try await cli.run(.init(instructions: "Find", prompt: "x", tools: .accounts(.init(tools: ["mcp__mail__get_message", "mcp__mail__send_message"], readers: ["mcp__mail__get_message"]))))

@@ -24,11 +24,18 @@ class Secrets(context: Context) {
         }.getOrNull()
     }
 
-    operator fun set(name: String, value: String?) {
-        if (value.isNullOrEmpty()) { saved.edit().remove(name).apply(); return }
-        val cipher = Cipher.getInstance(KIND)
-        cipher.init(Cipher.ENCRYPT_MODE, key())
-        saved.edit().putString(name, Base64.encodeToString(cipher.iv + cipher.doFinal(value.toByteArray()), Base64.NO_WRAP)).apply()
+    operator fun set(name: String, value: String?) { write(name, value, sync = false) }
+
+    /** Persists synchronously, returning true only if written to disk. */
+    fun setSync(name: String, value: String?): Boolean = write(name, value, sync = true)
+
+    private fun write(name: String, value: String?, sync: Boolean): Boolean {
+        val edit = if (value.isNullOrEmpty()) saved.edit().remove(name) else {
+            val cipher = Cipher.getInstance(KIND)
+            cipher.init(Cipher.ENCRYPT_MODE, key())
+            saved.edit().putString(name, Base64.encodeToString(cipher.iv + cipher.doFinal(value.toByteArray()), Base64.NO_WRAP))
+        }
+        return if (sync) edit.commit() else { edit.apply(); true }
     }
 
     private fun key(): SecretKey {

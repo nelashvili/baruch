@@ -28,7 +28,8 @@ public struct EarlierCall: Sendable {
         // The summary gets what the rest leaves, so that a long one doesn't cut off what was decided.
         let with = line(list("With", people), 200), decided = line(list("Decided", decisions), 400), open = line(list("Open", openItems), 300)
         let left = Self.length - [with, decided, open].reduce(0) { $0 + ($1?.count ?? 0) }
-        return ["## \(time), \(title)", with, line("Summary: " + summary, left), decided, open, path.map { "Transcript: \($0)" }].compactMap { $0 }.joined(separator: "\n")
+        let heading = line(title, 200) ?? ""
+        return ["## \(time), \(heading)", with, line("Summary: " + summary, left), decided, open, path.map { "Transcript: \($0)" }].compactMap { $0 }.joined(separator: "\n")
     }
 }
 

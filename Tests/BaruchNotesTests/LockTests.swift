@@ -78,6 +78,18 @@ struct LockTests {
         #expect(on.allowed.isSuperset(of: web) && on.denied.isDisjoint(with: web))
     }
 
+    @Test func deniedReadsAlsoCoverDataVolumeFirmlinkAndSideAgentBlocksWebMCP() throws {
+        let expanded = ClaudeCLI.LookUp.expandedDeniedReads(["Read(~/.ssh/**)", "Read(//**/.env*)"], home: "/Users/alice")
+        #expect(expanded == ["Read(~/.ssh/**)", "Read(//System/Volumes/Data/Users/alice/.ssh/**)", "Read(//**/.env*)"])
+        var lookUp = ClaudeCLI.LookUp(mcpTools: [Self.mail, "mcp__mail__fetch_url", "mcp__tavily__search"])
+        lookUp.isUnlocked = true
+        let args = lookUp.arguments(searchesWeb: true, isSideAgent: true)
+        let allowed = Set(try #require(args.firstIndex(of: "--allowedTools").map { args[$0 + 1] }).split(separator: ",").map(String.init))
+        let denied = Set(try #require(args.firstIndex(of: "--disallowedTools").map { args[$0 + 1] }).split(separator: ",").map(String.init))
+        #expect(!allowed.contains("mcp__mail__fetch_url") && !allowed.contains("mcp__tavily__search"))
+        #expect(denied.contains("mcp__mail__fetch_url") && denied.contains("WebFetch") && denied.contains(ClaudeCLI.LookUp.savedCalls))
+    }
+
     /// Tools listed without the lock have no list of what is refused, so they are no use once it is back.
     @Test func whatWasListedWithoutTheLockDoesntRunWithIt() async throws {
         let fake = try FakeClaude("exit 1")

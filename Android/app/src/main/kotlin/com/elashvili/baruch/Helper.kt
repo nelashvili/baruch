@@ -36,6 +36,7 @@ class Helper(private val context: Context) {
 
     private val adb by lazy { AdbKey(context) }
     private val saved = context.getSharedPreferences("helper", Context.MODE_PRIVATE)
+    private val secrets by lazy { Secrets(context) }
     private val resolver get() = context.contentResolver
     /** Changes with every install, so an update replaces the helper of the version before. */
     private val build = context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime
@@ -118,7 +119,8 @@ class Helper(private val context: Context) {
     private fun start() {
         val secret = ByteArray(32).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
         val port = Random.nextInt(20_000, 32_000)
-        saved.edit().putString("secret", secret).putInt("port", port).commit()
+        check(secrets.setSync(SECRET_NAME, secret)) { "Could not save helper secret." }
+        saved.edit().remove("secret").putInt("port", port).commit()
         // On its own: a line that also starts the helper would match, and end itself.
         shell("pkill -f 'helper[.]Daemon'; pm grant ${context.packageName} ${Manifest.permission.WRITE_SECURE_SETTINGS}; " +
             // The floating panel, which would otherwise take a trip to Settings.
@@ -165,7 +167,11 @@ class Helper(private val context: Context) {
     }
 
     private fun open(): Connection {
-        val secret = saved.getString("secret", null) ?: error("never started")
+        val secret = secrets[SECRET_NAME]?.also {
+            if (saved.contains("secret")) saved.edit().remove("secret").apply()
+        } ?: saved.getString("secret", null)?.also {
+            if (secrets.setSync(SECRET_NAME, it)) saved.edit().remove("secret").commit()
+        } ?: error("never started")
         val socket = Socket()
         try {
             socket.connect(InetSocketAddress("127.0.0.1", saved.getInt("port", 0)), 1_000)
@@ -198,7 +204,7 @@ class Helper(private val context: Context) {
 
     companion object {
         const val TAG = "Baruch"
-        private const val CHANNEL = "connection"; private const val NOTE = 14
+        private const val CHANNEL = "connection"; private const val NOTE = 14; private const val SECRET_NAME = "helper-secret"
 
         fun tellToPair(context: Context) {
             val notes = context.getSystemService(NotificationManager::class.java)

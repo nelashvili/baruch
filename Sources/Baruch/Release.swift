@@ -31,6 +31,18 @@ struct Release: Equatable {
         SHA256.hash(data: try Data(contentsOf: file, options: .mappedIfSafe)).map { String(format: "%02x", $0) }.joined()
     }
 
+    /// Whether this running app is a Developer ID-signed bundle, checked without consulting any test flags.
+    static let isPublished: Bool = {
+        let id = Bundle.main.bundleIdentifier ?? ""
+        return Bundle.main.bundleURL.pathExtension == "app" && isGenuine(Bundle.main.bundleURL, id: id, isNotarized: false)
+    }()
+
+    /// Whether `url` is a valid HTTPS download link for Baruch's own GitHub releases.
+    static func isOfficialDownload(_ url: URL) -> Bool {
+        url.scheme == "https" && url.host == "github.com" && url.port == nil && url.user == nil
+            && url.standardized.path.hasPrefix("/nelashvili/baruch/releases/download/")
+    }
+
     /// Whether the app was signed by Baruch's developer for giving to others, and hasn't changed since. `isNotarized` also asks
     /// for Apple's approval.
     static func isGenuine(_ app: URL, id: String, isNotarized: Bool) -> Bool {

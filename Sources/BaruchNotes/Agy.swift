@@ -112,7 +112,11 @@ extension ClaudeCLI {
                 case "step_update":
                     if let step = event.step_update, step.step_type == "tool", let name = step.tool_name, step.state != "ACTIVE" {
                         toolsUsed.append(name)
-                        if step.state == "ERROR" { deniedTools.append(name) }
+                        if step.state == "ERROR" {
+                            deniedTools.append(name)
+                        } else if !(name == "finish" || (searchesWeb && name == Self.agyWebTool)) {
+                            throw ClaudeError.failed(String(localized: "its tools couldn't be limited.") + " (\(name))", .toolsNotLimited)
+                        }
                     }
                     if event.step_update?.step_type == "agent_response",
                        let delta = event.step_update?.text_delta, !delta.isEmpty {

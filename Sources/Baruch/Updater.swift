@@ -39,15 +39,22 @@ final class Updater {
     /// Told once, however often its download is tried.
     @ObservationIgnored private var found: Version?
     private static let day = Duration.seconds(86_400)
-    /// For trying an update: -test-update-feed <URL of a list like GitHub's>. What it offers is checked like any other.
-    private static let feed = UserDefaults.standard.string(forKey: "test-update-feed").flatMap(URL.init) ?? Release.feed
+    /// True in the shipped `com.elashvili.baruch` app; a local trial copy with its own ID can still test feeds.
+    private static let isOfficialRelease: Bool = {
+        #if PUBLISHED
+        true
+        #else
+        Release.isPublished && Bundle.main.bundleIdentifier == "com.elashvili.baruch"
+        #endif
+    }()
+    /// For trying an update: -test-update-feed <URL of a list like GitHub's>. Ignored in published builds.
+    private static let feed = isOfficialRelease ? Release.feed : (UserDefaults.standard.string(forKey: "test-update-feed").flatMap(URL.init) ?? Release.feed)
     /// The version Baruch last ended for. If it's still newer than this one, that failed, and ending again would go on forever.
     private static let triedKey = "updateTried"
 
     private init() {
         // Only a published build. One built here has a low version, and would be replaced with the release.
-        let id = Bundle.main.bundleIdentifier ?? ""
-        let isPublished = !AutomatedRun.isRequested && Bundle.main.bundleURL.pathExtension == "app" && Release.isGenuine(Bundle.main.bundleURL, id: id, isNotarized: false)
+        let isPublished = !AutomatedRun.isRequested && Release.isPublished
         current = isPublished ? (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String).flatMap(Version.init) : nil
     }
 
@@ -145,7 +152,10 @@ final class Updater {
         if found != release.version { Usage.tell(.update, [.step: .name(UsageStep.found)]) }
         found = release.version
         let new: (app: URL, folder: URL)
-        do { new = try await Self.stage(release, for: app, id: Bundle.main.bundleIdentifier ?? "") }
+        do {
+            guard Self.feed != Release.feed || Release.isOfficialDownload(release.file) else { throw Problem.notGenuine }
+            new = try await Self.stage(release, for: app, id: Bundle.main.bundleIdentifier ?? "")
+        }
         catch let why as Problem {
             refused = (release, why, .now)
             throw why

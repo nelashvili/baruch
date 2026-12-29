@@ -11,6 +11,8 @@ import android.content.pm.ServiceInfo
 import android.graphics.drawable.Icon
 import android.util.Log
 import io.github.muntashirakon.adb.android.AdbMdns
+import java.net.InetAddress
+import java.net.NetworkInterface
 import kotlin.concurrent.thread
 
 /**
@@ -30,10 +32,11 @@ class PairingService : Service() {
         val code = intent?.let { RemoteInput.getResultsFromIntent(it) }?.getCharSequence(CODE)?.toString()?.filter(Char::isDigit)
         if (code != null) pair(code) else if (search == null) {
             search = AdbMdns(this, AdbMdns.SERVICE_TYPE_TLS_PAIRING) { host, port ->
-                if (host != null && port > 0) {
+                if (host == null || port <= 0) found = null
+                else if (isThisDevice(host)) {
                     found = host.hostAddress!! to port
                     show(note("Type the six-digit code you see in Settings.", asksForCode = true))
-                } else found = null
+                }
             }.also { it.start() }
         }
         return START_NOT_STICKY
@@ -77,6 +80,10 @@ class PairingService : Service() {
         }
         return builder.build()
     }
+
+    /** Accepts only loopback or addresses bound to this device, never another phone on the LAN. */
+    private fun isThisDevice(host: InetAddress): Boolean =
+        host.isLoopbackAddress || runCatching { NetworkInterface.getByInetAddress(host) != null }.getOrDefault(false)
 
     companion object { private const val CHANNEL = "pairing"; private const val CODE = "code"; private const val ID = 1 }
 }

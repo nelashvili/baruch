@@ -95,6 +95,8 @@ public final class CallNotes {
     /// The AI is left alone for now, except for what the user asks for. The lines wait, and the notes catch up.
     public private(set) var pause: AssistantPause?
     private var configuration: Configuration
+    /// Kept separate from `configuration.background` so private pre-call briefing facts never enter web-search query builders.
+    private var briefing = ""
     /// What the notes are written in. It may differ from what is spoken, and can change during the call.
     public var language: NotesLanguage {
         get { configuration.language }
@@ -253,7 +255,7 @@ public final class CallNotes {
 
     /// Adds what was looked up before the call to the background, for the answers and notes from now on.
     public func addBriefing(_ briefing: String) {
-        configuration.background = Briefing.merge(briefing, into: configuration.background)
+        self.briefing = Self.join(self.briefing, briefing)
     }
 
     /// Adds more background once the call goes on, for the answers and notes from now on.
@@ -267,7 +269,7 @@ public final class CallNotes {
     }
 
     /// What Claude is told before the call: what the user wrote, and the briefing once it is added.
-    public var background: String { configuration.background }
+    public var background: String { Briefing.merge(briefing, into: configuration.background) }
 
     /// Answers right away: the given question, or whatever is open in the conversation.
     public func answerNow(_ question: String? = nil) {
@@ -296,7 +298,7 @@ public final class CallNotes {
         let slide = slideIsInNotes ? nil : self.slide
         var request = AssistantRequest(
             instructions: Prompts.notesInstructions(configuration.language, spoken: spokenLanguage, microphoneOnly: configuration.microphoneOnly),
-            prompt: Prompts.notesPrompt(background: configuration.background, userName: configuration.userName,
+            prompt: Prompts.notesPrompt(background: background, userName: configuration.userName,
                                         participants: configuration.participants, previous: notes, memory: memory,
                                         context: context, new: new, slide: slide),
             jpeg: slide?.jpeg, jsonSchema: Prompts.notesSchema, job: .notes)
@@ -344,7 +346,7 @@ public final class CallNotes {
         guard !lines.isEmpty else { return CallSummary() }
         var request = AssistantRequest(
             instructions: Prompts.summaryInstructions(configuration.language, microphoneOnly: configuration.microphoneOnly),
-            prompt: Prompts.summaryPrompt(background: configuration.background, userName: configuration.userName,
+            prompt: Prompts.summaryPrompt(background: background, userName: configuration.userName,
                                           participants: configuration.participants, transcript: lines, slides: slideTexts),
             jsonSchema: Prompts.summarySchema, effort: .high,
             // Four minutes is plenty for half an hour of talk, and little for three hours of it.
@@ -504,7 +506,7 @@ public final class CallNotes {
         let id = entry.id
         var request = AssistantRequest(
             instructions: Prompts.answerInstructions(spoken(in: entry.question ?? ""), microphoneOnly: configuration.microphoneOnly),
-            prompt: Prompts.answerPrompt(background: configuration.background, notes: notes, memory: memory, recent: recentLines(),
+            prompt: Prompts.answerPrompt(background: background, notes: notes, memory: memory, recent: recentLines(),
                                          slide: slide, question: entry.question, userName: configuration.userName,
                                          participants: configuration.participants,
                                          detected: detected, found: found, files: fileText(for: entry.question)),
@@ -637,7 +639,7 @@ public final class CallNotes {
         let asked = Date()
         let reply = try await assistant.run(AssistantRequest(
             instructions: Prompts.hintsInstructions(spoken(in: answer.question ?? ""), microphoneOnly: configuration.microphoneOnly),
-            prompt: Prompts.hintsPrompt(background: configuration.background, notes: notes, memory: memory, recent: recentLines(), slide: slide,
+            prompt: Prompts.hintsPrompt(background: background, notes: notes, memory: memory, recent: recentLines(), slide: slide,
                                         question: answer.question, userName: configuration.userName,
                                         participants: configuration.participants, hints: answer.text, found: found, files: fileText(for: answer.question)),
             jpeg: slide?.jpeg, timeout: .seconds(40), job: .hints))

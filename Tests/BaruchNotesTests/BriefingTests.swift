@@ -27,7 +27,8 @@ struct BriefingTests {
           --help) echo '  --permission-prompts <target>' ;;
           *"Reply with OK."*) \(initLine(tools))
             exec sleep 60 ;;
-          *) \(FakeClaude.say(#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"mcp__claude_ai_Google_Calendar__list_events","input":{}}]}}"#))
+          *) \(initLine(["Read", "Glob", "Grep", "mcp__claude_ai_Google_Calendar__list_events"], runsHooks: false))
+            \(FakeClaude.say(#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"mcp__claude_ai_Google_Calendar__list_events","input":{}}]}}"#))
             \(FakeClaude.say(#"{"type":"result","is_error":false,"result":"\#(reply)","permission_denials":[{"tool_name":"mcp__x__send"}]}"#))
             ;;
         esac
@@ -49,7 +50,7 @@ struct BriefingTests {
     }
 
     @Test func lookingUpKeepsTheUsersServersButOnlyReads() async throws {
-        let fake = try FakeClaude(FakeClaude.result("ok"), environment: ["HOME": "/nowhere", "PATH": "/usr/bin"])
+        let fake = try FakeClaude(FakeClaude.say(#"{"type":"system","subtype":"init","tools":["Read","Glob","Grep"]}"#) + "\n" + FakeClaude.result("ok"), environment: ["HOME": "/nowhere", "PATH": "/usr/bin"])
         var request = AssistantRequest(instructions: "Brief me", prompt: "PRIVATE words")
         let lookUp = ClaudeCLI.LookUp(tools: Self.tools)
         request.tools = .accounts(lookUp)

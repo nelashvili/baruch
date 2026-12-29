@@ -282,6 +282,20 @@ public struct ClaudeCLI: Assistant {
                 || !webServers.isDisjoint(with: server.split { !$0.isLetter && !$0.isNumber }.map(String.init)))
         }
 
+        /// Mirrors `~/` deny rules onto macOS's APFS `/System/Volumes/Data` firmlink (not a symlink, so `realpath` preserves it).
+        static func expandedDeniedReads(_ rules: [String], home: String = NSHomeDirectory()) -> [String] {
+            let resolved = URL(filePath: home).resolvingSymlinksInPath().path.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            let base = resolved.hasPrefix("System/Volumes/Data/") ? String(resolved.dropFirst("System/Volumes/Data/".count)) : resolved
+            guard !base.isEmpty else { return rules }
+            return rules.flatMap { rule -> [String] in
+                guard rule.hasPrefix("Read(~/"), rule.hasSuffix(")") else { return [rule] }
+                let suffix = rule.dropFirst("Read(~/".count).dropLast()
+                var expanded = [rule, "Read(//System/Volumes/Data/\(base)/\(suffix))"]
+                if "/\(base)" != home { expanded.append("Read(//\(base)/\(suffix))") }
+                return expanded
+            }
+        }
+
         /// The side agent gets the notes of earlier calls from Baruch. In this folder it would also find the call in progress.
         static let savedCalls = "Read(~/Library/Application Support/Baruch/Calls/**)"
 
@@ -289,16 +303,17 @@ public struct ClaudeCLI: Assistant {
 
         func arguments(searchesWeb: Bool, isSideAgent: Bool = false) -> [String] {
             let files = (readsFiles ? Self.builtInTools : []) + (searchesWeb ? [ClaudeCLI.webTool] : [])
-            // Without the lock, the choice to stay off the web still holds.
-            let offWeb = isUnlocked && !searchesWeb ? mcpTools.filter(Self.mayReachWeb) : []
+            // Without the lock, the choice to stay off the web still holds; sideAgent never enables web-reaching MCP tools.
+            let offWeb = isUnlocked && (!searchesWeb || isSideAgent) ? mcpTools.filter(Self.mayReachWeb) : []
             var arguments = [
                 "--tools", files.joined(separator: ","),
                 "--permission-mode", "dontAsk",
             ]
             if supportsPermissionPrompts { arguments += ["--permission-prompts", "none"] }
+            let deniedPaths = Self.expandedDeniedReads(Self.deniedReads + [Self.savedCalls])
             arguments += [
                 "--allowedTools", (files + mcpTools.filter { !offWeb.contains($0) }).joined(separator: ","),
-                "--disallowedTools", (Self.deniedBuiltInTools + (isSideAgent ? ["WebFetch", Self.savedCalls] : []) + Self.deniedReads + (isUnlocked ? offWeb : denyPatterns + deniedMCPTools)).joined(separator: ","),
+                "--disallowedTools", (Self.deniedBuiltInTools + ["WebFetch"] + deniedPaths + (isUnlocked ? offWeb : denyPatterns + deniedMCPTools)).joined(separator: ","),
             ]
             return arguments
         }
@@ -600,7 +615,9 @@ public struct ClaudeCLI: Assistant {
         var sideAgentSearches: Bool?
         switch request.tools {
         case .none: break
-        case .accounts: environment = Self.lookUpEnvironment(environment)
+        case .accounts:
+            sideAgentSearches = false
+            environment = Self.lookUpEnvironment(environment)
         case .web: isWeb = true
         case .sideAgent(_, let searchesWeb):
             sideAgentSearches = searchesWeb

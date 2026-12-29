@@ -13,6 +13,13 @@ struct UpdateTests {
         try Release.newest(in: JSONSerialization.data(withJSONObject: releases), above: version(current))?.version.description
     }
 
+    @Test func officialDownloadAcceptsOnlyBaruchGitHubReleases() {
+        #expect(Release.isOfficialDownload(URL(string: "https://github.com/nelashvili/baruch/releases/download/v1.0/Baruch-1.0-update.zip")!))
+        #expect(!Release.isOfficialDownload(URL(string: "http://github.com/nelashvili/baruch/releases/download/v1.0/Baruch-1.0-update.zip")!))
+        #expect(!Release.isOfficialDownload(URL(string: "https://evil.example/nelashvili/baruch/releases/download/v1.0/Baruch-1.0-update.zip")!))
+        #expect(!Release.isOfficialDownload(URL(string: "https://github.com/other/repo/releases/download/v1.0/Baruch-1.0-update.zip")!))
+    }
+
     @Test func versionsCompareByNumber() {
         #expect(version("0.10") > version("0.9"))
         #expect(version("0.3.1") > version("0.3"))

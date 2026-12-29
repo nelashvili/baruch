@@ -3,7 +3,9 @@
 # SIGN_IDENTITY chooses the certificate; VERSION and BUILD set the version. release.sh makes the one to publish.
 set -euo pipefail
 cd "$(dirname "$0")"
-swift build -c release --product Baruch
+swift_flags=()
+[ -z "${RELEASE:-}" ] || swift_flags=(-Xswiftc -DPUBLISHED)
+swift build -c release ${swift_flags[@]+"${swift_flags[@]}"} --product Baruch
 ./whisper-server.sh
 app=build/Baruch.app
 rm -rf "$app"

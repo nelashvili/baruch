@@ -255,7 +255,12 @@ extension SavedCall {
 
     /// Nothing said on a call may become a link, an image or HTML in the file.
     static func withoutLinks(_ markdown: String) -> String {
-        markdown.replacingOccurrences(of: "](", with: "] (").replacingOccurrences(of: "<", with: "&lt;") + "\n"
+        markdown
+            .replacingOccurrences(of: "](", with: "] (")
+            .replacingOccurrences(of: "][", with: "] [")
+            .replacingOccurrences(of: "]:", with: "] :")
+            .replacingOccurrences(of: "[[", with: "[ [")
+            .replacingOccurrences(of: "<", with: "&lt;") + "\n"
     }
 
     // MARK: Sharing

@@ -353,22 +353,47 @@ public final class CallLookups {
             let transcripts = await Task.detached { EarlierCallFiles(earlier) }.value
             defer { transcripts.remove() }
             try Task.checkCancellation()
+            // Accounts/files and web search never share a run, so nothing read from private sources can leave in a query.
+            var privateTopic = topic
+            privateTopic.web = ""
             let found = try await assistant.run(AssistantRequest(
-                instructions: Prompts.sideAgentInstructions(conversation.language, searchesWeb: !topic.web.isEmpty),
-                prompt: Prompts.sideAgentPrompt(topic, now: Date(), userName: conversation.userName, participants: conversation.participants,
+                instructions: Prompts.sideAgentInstructions(conversation.language, searchesWeb: false),
+                prompt: Prompts.sideAgentPrompt(privateTopic, now: Date(), userName: conversation.userName, participants: conversation.participants,
                                                 pastCalls: zip(earlier, transcripts.paths).map { $0.described(at: $1) },
                                                 // What is in the user's files stays out of the accounts and the web.
                                                 shown: shown.filter { $0.kind != .files }.flatMap(\.facts).suffix(12).map(\.text)),
-                timeout: try left(until: end), tools: .sideAgent(tools, searchesWeb: !topic.web.isEmpty), job: .topic))
+                timeout: try left(until: end), tools: .sideAgent(tools, searchesWeb: false), job: .topic))
             onUsage(found.usage)
             try Task.checkCancellation()
+            var candidates = Lookup.facts(in: found.text, most: 4)
+            if !topic.web.isEmpty, allowed.contains(.web), !assistant.isPaused(AssistantRequest(instructions: "", prompt: "", tools: .web, job: .topic)) {
+                do {
+                    let webReply = try await assistant.run(AssistantRequest(
+                        instructions: Prompts.webInstructions(conversation.language),
+                        prompt: Prompts.webPrompt(topic.web),
+                        timeout: try left(until: end), tools: .web, job: .topic))
+                    onUsage(webReply.usage)
+                    try Task.checkCancellation()
+                    candidates += Lookup.facts(in: webReply.text, most: 4)
+                } catch {
+                    if Task.isCancelled { throw error }
+                    if let index = matters.lastIndex(where: { Lookup.isSame($0.query, topic.query) }) { matters[index].web = "" }
+                }
+            } else if !topic.web.isEmpty, let index = matters.lastIndex(where: { Lookup.isSame($0.query, topic.query) }) {
+                matters[index].web = ""
+            }
             if let index = matters.lastIndex(where: { Lookup.isSame($0.query, topic.query) }) {
                 let who = MatterDecision.who(in: found.text)
                 if !who.isEmpty { matters[index].who = who }
             }
             // A question may have brought some of it up in the meantime.
             let known = shown.flatMap(\.facts)
-            lookup.facts = Lookup.facts(in: found.text, most: 4).filter { fact in !known.contains { fact.isCovered(by: $0) } }
+            var fresh: [Lookup.Fact] = []
+            for fact in candidates where !known.contains(where: { fact.isCovered(by: $0) }) && !fresh.contains(where: { fact.isCovered(by: $0) }) {
+                fresh.append(fact)
+                if fresh.count == 4 { break }
+            }
+            lookup.facts = fresh
             lookup.state = lookup.facts.isEmpty ? .nothing : .found
             trace?(.ended(lookup, seconds: seconds(), found))
             show(lookup)
