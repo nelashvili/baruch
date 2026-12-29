@@ -4,7 +4,7 @@ A live notetaker for calls on your Mac. Baruch listens to the meeting app you're
 
 **[Download Baruch 0.6 for Mac](https://github.com/nelashvili/baruch/releases/tag/v0.6)** · **[Baruch 0.2 for Android](https://github.com/nelashvili/baruch/releases/tag/android-v0.2)** · [How to install it](#install)
 
-**New, 29 December 2026:** with Claude Code, Baruch now costs less than half as much of your plan, because it uses Sonnet. You can pick the model for each AI program: [Settings has Opus](docs/details.md#notes-and-answers). At a usage limit it says which one, and waits instead of failing.
+**New, 29 December 2026:** with Claude Code, Baruch now uses Sonnet, and notes and answers cost less than half as much in our test. You can pick the model for each AI program: [Settings has Opus](docs/details.md#notes-and-answers). At a usage limit it says which one, and waits instead of failing.
 
 ## Why "Baruch"?
 
