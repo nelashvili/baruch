@@ -214,6 +214,26 @@ struct HostTests {
         #expect(session.answersAutomatically == !usual[2])
     }
 
+    @Test(arguments: [true, false]) func withoutProactiveModeOnlyTheFinalNotesAreWritten(fromTheStart: Bool) async throws {
+        let jobs = Mutex<[RequestJob]>([]), store = FakeStore()
+        let model = make(store, assistant: HostAssistant { request in
+            jobs.withLock { $0.append(request.job) }
+            return AsyncThrowingStream { $0.yield(Self.summary); $0.finish() }
+        }), session = model.session
+        session.answersAutomatically = !fromTheStart
+        session.beginCall()
+        let id = try #require(session.callID)
+        #expect(await eventually { session.notes != nil })
+        if !fromTheStart { model.liveActions.answerAutomatically(false) }  // Goes back when the call ends.
+        #expect(session.notes?.isQuiet == true && model.liveCall?.answersAutomatically == false)
+        say("So how many people were in the beta?", .them, in: session)
+        await session.notes?.updateNotes(byItself: true)
+        await model.stop()
+        #expect(session.answersAutomatically == !fromTheStart)
+        #expect(store.saved.withLock { $0[id]?.final?.summary } == "Beta went well.")
+        #expect(jobs.withLock { $0.filter { $0 != .names } } == [.finalNotes])
+    }
+
     /// Its briefing never ends by itself.
     private final class SlowReader: Assistant {
         let briefings = Mutex((begun: 0, cancelled: 0))

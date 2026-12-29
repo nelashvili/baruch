@@ -42,10 +42,12 @@ struct Screen: Identifiable {
         Screen("1-before-call-notices-narrow", 340, 780) { notices() },
         Screen("1-before-call-hebrew", 620, 740) { pre(PreCall(apps: Samples.apps, account: Samples.account, hebrewModelReady: false), CallSetup(appID: "chrome", language: .hebrew, userName: "דנה", participants: "מאיה, תומר", background: Samples.backgroundHebrew)) },
         Screen("1-before-call-language-set", 620, 720) { pre(PreCall(apps: Samples.apps, account: Samples.account), CallSetup(appID: "chrome", language: .hebrew, userName: "Dana")) },
+        Screen("1-before-call-quiet", 620, 740) { pre(PreCall(apps: Samples.apps, account: Samples.account), edited(CallSetup(appID: "chrome", userName: "Dana")) { $0.isProactive = false }) },
         Screen("1-before-call-waiting", 360, 720) { pre(PreCall(apps: Samples.apps, account: Samples.account, isWaiting: true), CallSetup(userName: "Dana")) },
         Screen("1-settings") { settings(CallSetup()) },
         Screen("1-settings-no-guardrails") { settings(edited(CallSetup()) { $0.isClaudeUnlocked = true }) },
         Screen("1-settings-lookups-off") { settings(edited(CallSetup()) { $0.looksThingsUp = false }) },
+        Screen("1-settings-quiet") { settings(edited(CallSetup()) { $0.isProactive = false }) },
         Screen("1-settings-small-screen", 440, 500) { SettingsPage(most: 500) { settings(CallSetup()) } },
         Screen("1-settings-whole") {
             SettingsPage(most: 2000) {
@@ -105,6 +107,7 @@ struct Screen: Identifiable {
         live("2-live-mixed-transcript", Samples.live(transcript: Samples.transcriptMixed), tab: .transcript),
 
         live("2-live-answers-off", Samples.edited(Samples.live()) { $0.answersAutomatically = false }),
+        live("2-live-quiet", Samples.edited(Samples.live(answers: [], notes: LiveNotes())) { $0.answersAutomatically = false; $0.lookupPlaces = .init(accounts: true, web: true) }),
         live("2-live-updating", Samples.edited(Samples.live()) { $0.isUpdatingNotes = true }),
         live("2-live-no-sound", Samples.live(answers: [], notes: LiveNotes(), problems: [.noSound("Google Chrome")], transcript: [])),
         live("2-live-microphone", Samples.room(.chosen)),

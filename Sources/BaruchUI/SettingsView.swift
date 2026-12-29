@@ -67,15 +67,18 @@ public struct SettingsView: View {
     }
 
     private var proactiveDetail: Text {
-        if setup.provider == .host, let detail = Brand.current.proactiveDetail { return Text("\(Text("Suggests answers when someone asks you a question.")) \(Text(verbatim: detail))") }
-        return provider == .claude && setup.looksThingsUp ? Text("Suggests answers when someone asks you a question, and prepares a short briefing as a call starts.")
-            : Text("Suggests answers when someone asks you a question.")
+        if setup.provider == .host, let detail = Brand.current.proactiveDetail { return Text("\(suggests) \(Text(verbatim: detail))") }
+        return provider == .claude && setup.looksThingsUp ? Text("Suggests answers, keeps a summary as people talk, and prepares a short briefing as a call starts. Off, only the transcript goes on, and the notes come after the call.")
+            : suggests
     }
+
+    private var suggests: Text { Text("Suggests answers and keeps a summary as people talk. Off, only the transcript goes on, and the notes come after the call.") }
 
     /// Nil for a host's AI, which looks nothing up.
     private var lookupDetail: Text? {
         switch provider {
         case .host: nil
+        case .claude where !setup.isProactive, .agy where !setup.isProactive: Text("Only when you ask, with Look it up, because Proactive mode is off.")
         case .claude where setup.isClaudeUnlocked: Text("Finds facts as people talk, also without a question: in your calendar, email, chat, files and past calls.")
         case .claude: Text("Finds facts as people talk, also without a question: in your calendar, email, chat, files and past calls. Read-only.")
         case .agy: Text("Finds facts as people talk. Antigravity CLI looks only on the web.")

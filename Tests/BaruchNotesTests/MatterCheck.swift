@@ -44,7 +44,7 @@ struct MatterCheck {
     private static let prices = Mutex<[Double]>([])
 
     private static func ask(_ item: MatterCase, _ cli: ClaudeCLI) async -> (MatterCase, Bool, Bool?, String) {
-        var soFar = "", looked = item.earlier.map { MatterDecision.Topic(query: $0) }, found: [MatterDecision.Topic] = [], number = 0, places: [Int] = []
+        var soFar = "", passed: [String] = [], looked = item.earlier.map { MatterDecision.Topic(query: $0) }, found: [MatterDecision.Topic] = [], number = 0, places: [Int] = []
         for (place, part) in item.talk.components(separatedBy: "\n---\n").enumerated() {
             let lines = part.split(whereSeparator: \.isNewline).map { text in
                 number += 1
@@ -59,7 +59,9 @@ struct MatterCheck {
                 guard let json = HostAssistant.json(in: reply.text) else { return (item, false, nil, "no JSON: \(reply.text.prefix(200))") }
                 let decision = try JSONDecoder().decode(MatterDecision.self, from: json)
                 soFar = decision.summary
-                if let topic = decision.topic?.unseen(after: looked) { found.append(topic); places.append(place); looked.append(topic) }
+                guard let topic = decision.topic?.unseen(after: looked) else { continue }
+                // As in a call: it isn't looked into and may come again.
+                if topic.importance == .passing { passed.append("\(place): \(topic.query) (\(topic.why))") } else { found.append(topic); places.append(place); looked.append(topic) }
             } catch { return (item, false, nil, "failed: \(error)") }
         }
         let isRight = item.has.isEmpty ? found.isEmpty
@@ -67,6 +69,7 @@ struct MatterCheck {
         // Nothing for the web, or the right name each time there is one.
         let searches = found.map { $0.web.lowercased() }.filter { !$0.isEmpty }
         let isWebRight = item.web.map { names in names.isEmpty ? searches.isEmpty : !searches.isEmpty && searches.allSatisfy { web in names.contains { web.contains($0) } } }
-        return (item, isRight, isWebRight, found.isEmpty ? "-" : zip(places, found).map { "\($0): \($1.query) | web: \($1.web.isEmpty ? "-" : $1.web)\($1.wantsCV ? " | cv" : "")" }.joined(separator: "  THEN  "))
+        let left = passed.isEmpty ? "" : "  IN PASSING  " + passed.joined(separator: ", ")
+        return (item, isRight, isWebRight, (found.isEmpty ? "-" : zip(places, found).map { "\($0): \($1.query) | \($1.importance?.rawValue ?? "unrated"): \($1.why) | web: \($1.web.isEmpty ? "-" : $1.web)\($1.wantsCV ? " | cv" : "")" }.joined(separator: "  THEN  ")) + left)
     }
 }

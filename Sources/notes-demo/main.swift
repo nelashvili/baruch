@@ -218,7 +218,7 @@ do {
     }
     log.write("start", ["transcript": path, "speed": speed, "interval": interval, "arrival": options["arrival"] ?? "start",
                         "language": language.rawValue, "name": options["name"], "lines": lines.count])
-    var lookupsDone = 0, looksAbout = false
+    var lookupsDone = 0, looksAbout: String?
     /// The topic being looked into, as the check that picked it told: what goes in the log beside what came of it.
     var picked: [String: Any?]?
     func logTopic(_ state: String, _ more: [String: Any?] = [:]) {
@@ -239,19 +239,20 @@ do {
         switch trace {
         case .cue(let text): print("  LOOK UP?  \(text)")
         case .decided(let kind, let query, let seconds): print("    \(kind?.rawValue ?? "nothing") after \(time(seconds)): \(query)")
-        case .matter(let query, let web, let wantsCV, let summary, let seconds):
-            looksAbout = query != nil
+        case .matter(let query, let importance, let why, let web, let wantsCV, let summary, let seconds):
+            looksAbout = importance == .passing ? nil : query
             logTopic("cancelled")
-            log.write("topic_check", ["query": query, "so_far": summary, "seconds": seconds])
-            // Why it was picked: the call as the model summed it up. How important it found the topic belongs here too.
-            if let query { picked = ["query": query, "web": web, "wants_cv": wantsCV, "so_far": summary] }
-            print("  ABOUT  \(query ?? "nothing yet") (\(time(seconds)))"
-                + (web.isEmpty ? "" : "\n    online: \(web)") + (wantsCV ? "\n    with the CV" : "") + "\n    so far: \(summary)")
-        case .dropped(let query): print("    already looked up, or over the limit: \(query)")
+            log.write("topic_check", ["query": query, "importance": importance?.rawValue, "why": why, "so_far": summary, "seconds": seconds])
+            if let query, importance != .passing { picked = ["query": query, "importance": importance?.rawValue, "why": why, "web": web, "wants_cv": wantsCV, "so_far": summary] }
+            print("  ABOUT  \(query ?? "nothing yet") (\([importance?.rawValue, time(seconds)].compactMap { $0 }.joined(separator: ", ")))"
+                + (why.isEmpty ? "" : "\n    why: \(why)") + (web.isEmpty ? "" : "\n    online: \(web)") + (wantsCV ? "\n    with the CV" : "") + "\n    so far: \(summary)")
+        case .dropped(let query):
+            if query == looksAbout { (looksAbout, picked) = (nil, nil) }
+            print("    already looked up, or over the limit: \(query)")
         case .ended(let lookup, let seconds, let reply):
             let tools = reply?.toolsUsed ?? [], denied = reply?.deniedTools ?? []
             lookupsDone += 1
-            if lookup.isAboutCall { looksAbout = false }
+            if lookup.isAboutCall { looksAbout = nil }
             let result: [String: Any?] = ["seconds": seconds, "facts": lookup.facts.map { "\($0.text) [\($0.source)]" }, "tools": tools, "web_queries": reply?.webQueries]
                 .merging(tokens(reply?.usage, hasPrices: hasPrices)) { a, _ in a }
             if lookup.isAboutCall {
@@ -372,7 +373,7 @@ do {
         addingLine = nil
     }
     try await wait(wantsLookups ? 26 : 6)
-    for _ in 0..<60 where looksAbout { try await wait(1) }
+    for _ in 0..<60 where looksAbout != nil { try await wait(1) }
     if looksUpNow {
         call.lookups.lookUpNow()
         while call.lookups.isLooking { try await wait(0.2) }
