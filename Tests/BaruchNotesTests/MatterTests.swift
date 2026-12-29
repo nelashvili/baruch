@@ -117,6 +117,7 @@ struct MatterTests {
 
     @Test func looksIntoATopicOnceAndIntoAFewAtMost() async {
         let most = CallLookups.maximumTopics
+        #expect(most == 3)  // As the docs say.
         let topics = ["topic 1", "topic 1"] + (2...most + 2).map { "topic \($0)" } + ["The topic 2?"]
         let fake = FakeLookups(decisions: topics.map { Self.about($0) })
         let call = call(fake)

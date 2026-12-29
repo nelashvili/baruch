@@ -90,6 +90,8 @@ struct AssistantModelTests {
         (ClaudeCLI.Provider.claude, FakeClaude.failure("There's an issue with the selected model (gone-1). It may not exist or you may not have access to it."), FakeClaude.result("Hi")),
         (.codex, #"echo '{"type":"turn.failed","error":{"message":"The '"'gone-1'"' model is not supported when using Codex with a ChatGPT account."}}'; exit 1"#,
          #"echo '{"type":"item.completed","item":{"type":"agent_message","text":"Hi"}}'"#),
+        (.codex, #"echo '{"type":"turn.failed","error":{"message":"The '"'gone-1'"' model requires a newer version of Codex. Please upgrade to the latest app or CLI and try again."}}'; exit 1"#,
+         #"echo '{"type":"item.completed","item":{"type":"agent_message","text":"Hi"}}'"#),
         (.agy, #"echo '{"event":"result","result":{"status":"ERROR","response":"","error":"invalid model selection (--model \"gone-1\")"}}'; exit 1"#,
          #"echo '{"event":"result","result":{"status":"SUCCESS","response":"Hi"}}'"#),
     ]) func aMissingModelFallsBackToTheDefaultAndIsToldOnce(provider: ClaudeCLI.Provider, failure: String, answer: String) async throws {

@@ -56,7 +56,7 @@ struct PauseTests {
 
     @Test func aModelThatWorksGoesOn() {
         var pauses = failing(opus)
-        ask(&pauses, haiku, .worked, at: 40)
+        ask(&pauses, haiku, .worked, at: 40, job: .lookupChoice)
         #expect(!pauses.isPaused(haiku, now: start + 41) && pauses.pause?.isOnlyLookups == false)
         ask(&pauses, opus, .failed(.timedOut), at: 42)
         #expect(pauses.isPaused(opus, now: start + 43) && !pauses.isPaused(haiku, now: start + 43))
@@ -88,6 +88,13 @@ struct PauseTests {
         var pauses = RequestPauses()
         for time in 0...2 { ask(&pauses, haiku, .failed(.failed("x", reason)), at: Double(time)) }
         #expect(pauses.isPaused(haiku, now: start + 3) && !pauses.isPaused(opus, now: start + 3))
+    }
+
+    /// Whatever the small model was asked when it failed, answers go on.
+    @Test(arguments: [RequestJob.translation, .lookupChoice]) func troubleOfTheSmallModelPausesOnlyLookups(job: RequestJob) {
+        var pauses = RequestPauses()
+        for time in 0...2 { ask(&pauses, haiku, .failed(.failed("x", .overloaded)), at: Double(time), job: job) }
+        #expect(!pauses.isPaused(opus, now: start + 3) && pauses.pause?.isOnlyLookups == true)
     }
 
     @Test func aSlowMailboxPausesOnlyLookups() {

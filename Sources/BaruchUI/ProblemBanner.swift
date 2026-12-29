@@ -86,7 +86,7 @@ public struct ProblemBanner: View {
 
     /// Settings has the model that Claude writes with.
     private var pointsToModels: Bool {
-        guard provider == .claude, !isHosts, case .usageLimit(_, let limit) = problem else { return false }
+        guard provider == .claude, !isHosts, ScreenPrivacy.shared.isInSettings, case .usageLimit(_, let limit) = problem else { return false }
         return limit != .spending
     }
 
@@ -201,6 +201,7 @@ public struct ProblemBanner: View {
 
     /// The other limits hold for all models, so there a smaller one only helps from then on.
     private func models(_ limit: PlanLimit) -> String {
+        if case .model = limit, callEnded { return String(localized: "Another model may still work: choose one in Settings, then try again.") }
         if case .model = limit { return String(localized: "Another model may still work: choose one in Settings for the next call.") }
         return String(localized: "A smaller model, chosen in Settings, uses less of your plan.")
     }

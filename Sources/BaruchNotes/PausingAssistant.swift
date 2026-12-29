@@ -72,6 +72,8 @@ struct RequestPauses {
     private var outages: [Outage] = []
     private var failures: [Key: (count: Int, since: Date)] = [:]
     private var lastWorked: [Key: Date] = [:]
+    /// What answers and notes were last asked with.
+    private var main = Key(model: "main")
 
     private static func until(after error: ClaudeError, wait: Int, now: Date) -> Date {
         guard case .usageLimit(let reset, _) = error else { return now + waits[min(wait, waits.count - 1)] }
@@ -96,6 +98,7 @@ struct RequestPauses {
 
     /// Nil if it must wait. `end` has to follow.
     mutating func begin(_ key: Key, job: RequestJob, isByHand: Bool, now: Date) -> Ticket? {
+        if [.answer, .notes, .hints].contains(job) { main = key }
         if isByHand { return Ticket(key: key, job: job, began: now, tries: []) }
         guard !isPaused(key, now: now) else { return nil }
         var tries: [Key] = []
@@ -150,13 +153,10 @@ struct RequestPauses {
 
     /// The one to tell the user about: what holds up the most.
     var pause: AssistantPause? {
-        func isNarrow(_ outage: Outage) -> Bool {
-            guard outage.pause.job.isLookup, !outage.pause.isLimit else { return false }
-            return outage.key.usesTools || lastWorked.contains { $0.key != outage.key && !$0.key.usesTools && $0.value >= outage.since }
-        }
         let all = outages.map { outage in
             var pause = outage.pause
-            pause.isOnlyLookups = isNarrow(outage)
+            // The small model chooses what to look up. It also translates, but macOS takes that over.
+            pause.isOnlyLookups = !pause.isLimit && !holdsUp(outage, main)
             return pause
         }
         return all.first { $0.isLimit && $0.limit?.kind != .model } ?? all.first { !$0.isLimit && !$0.isOnlyLookups } ?? all.first { $0.isLimit } ?? all.first
@@ -167,10 +167,6 @@ struct RequestPauses {
 
 extension AssistantPause {
     public var limit: UsageLimit? { if case .usageLimit(_, let limit) = error { limit } else { nil } }
-}
-
-private extension RequestJob {
-    var isLookup: Bool { [.lookup, .lookupChoice, .topic, .topicCheck].contains(self) }
 }
 
 /// Stands between a call and its AI. It sees how every request ends, and during an `AssistantPause` lets only those through that

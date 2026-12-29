@@ -580,8 +580,10 @@ public final class AppModel {
         if session.isMicrophoneMissing { problems.append(.noMicrophone) }
         if let problem = sessionProblem { problems.append(problem) }
         if let renameProblem, renameProblem.call == session.callID { problems.append(renameProblem.problem) }
-        if session.state == .listening, let pause = session.notes?.pause { problems.append(Problem(pause)) }
-        else if let error = session.notesError { problems.append(Problem(error, from: command)) }
+        // Without Proactive mode nothing goes by itself, so nothing is paused either.
+        let pause = session.state == .listening && session.answersAutomatically ? session.notes?.pause : nil
+        if let pause { problems.append(Problem(pause)) }
+        if pause?.isOnlyLookups != false, let error = session.notesError { problems.append(Problem(error, from: command)) }
         if let problem = library.problem { problems.append(.other(problem)) }
         let notes = session.notes
         var call = LiveCall(

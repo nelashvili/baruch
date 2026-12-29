@@ -363,6 +363,17 @@ struct CallNotesTests {
         #expect(summary.decisions.isEmpty)
     }
 
+    /// Nobody clicks for them, but they are what the user is waiting for.
+    @Test func theFinalNotesAreTriedDuringAPause() async throws {
+        let good = FakeClaude.result(json: #"{"summary":"S","decisions":[],"actionItems":[]}"#)
+        let fake = try FakeClaude("if [ $n = 1 ]; then\n\(FakeClaude.failure("You've hit your session limit"))\nfi\n\(good)")
+        let call = call(fake)
+        call.add(line(.them, "words"))
+        await call.updateNotes(byItself: true)
+        #expect(call.assistant.isPaused(.notes))
+        #expect(try await call.finish().summary == "S")
+    }
+
     @Test(arguments: ["You've hit your session limit", "Please run /login"]) func whatWaitingWontFixIsNotTriedAgain(message: String) async throws {
         let fake = try FakeClaude(FakeClaude.failure(message))
         let call = call(fake)

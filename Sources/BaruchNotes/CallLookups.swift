@@ -426,7 +426,11 @@ public final class CallLookups {
             if lookup.state == .found { dealtWith = conversation.recent.last?.id }
             trace?(.ended(lookup, seconds: seconds(), reply))
         } catch {
-            guard !Task.isCancelled, !(error is AssistantPaused) else { return }
+            if error is AssistantPaused {
+                if !lookup.isRequested, lookup.kind != nil { automaticCount -= 1 }  // Nothing was sent.
+                return
+            }
+            guard !Task.isCancelled else { return }
             // Choosing where to look failed. That counts too, or it could fail all call long. Finding nothing to look up doesn't.
             if !lookup.isRequested, lookup.kind == nil { automaticCount += 1 }
             lookup.state = .failed(error as? ClaudeError ?? .failed(error.localizedDescription))

@@ -289,6 +289,19 @@ struct LookupTests {
         call.cancel()
     }
 
+    /// The mailbox is slow for a while. What was held back must not use up the twelve.
+    @Test func lookupsHeldBackByAPauseDontCount() async {
+        let words = ["apple", "pear", "plum", "fig", "lime", "kiwi"]
+        let fake = FakeLookups(decisions: words.map { FakeLookups.decide("accounts", $0) }, found: "FAIL")
+        let call = call(fake)
+        for count in 1...words.count {
+            call.add(line(.them, "Where is that one?"))
+            #expect(await eventually { fake.runs(.decision).count == count && !call.lookups.isBusy })
+        }
+        #expect(fake.runs(.accounts).count == 3 && call.lookups.automaticCount == 3)
+        call.cancel()
+    }
+
     @Test func linesDuringALookupWaitAndOnlyTheLatestCounts() async {
         let fake = FakeLookups(decisions: [price, FakeLookups.decide("none")], takes: .milliseconds(200))
         let call = call(fake)
