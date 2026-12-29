@@ -113,7 +113,7 @@ extension ClaudeCLI {
                     let lower = detail.lowercased()
                     if lower.contains("not logged in") || lower.contains("401") || lower.contains("codex login") { throw ClaudeError.notLoggedIn }
                     if lower.contains("usage limit") || lower.contains("rate limit") || lower.contains("429") {
-                        throw ClaudeError.usageLimit(resetsAt: nil)
+                        throw ClaudeError.usageLimit(resetsAt: nil, .inWords(detail))
                     }
                     throw ClaudeError.failed(detail.isEmpty ? String(localized: "Codex returned no answer (code \(code)).") : String(detail.prefix(300)))
                 }

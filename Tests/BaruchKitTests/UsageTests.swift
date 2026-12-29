@@ -41,6 +41,22 @@ struct UsageTests {
         #expect(events.count == 2 && events.last?.values[.goesOn] == .flag(false))
     }
 
+    @Test func aLimitSaysWhichAndHowItWasSeenButNotItsWords() {
+        let secret = "You've hit your weekly limit, dana@example.com"
+        func limit(_ kind: UsageLimit.Kind) -> ClaudeError { .usageLimit(resetsAt: Date(), .init(kind: kind, phrase: .weeklyLimit, isFlagged: true, message: secret)) }
+        let events = told {
+            for area in [UsageArea.answer, .liveNotes, .answer] { Usage.problem(area, limit(.weekly)) }
+            Usage.problem(.answer, limit(.model))
+            Usage.problem(.answer, ClaudeError.usageLimit(resetsAt: nil))
+        }
+        #expect(events.map { $0.values[.limit] } == [UsageLimit.Kind.weekly, .model, .unknown].map(UsageValue.name))
+        #expect(events.first?.values.filter { $0.key != .provider } == [
+            .area: .name(UsageArea.answer), .code: .name(UsageCode.usageLimit), .goesOn: .flag(true), .limit: .name(UsageLimit.Kind.weekly),
+            .limitPhrase: .name(UsageLimit.Phrase.weeklyLimit), .isLimitFlagged: .flag(true), .knowsReset: .flag(true)])
+        #expect(events.last?.values[.knowsReset] == .flag(false) && events.last?.values[.limitPhrase] == .name(UsageLimit.Phrase.none))
+        #expect(!String(describing: events).contains("dana"))
+    }
+
     @Test func everythingIsInTheDocs() throws {
         let file = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../docs/details.md").standardized
         let docs = try #require(try String(contentsOf: file, encoding: .utf8).components(separatedBy: "\n## Usage\n").last?.components(separatedBy: "\n## ").first)
@@ -48,6 +64,7 @@ struct UsageTests {
         let lists: [[String]] = [
             names(UsageEvent.Name.self), names(UsageEvent.Key.self), names(UsageArea.self), names(UsageCode.self), names(UsageStep.self), names(UsageApp.self),
             names(UsageSetting.self), names(UsageAction.self), names(CallTally.Ending.self), names(CallTally.Length.self), names(UsageAmount.self), names(UsageSystem.self),
+            names(UsageLimit.Kind.self), names(UsageLimit.Phrase.self),
             AssistantProvider.allCases.filter { $0 != .host }.map(\.rawValue), LanguageSetting.own.map(\.rawValue), ["macos", "chip", "platform", "app_version"],
         ]
         let all = lists.flatMap { $0 }
@@ -60,7 +77,7 @@ struct UsageTests {
         let list = try #require(try String(contentsOf: file, encoding: .utf8).components(separatedBy: "SHARED_NAMES = \"\"\"").last?.components(separatedBy: "\"\"\"").first)
         func names<T: UsageName>(_: T.Type) -> [String] { T.allCases.map(\.rawValue) }
         let told: [[String]] = [names(UsageEvent.Name.self), names(UsageEvent.Key.self), names(UsageAmount.self), names(UsageArea.self), names(UsageCode.self),
-                                names(UsageSystem.self), names(CallTally.Ending.self), names(CallTally.Length.self)]
+                                names(UsageLimit.Kind.self), names(UsageLimit.Phrase.self), names(UsageSystem.self), names(CallTally.Ending.self), names(CallTally.Length.self)]
         #expect(Set(list.split(whereSeparator: \.isWhitespace).map(String.init)) == Set(told.flatMap { $0 }))
     }
 

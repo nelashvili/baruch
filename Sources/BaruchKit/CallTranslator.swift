@@ -14,7 +14,10 @@ final class CallTranslator: Translating {
         /// The AI is left alone until then, so not every line first waits for it to fail.
         var restsUntil: ContinuousClock.Instant?
 
-        var active: (any Assistant)? { isAllowed && restsUntil.map { $0 < .now } ?? true ? assistant : nil }
+        var active: (any Assistant)? {
+            guard isAllowed, restsUntil.map({ $0 < .now }) ?? true, let assistant else { return nil }
+            return (assistant as? PausingAssistant)?.isPaused(.translation) == true ? nil : assistant
+        }
     }
 
     private let state = Mutex(State())
@@ -53,6 +56,7 @@ final class CallTranslator: Translating {
                 return translation
             } catch {
                 try Task.checkCancellation()
+                if error is AssistantPaused { return try await macOS.translate(text, from: from, to: to) }
                 failed.withLock { if $0.count < 10 { $0.append(error) } }
                 rest(after: error)
             }

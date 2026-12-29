@@ -86,6 +86,14 @@ struct CallTranslatorTests {
         #expect(ai.count == 2)
     }
 
+    @Test func translationWaitsWithEverythingElse() async throws {
+        let ai = FakeAssistant(failing: .usageLimit(resetsAt: Date() + 3600)), shared = PausingAssistant(ai), translator = CallTranslator(macOS: FakeTranslator())
+        translator.use(shared)
+        _ = try? await shared.run(.init(instructions: "", prompt: "", job: .answer))
+        #expect(try await translate(translator) == "he: Hi")
+        #expect(ai.count == 1 && translator.takeFailures().isEmpty)
+    }
+
     @Test func theAIMakesUpForALanguageThatMacOSLacks() async {
         let ai = FakeAssistant(), both = CallTranslator(macOS: FakeTranslator(.unsupported)), lines = LineTranslator(both), id = UUID()
         lines.start(into: .hebrew)

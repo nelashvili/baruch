@@ -136,7 +136,7 @@ extension UsageValue: Encodable {
 
     private static func live(_ call: PhoneCall) -> Live {
         let notes = call.notes
-        let error = call.callID.flatMap { call.library.failures[$0] } ?? call.setupError ?? notes?.notesError
+        let error = call.callID.flatMap { call.library.failures[$0] } ?? call.setupError ?? notes?.pause?.error ?? notes?.notesError
         return Live(
             id: call.callID, state: call.state, appName: call.appName, began: call.began?.timeIntervalSince1970, language: call.language,
             microphoneOnly: call.microphoneOnly, knowsMyVoice: call.knowsMyVoice, notes: notes?.notes ?? .init(), isUpdatingNotes: notes?.isUpdatingNotes ?? false,
@@ -200,7 +200,7 @@ extension UsageValue: Encodable {
         case .answerNow:
             call.tally.asked += 1
             call.notes?.answerNow(command.text)
-        case .updateNotes: Task { await call.notes?.updateNotes() }
+        case .updateNotes: Task { await call.notes?.updateNotes(isByHand: true) }
         case .lookUp: call.notes?.lookups.lookUpNow()
         case .renameSpeaker: if let id = command.id, let was = command.was, let name = command.name { call.rename(was, to: name, in: id) }
         case .renameCall: if let id = command.id, let name = command.name { call.library.rename(id, to: name) }

@@ -169,7 +169,9 @@ Baruch tells its developer which features are used and what fails, on the Mac an
 | `notes_written` | The final notes are there | `seconds` it took, `retry`, and on the Mac `provider` |
 | `past_call_opened`, `search_used` | You open a saved call, or search | Nothing more |
 | `report_used` | You use a finished call | `action`: `copy`, `email`, `share`, `export`, `delete`, `retry`, `share_recording`, `export_recording`, `keep_recording`, `delete_recording` |
-| `error` | Something fails, once for each call | `area`, `code`, `goes_on` (whether you could carry on), and for the AI on the Mac `provider`. For an error of the system itself often also `system`, which part (`screen_capture`, `audio_video`, `speech`, `network`, `files`, `posix`, `status`), and its number, `system_code` |
+| `error` | Something fails, once for each call | `area`, `code`, `goes_on` (whether you could carry on), and for the AI on the Mac `provider`. For an error of the system itself often also `system`, which part (`screen_capture`, `audio_video`, `speech`, `network`, `files`, `posix`, `status`), and its number, `system_code`. For a `usage_limit`, once for each kind: which `limit` it was, the `limit_phrase` that showed it, whether Claude Code's own flag did too (`limit_flagged`), and whether it `knows_reset`, but not when |
+
+A `limit` is `five_hour`, `weekly`, `one_model`, `spending`, `other` (one that Baruch doesn't know) or `unknown` (it didn't say). A `limit_phrase` stands for known words, never for what was written: `spend_limit`, `budget`, `credit_balance`, `usage_credits`, `session_limit`, `weekly_limit`, `model_limit`, `hit_limit`, `usage_limit`, `rate_limit`, `quota`, `http_status` (only the number of the error) or `none`.
 
 How many is always one of `0`, `1_to_5`, `6_to_20` and `over_20`. A `provider` is `claude`, `codex`, `agy` (Antigravity CLI) or `copilot`. A `step` is `shown`, `dismissed`, `started`, `finished`, `cancelled`, `failed`, `found` or `installed`.
 

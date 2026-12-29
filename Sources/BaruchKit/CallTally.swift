@@ -26,6 +26,8 @@ final class CallTally {
                 if case .failed(let error) = lookup.state { Usage.problem(.lookup, error) }
             }
             if let error = notes.notesError { Usage.problem(.liveNotes, error) }
+            // Hints and what is looked into about the call fail without a word, and the rest isn't tried after that.
+            if let pause = notes.pause { Usage.problem(UsageArea(pause.job), pause.error) }
         }
         for error in translationProblems { Usage.problem(.translation, error) }
         translated = max(translated, count)

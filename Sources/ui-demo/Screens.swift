@@ -210,9 +210,13 @@ struct Screen: Identifiable {
         Screen("7-problem-no-screen-permission", 620, 900) { pre(PreCall(apps: [], account: Samples.account, problems: [.screenRecordingPermission]), CallSetup(userName: "Dana")) },
         Screen("7-problem-claude-missing", 620, 840) { pre(PreCall(apps: Samples.apps, account: .notInstalled, problems: [.claudeNotInstalled]), CallSetup(appID: "chrome", userName: "Dana")) },
         Screen("7-problem-claude-logged-out", 620, 840) { pre(PreCall(apps: Samples.apps, account: .notLoggedIn, problems: [.claudeNotLoggedIn]), CallSetup(appID: "chrome", userName: "Dana")) },
-        live("7-problem-usage-limit-live", Samples.live(problems: [.usageLimit(resets: Samples.day(0, 15, 0))])),
+        live("7-problem-usage-limit-live", Samples.live(problems: [.usageLimit(resets: Samples.day(0, 23, 59), .fiveHour)])),
+        live("7-problem-usage-limit-model", Samples.live(problems: [.usageLimit(resets: Samples.day(3, 9, 0), .model("Opus"))])),
+        live("7-problem-usage-limit-unknown", Samples.live(problems: [.usageLimit(resets: nil, .unknown("You've hit your limit · resets 3pm"))])),
+        live("7-problem-paused", Samples.live(problems: [.paused(why: "The assistant took too long to reply. Check your internet connection.", onlyLookups: false)])),
+        live("7-problem-lookups-paused", Samples.live(problems: [.paused(why: "The assistant took too long to reply. Check your internet connection.", onlyLookups: true)])),
         live("7-problem-logged-out-live", Samples.live(answers: [], notes: LiveNotes(), problems: [.claudeNotLoggedIn])),
-        Screen("7-problem-usage-limit-after", 760, 420) { report(Samples.edited(Samples.report) { $0.state = .failed(.usageLimit(resets: Samples.day(0, 15, 0))) }) },
+        Screen("7-problem-usage-limit-after", 760, 420) { report(Samples.edited(Samples.report) { $0.state = .failed(.usageLimit(resets: Samples.day(3, 9, 0), .weekly)) }) },
 
         Screen("8-app-icon") { AppIconDemo() },
     ]

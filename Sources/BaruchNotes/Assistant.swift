@@ -19,11 +19,14 @@ public protocol Assistant: Sendable {
     var canLookUp: Bool { get }
     /// The tools it may use for that, all of them read-only.
     func lookUpTools(timeout: Duration) async throws -> ClaudeCLI.LookUp
+    /// The model a request goes to, if that is known, to tell which ones a limit of one model holds up.
+    func modelName(for request: AssistantRequest) -> String?
 }
 
 extension Assistant {
     public var lookups: Set<LookupKind> { [] }
     public var translatesLines: Bool { false }
+    public func modelName(for request: AssistantRequest) -> String? { nil }
 
     public func run(_ request: AssistantRequest) async throws -> AssistantReply {
         for try await part in stream(request) {
@@ -72,6 +75,8 @@ public struct AssistantRequest: Sendable {
     }
     var tools = Tools.none
     public var job = RequestJob.other
+    /// The user asked for just this, so it is tried even while the AI is left alone: see `PausingAssistant`.
+    var isByHand = false
 }
 
 public enum AssistantPart: Sendable { case text(String), reply(AssistantReply) }

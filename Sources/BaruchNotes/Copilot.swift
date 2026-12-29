@@ -188,7 +188,7 @@ extension ClaudeCLI {
                 }
             }
         } catch is ChildProcess.TimedOut {
-            throw isRateLimited ? ClaudeError.usageLimit(resetsAt: nil) : .timedOut
+            throw isRateLimited ? ClaudeError.usageLimit(resetsAt: nil, .init(phrase: .status)) : .timedOut
         }
         try Task.checkCancellation()
     }
@@ -222,7 +222,7 @@ extension ClaudeCLI {
     private static func copilotError(detail: String, status: Int?, code: Int32) -> ClaudeError {
         let detail = detail.trimmingCharacters(in: .whitespacesAndNewlines), lower = detail.lowercased()
         if status == 402 || status == 429 || ["quota", "rate limit", "usage limit"].contains(where: lower.contains) {
-            return .usageLimit(resetsAt: nil)
+            return .usageLimit(resetsAt: nil, .inWords(detail))
         }
         if lower.contains("no authentication information") { return copilotLoginOutOfReach }
         if status == 401 { return .notLoggedIn }

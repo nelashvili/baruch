@@ -159,8 +159,8 @@ struct CopilotTests {
     }
 
     @Test(arguments: [
-        (#"echo '{"type":"session.error","data":{"message":"402 Budget spent","statusCode":402}}'; exit 1"#, ClaudeError.usageLimit(resetsAt: nil)),
-        (#"echo '{"type":"session.error","data":{"message":"You have exceeded your quota","statusCode":403}}'; exit 1"#, .usageLimit(resetsAt: nil)),
+        (#"echo '{"type":"session.error","data":{"message":"402 Budget spent","statusCode":402}}'; exit 1"#, ClaudeError.usageLimit(resetsAt: nil, .init(phrase: .status, message: "402 Budget spent"))),
+        (#"echo '{"type":"session.error","data":{"message":"You have exceeded your quota","statusCode":403}}'; exit 1"#, .usageLimit(resetsAt: nil, .init(phrase: .quota, message: "You have exceeded your quota"))),
         (#"echo '{"type":"session.error","data":{"message":"Bad login","statusCode":401}}'; exit 1"#, .notLoggedIn),
         ("echo 'Error: No authentication information found.' >&2; exit 1", ClaudeCLI.copilotLoginOutOfReach),
         ("echo 'Error: Failed to load models' >&2; exit 1", .failed("Error: Failed to load models")),
@@ -176,7 +176,7 @@ struct CopilotTests {
         let fake = try FakeCopilot(#"echo '{"type":"model.call_failure","data":{"statusCode":429}}'; exec sleep 30"#)
         var request = request
         request.timeout = .seconds(4)
-        await #expect(throws: ClaudeError.usageLimit(resetsAt: nil)) { try await fake.cli.run(request) }
+        await #expect(throws: ClaudeError.usageLimit(resetsAt: nil, .init(phrase: .status))) { try await fake.cli.run(request) }
         let pid = try #require(fake.pid(run: 1))
         #expect(await eventually { kill(pid, 0) != 0 && !FileManager.default.fileExists(atPath: fake.root()) })
     }

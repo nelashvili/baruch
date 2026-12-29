@@ -234,7 +234,7 @@ extension ClaudeCLI {
             return .notLoggedIn
         }
         if lower.contains("quota") || lower.contains("rate limit") || lower.contains("resource_exhausted") || lower.contains("429") {
-            return .usageLimit(resetsAt: nil)
+            return .usageLimit(resetsAt: nil, .inWords(detail))
         }
         return .failed(detail.isEmpty ? String(localized: "Antigravity CLI returned no answer (code \(code)).") : String(detail.prefix(300)))
     }
