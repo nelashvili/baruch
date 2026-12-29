@@ -28,15 +28,19 @@ final class CallWatch {
         if (now == isOn) return;
         isOn = now;
         try {
-            new ProcessBuilder("am", "broadcast", "--include-stopped-packages", "-n", APP + "/.CallNews", "--ez", "isOn", "" + now, "--es", "app", now ? caller() : "-")
-                .redirectErrorStream(true).redirectOutput(new java.io.File("/dev/null")).start();
+            ProcessBuilder pb = new ProcessBuilder("am", "broadcast", "--include-stopped-packages", "-n", APP + "/.CallNews", "--ez", "isOn", "" + now, "--es", "app", now ? caller() : "-")
+                .redirectErrorStream(true).redirectOutput(new java.io.File("/dev/null"));
+            pb.environment().remove("BARUCH_SECRET");
+            pb.start();
         } catch (Exception e) { System.err.println("Telling the app failed: " + e); }
     }
 
     /** The package of the app that has the call, or "". Android tells it only in this report. */
     static String caller() {
         try {
-            Process report = new ProcessBuilder("dumpsys", "audio").redirectErrorStream(true).start();
+            ProcessBuilder pb = new ProcessBuilder("dumpsys", "audio").redirectErrorStream(true);
+            pb.environment().remove("BARUCH_SECRET");
+            Process report = pb.start();
             String found = "";
             try (BufferedReader lines = new BufferedReader(new InputStreamReader(report.getInputStream()))) {
                 boolean isOwner = false;

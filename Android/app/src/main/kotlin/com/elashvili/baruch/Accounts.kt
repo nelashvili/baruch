@@ -29,30 +29,72 @@ class Accounts(private val context: Context, private val pastCalls: PastCalls) {
             ContentUris.appendId(it, to.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli())
         }.build()
         val found = mutableListOf<String>()
-        val columns = arrayOf(Instances.EVENT_ID, Instances.TITLE, Instances.BEGIN, Instances.END, Instances.EVENT_LOCATION, Instances.DESCRIPTION, Instances.CALENDAR_DISPLAY_NAME, Instances.ALL_DAY, Instances.SELF_ATTENDEE_STATUS)
-        context.contentResolver.query(uri, columns, null, null, "${Instances.BEGIN} ASC")?.use { row ->
+        val columns = arrayOf(
+            Instances.EVENT_ID, Instances.TITLE, Instances.BEGIN, Instances.END, Instances.EVENT_LOCATION,
+            Instances.DESCRIPTION, Instances.CALENDAR_DISPLAY_NAME, Instances.ALL_DAY, Instances.SELF_ATTENDEE_STATUS,
+            Instances.IS_ORGANIZER,
+        )
+        val selection = "(${Instances.SELF_ATTENDEE_STATUS} IS NULL OR ${Instances.SELF_ATTENDEE_STATUS} != ?)"
+        val selectionArgs = arrayOf(Attendees.ATTENDEE_STATUS_DECLINED.toString())
+        context.contentResolver.query(uri, columns, selection, selectionArgs, "${Instances.BEGIN} ASC")?.use { row ->
             while (row.moveToNext() && found.size < 40) {
                 fun time(column: Int) = LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(row.getLong(column)), if (row.getInt(7) == 1) ZoneId.of("UTC") else zone)
-                val people = people(row.getLong(0))
-                val text = listOfNotNull(
-                    "${row.getString(1) ?: "(no title)"}: ${if (row.getInt(7) == 1) time(2).toLocalDate() else "${time(2)} to ${time(3)}"}, calendar ${row.getString(6)}",
-                    row.getString(4)?.takeIf(String::isNotBlank)?.let { "Where: $it" }, people.takeIf(String::isNotEmpty)?.let { "With: $it" },
-                    // Anyone can send an invitation, so what a new one says isn't read before the user answers it.
-                    row.getString(5)?.takeIf { it.isNotBlank() && row.getInt(8) != Attendees.ATTENDEE_STATUS_INVITED }?.let { "Description: ${plain(it).take(250)}" }).joinToString("\n")
+                val status = row.getInt(8)
+                val isOrganizer = row.getString(9).let { it == "1" || it.equals("true", ignoreCase = true) }
+                val trusted = isTrusted(status, isOrganizer)
+                val whenText = if (row.getInt(7) == 1) time(2).toLocalDate().toString() else "${time(2)} to ${time(3)}"
+                val text = formatEvent(
+                    title = row.getString(1), whenText = whenText, calendar = row.getString(6),
+                    location = row.getString(4), people = if (trusted) people(row.getLong(0)) else "",
+                    description = row.getString(5), status = status, isOrganizer = isOrganizer,
+                ) ?: continue
                 if (words.isEmpty() || words.any { it in text.lowercase() }) found += text
             }
         }
         if (found.isEmpty()) "No events." else found.joinToString("\n\n")
     }
 
-    /** Descriptions are often HTML, mostly links to join. */
-    private fun plain(text: String) = text.replace(Regex("<[^>]*>|https?://\\S+"), " ").replace(Regex("\\s+"), " ").trim()
-
     private fun people(event: Long): String {
         val names = mutableListOf<String>()
         context.contentResolver.query(Attendees.CONTENT_URI, arrayOf(Attendees.ATTENDEE_NAME, Attendees.ATTENDEE_EMAIL), "${Attendees.EVENT_ID} = ?", arrayOf("$event"), null)?.use {
-            while (it.moveToNext() && names.size < 10) names += listOfNotNull(it.getString(0)?.takeIf(String::isNotBlank), it.getString(1)).distinct().joinToString(" ")
+            while (it.moveToNext() && names.size < 10) {
+                val name = it.getString(0)?.let { value -> plain(value).take(60) }?.ifBlank { null }
+                val email = it.getString(1)?.let { value -> plain(value).replace(" ", "").take(100) }?.ifBlank { null }
+                val entry = listOfNotNull(name, email).distinct().joinToString(" ")
+                if (entry.isNotEmpty()) names += entry
+            }
         }
         return names.joinToString(", ")
+    }
+
+    internal companion object {
+        private val MARKUP_OR_URL = Regex("<[^>]*>|https?://\\S+", RegexOption.IGNORE_CASE)
+        private val SPACES = Regex("\\s+")
+
+        /** Descriptions and event fields may carry HTML, links, or newlines; keep everything single-line plain text. */
+        fun plain(text: String) = text.replace(MARKUP_OR_URL, " ").replace(SPACES, " ").trim()
+
+        /** Anyone can send an invitation; only events the user accepted, marked tentative, or organized are read in full. */
+        fun isTrusted(status: Int, isOrganizer: Boolean) =
+            status == Attendees.ATTENDEE_STATUS_ACCEPTED ||
+                status == Attendees.ATTENDEE_STATUS_TENTATIVE ||
+                (status == Attendees.ATTENDEE_STATUS_NONE && isOrganizer)
+
+        fun formatEvent(
+            title: String?, whenText: String, calendar: String?, location: String?,
+            people: String, description: String?, status: Int, isOrganizer: Boolean,
+        ): String? {
+            if (status == Attendees.ATTENDEE_STATUS_DECLINED) return null
+            val trusted = isTrusted(status, isOrganizer)
+            val safeTitle = title?.let { plain(it).take(if (trusted) 120 else 80) }?.ifBlank { null } ?: "(no title)"
+            val safeCalendar = calendar?.let { plain(it).take(60) } ?: ""
+            if (!trusted) return "$safeTitle (unanswered invitation): $whenText, calendar $safeCalendar"
+            return listOfNotNull(
+                "$safeTitle: $whenText, calendar $safeCalendar",
+                location?.let { plain(it).take(120) }?.ifBlank { null }?.let { "Where: $it" },
+                people.takeIf(String::isNotEmpty)?.let { "With: $it" },
+                description?.let { plain(it).take(250) }?.ifBlank { null }?.let { "Description: $it" },
+            ).joinToString("\n")
+        }
     }
 }

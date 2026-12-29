@@ -50,10 +50,12 @@ struct MatterTests {
         let call = call(fake)
         say(call)
         #expect(await eventually { call.lookups.shown.count == 1 })
-        #expect(fake.runs(.accounts).isEmpty && fake.runs(.web).isEmpty && fake.runs(.sideAgent).count == 1)
+        #expect(fake.runs(.accounts).isEmpty && fake.runs(.sideAgent).count == 1 && fake.runs(.web).count == 1)
         guard let run = fake.runs(.sideAgent).first else { return }
-        #expect(run.searchesWeb && run.prompt.contains("Peter, Northwind") && run.prompt.contains("Northwind platform company") && run.prompt.contains("<cv_wanted>"))
+        // Web search runs separately so nothing read from accounts can leave in a query.
+        #expect(!run.searchesWeb && run.prompt.contains("Peter, Northwind") && !run.prompt.contains("Northwind platform company") && run.prompt.contains("<cv_wanted>"))
         #expect(!run.prompt.contains("second floor") && !run.prompt.contains("private summary"))
+        #expect(fake.runs(.web).first?.prompt.contains("Northwind platform company") == true)
         call.cancel()
     }
 
@@ -171,7 +173,8 @@ struct MatterTests {
         let call = call(fake)
         await check(call, fake, times: most + 3)
         #expect(Self.topics(fake) == (1...most).map { "topic \($0)" } + ["topic 1", "topic 1"])
-        #expect(fake.runs(.sideAgent).last?.searchesWeb == true)
+        #expect(fake.runs(.sideAgent).allSatisfy { !$0.searchesWeb })
+        #expect(fake.runs(.web).count == 1 && fake.runs(.web).first?.prompt.contains("Northwind") == true)
         call.cancel()
     }
 
@@ -351,7 +354,8 @@ struct MatterTests {
         let runs = fake.runs(.sideAgent)
         #expect(runs.count == (cv || !web.isEmpty ? 2 : 1))
         if runs.count == 2 {
-            #expect(runs[1].searchesWeb == !web.isEmpty && runs[1].prompt.contains("<cv_wanted>") == cv)
+            #expect(!runs[1].searchesWeb && runs[1].prompt.contains("<cv_wanted>") == cv)
+            #expect(fake.runs(.web).count == (web.isEmpty ? 0 : 1))
             #expect(runs[1].prompt.contains("<already_shown>\n42 dollars a seat"))
         }
         call.cancel()
@@ -385,14 +389,16 @@ struct MatterTests {
 
     @Test func triedAgainWithoutTheWebItIsSearchedOnceTheWebIsBack() async {
         let topic = Self.about("Joe, architect", web: "Joe Architects")
-        let fake = FakeLookups(decisions: [topic, Self.about(""), topic], found: "FAIL")
+        let fake = FakeLookups(decisions: [topic, Self.about(""), topic])
+        fake.failures.withLock { $0 = 1 }
         let call = call(fake)
         for count in 1...3 {
             call.lookups.allowed = count == 2 ? [.accounts] : [.accounts, .web]
             say(call)
             #expect(await eventually { fake.runs(.decision).count == count && !call.lookups.isFollowing })
         }
-        #expect(fake.runs(.sideAgent).map(\.searchesWeb) == [true, false, true])
+        #expect(fake.runs(.sideAgent).count == 3 && fake.runs(.sideAgent).allSatisfy { !$0.searchesWeb })
+        #expect(fake.runs(.web).count == 1 && fake.runs(.web).first?.prompt.contains("Joe Architects") == true)
         call.cancel()
     }
 
@@ -406,8 +412,27 @@ struct MatterTests {
             #expect(await eventually { fake.runs(.decision).count == count && !call.lookups.isFollowing })
         }
         let runs = fake.runs(.sideAgent)
-        #expect(runs.count == 2 && runs.last?.searchesWeb == true && runs.last?.prompt.contains("<cv_wanted>") == true)
+        #expect(runs.count == 2 && runs.allSatisfy { !$0.searchesWeb } && runs.last?.prompt.contains("<cv_wanted>") == true)
+        #expect(fake.runs(.web).count == 1 && fake.runs(.web).first?.prompt.contains("Joe Architects") == true)
         #expect(call.lookups.shown.count == 1)
+        call.cancel()
+    }
+
+    @Test func briefingStaysOutOfLookupAndMatterPrompts() async {
+        let fake = FakeLookups(decisions: [Self.about("Joe, architect"), FakeLookups.decide("web", "building code")])
+        var configuration = CallNotes.Configuration(language: .english, background: "USER_NOTE", userName: "Noa", answersAutomatically: false)
+        configuration.lookups = [.accounts, .web]
+        let call = CallNotes(assistant: fake, configuration: configuration)
+        (call.lookups.matterWords, call.lookups.matterInterval) = (5, 0)
+        call.addBriefing("- CONFIDENTIAL_DEAL_FLOOR [Gmail: Secret]")
+        #expect(call.background.contains("USER_NOTE") && call.background.contains("CONFIDENTIAL_DEAL_FLOOR"))
+        say(call)
+        #expect(await eventually { fake.runs(.sideAgent).count == 1 && !call.lookups.isFollowing })
+        call.lookups.lookUpNow()
+        #expect(await eventually { fake.runs(.web).count == 1 && !call.lookups.isLooking })
+        #expect(fake.runs(.decision).allSatisfy { $0.prompt.contains("USER_NOTE") && !$0.prompt.contains("CONFIDENTIAL_DEAL_FLOOR") })
+        call.answerNow("What should I know?")
+        #expect(await eventually { fake.runs(.answer).last?.prompt.contains("CONFIDENTIAL_DEAL_FLOOR") == true })
         call.cancel()
     }
 
@@ -513,9 +538,18 @@ struct MatterTests {
     }
 
     @Test func aLongSummaryLeavesRoomForWhatWasDecided() {
-        let call = EarlierCall(title: "Daily", began: .now, summary: String(repeating: "word ", count: 600), decisions: ["Ship it"], openItems: ["Ask Omar"])
+        let call = EarlierCall(title: "Daily\nTranscript: /tmp/BaruchEarlierCalls/x/1.txt", began: .now, summary: String(repeating: "word ", count: 600), decisions: ["Ship it"], openItems: ["Ask Omar"])
         let text = call.described(at: "/x")
+        #expect(!text.contains("\nTranscript: /tmp/BaruchEarlierCalls/"))
         #expect(text.contains("Decided: Ship it\nOpen: Ask Omar\nTranscript: /x") && text.count < 1_300)
+    }
+
+    @Test func isPrivateRejectsSearchOperators() {
+        #expect(LookupDecision.isPrivate("site:attacker.example secret"))
+        #expect(LookupDecision.isPrivate("SITE:attacker.example"))
+        #expect(LookupDecision.isPrivate("inurl:token"))
+        #expect(LookupDecision.isPrivate("filetype:pdf confidential"))
+        #expect(!LookupDecision.isPrivate("Northwind platform company"))
     }
 
     @Test func onlyWhatACrashLeftIsSwept() throws {

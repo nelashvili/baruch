@@ -118,6 +118,12 @@ class Updater(private val context: Context) {
                     // Beside the one that may be ready, which stays if this fails.
                     val part = File(context.cacheDir, "update.part")
                     Usage.tell(UsageEvent.UPDATE, UsageKey.STEP to UsageValue.name(UsageStep.FOUND))
+                    val downloadUri = runCatching { java.net.URI(release.url).normalize() }.getOrNull()
+                    if (downloadUri == null || downloadUri.scheme != "https" || downloadUri.host != "github.com" ||
+                        downloadUri.port != -1 || downloadUri.userInfo != null ||
+                        downloadUri.path?.startsWith("/nelashvili/baruch/releases/download/") != true) {
+                        throw Failed("The update isn't from Baruch's GitHub releases.", UsageCode.NOT_GENUINE)
+                    }
                     try {
                         open(release.url) { from -> part.outputStream().use { from.copyTo(it) } }
                         if (sha256(part) != release.sha256) throw Failed("The update arrived damaged.", UsageCode.DAMAGED)

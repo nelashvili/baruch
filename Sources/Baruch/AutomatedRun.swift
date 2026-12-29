@@ -16,12 +16,21 @@ import BaruchUI
 /// Once Baruch is listening it writes a time to the start file. Both sides of the fake call start talking then.
 @MainActor
 enum AutomatedRun {
-    static var side: WindowPlace.Edge? { UserDefaults.standard.string(forKey: "test-side").flatMap(WindowPlace.Edge.init) }
+    /// Disabled in published builds so another local process cannot trigger unattended recording via launch arguments.
+    static var isEnabled: Bool {
+        #if PUBLISHED
+        false
+        #else
+        !Release.isPublished
+        #endif
+    }
+    static var side: WindowPlace.Edge? { isEnabled ? UserDefaults.standard.string(forKey: "test-side").flatMap(WindowPlace.Edge.init) : nil }
     /// -test-tiles-any-tab YES reads names off recorded meetings played in any browser tab.
-    static var readsAnyTab: Bool { UserDefaults.standard.bool(forKey: "test-tiles-any-tab") }
-    static var isRequested: Bool { UserDefaults.standard.string(forKey: "test-app") != nil }
+    static var readsAnyTab: Bool { isEnabled && UserDefaults.standard.bool(forKey: "test-tiles-any-tab") }
+    static var isRequested: Bool { isEnabled && UserDefaults.standard.string(forKey: "test-app") != nil }
 
     static func runIfRequested(_ session: CallSession) async {
+        guard isEnabled else { return }
         let options = UserDefaults.standard  // Reads "-key value" launch arguments.
         guard let app = options.string(forKey: "test-app"), let output = options.string(forKey: "test-output"),
               let microphone = options.string(forKey: "test-mic") else { return }

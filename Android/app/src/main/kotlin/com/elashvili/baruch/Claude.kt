@@ -103,7 +103,8 @@ class Claude(private val key: () -> String?, private val spending: Spending, pri
     private fun answer(ask: JSONObject, run: Run, onText: (String) -> Unit): JSONObject {
         val key = key() ?: throw Refused("key")
         val kind = ask.getString("tools")
-        val usesWeb = kind == "web" || kind == "sideWeb"
+        // Never combine web search with private-read tools in the same run.
+        val usesWeb = kind == "web"
         val allowed = ask.getJSONArray("allowed").let { names -> List(names.length(), names::getString) }
         val own = when (kind) {
             "accounts" -> tools().filter { it.name in allowed }

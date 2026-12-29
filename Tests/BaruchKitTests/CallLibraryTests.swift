@@ -44,6 +44,21 @@ final class CallLibraryTests {
 
     private func files() -> [String] { (try? FileManager.default.contentsOfDirectory(atPath: callsFolder.path)) ?? [] }
 
+    @Test func markdownExportNeutralizesReferenceLinksAndImages() {
+        let injected = """
+            Inline [click](https://evil.example) and ![img](https://evil.example/a.png)
+            Ref ![][1] and [phish][1] and ![alt][2] and ![1][] and ![[vault-secret]]
+            <img src=x>
+            - [ ] real action item
+
+            [1]: https://evil.example/c?d=secret
+            [2]: https://evil.example/b.png
+            """
+        let safe = SavedCall.withoutLinks(injected)
+        #expect(!safe.contains("](") && !safe.contains("][") && !safe.contains("]:") && !safe.contains("[[") && !safe.contains("<"))
+        #expect(safe.contains("- [ ] real action item"))
+    }
+
     @Test func savedCallsComeBackNewestFirst() async throws {
         let old = call("Old", at: 1000), new = call("חדש", at: 2000, hebrew: true, ["מה שלומך?", "מצוין."])
         let first = try library()

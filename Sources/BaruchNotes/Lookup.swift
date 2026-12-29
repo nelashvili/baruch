@@ -95,12 +95,14 @@ struct LookupDecision: Decodable, Equatable {
 
     static func line(_ text: String) -> String { String(text.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(200)) }
 
-    /// A search never needs an address, a link or a long number, and those are what a planted instruction would send out.
+    /// A search never needs an address, a link, a search operator or a long number, and those are what a planted instruction would send out.
     /// Dates and years are fine: "rate decision 2026-12-16".
     static func isPrivate(_ query: String) -> Bool {
-        query.contains(/\S@\S|https?:|www\./) || query.matches(of: /\d[\d \-]{6,}\d/).contains {
-            $0.output.wholeMatch(of: /(?:(?:19|20)\d\d(?:-\d\d?-\d\d?)?|\d\d?-\d\d?-(?:19|20)\d\d)(?:[ \-]+(?:(?:19|20)\d\d(?:-\d\d?-\d\d?)?|\d\d?-\d\d?-(?:19|20)\d\d))?/) == nil
-        }
+        query.contains(/\S@\S|https?:|www\./.ignoresCase())
+            || query.contains(/\b(?:site|inurl|intitle|allinurl|allintitle|filetype|ext|cache|related):/.ignoresCase())
+            || query.matches(of: /\d[\d \-]{6,}\d/).contains {
+                $0.output.wholeMatch(of: /(?:(?:19|20)\d\d(?:-\d\d?-\d\d?)?|\d\d?-\d\d?-(?:19|20)\d\d)(?:[ \-]+(?:(?:19|20)\d\d(?:-\d\d?-\d\d?)?|\d\d?-\d\d?-(?:19|20)\d\d))?/) == nil
+            }
     }
 }
 
