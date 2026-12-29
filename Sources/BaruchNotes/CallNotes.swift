@@ -61,6 +61,20 @@ public final class CallNotes {
     /// Time between notes updates. Can be changed during the call.
     public var interval: Duration { didSet { if timer != nil { startTimer() } } }
     public var answersAutomatically: Bool
+    /// Only what the user asks for: no live notes, lookups or topic checks by themselves. Can be changed during the call. What
+    /// is on screen stays, and once it is off again the notes catch up, while lookups go by what is said from then on.
+    /// Apart from `answersAutomatically`, because Android turns only that one off.
+    public var isQuiet = false {
+        didSet {
+            guard isQuiet != oldValue else { return }
+            lookups.isQuiet = isQuiet
+            if isQuiet { quietDown() } else if timer != nil {
+                startTimer()
+                getReady()
+                Task { await updateNotes(byItself: true) }
+            }
+        }
+    }
 
     /// What happens behind the answers, for benchmarks and debugging. It changes nothing.
     public enum Trace: Sendable {
@@ -127,6 +141,7 @@ public final class CallNotes {
     private var slideTexts: [String] = []
     private var timer: Task<Void, Never>?
     private var notesRun: Task<Void, Never>?
+    private var notesRunByItself = false
     private var answerRuns: [UUID: Task<Void, Never>] = [:]
     /// The last question the detector found, until the user speaks and its answer is out.
     private var latest: Detected?
@@ -252,9 +267,10 @@ public final class CallNotes {
         answer(entry, detected: false)
     }
 
-    /// Updates the notes without waiting for the timer. Does nothing if nobody spoke or an update is running.
-    public func updateNotes() async {
-        guard !isOver, notesRun == nil else { return }
+    /// Updates the notes without waiting for the timer. Does nothing if nobody spoke or an update is running, nor when it
+    /// comes `byItself` in a quiet call.
+    public func updateNotes(byItself: Bool = false) async {
+        guard !isOver, notesRun == nil, !(byItself && isQuiet) else { return }
         updatesSkipped = 0
         // What piles up while updates fail goes in pieces, oldest first, so no request grows without limit and nothing is left out.
         let left = lines.filter { !linesInNotes.contains($0.id) }
@@ -293,11 +309,12 @@ public final class CallNotes {
                 if !Task.isCancelled { notesError = ClaudeError(error) }
             }
         }
-        notesRun = run
+        (notesRun, notesRunByItself) = (run, byItself)
         await run.value
+        guard notesRun == run else { return }  // Called off, and another may have begun.
         notesRun = nil
         isUpdatingNotes = false
-        if notesError == nil, new.count < left.count { await updateNotes() }
+        if notesError == nil, new.count < left.count { await updateNotes(byItself: byItself) }
     }
 
     /// Ends live work and writes the final notes. If it throws, call it again to retry.
@@ -346,7 +363,7 @@ public final class CallNotes {
                 guard let self else { return }
                 guard isWorthUpdating else { continue }
                 // In its own task, so restarting the timer doesn't cancel an update.
-                await Task { await self.updateNotes() }.value
+                await Task { await self.updateNotes(byItself: true) }.value
             }
         }
     }
@@ -358,6 +375,19 @@ public final class CallNotes {
         guard words > 0, words < 40, updatesSkipped < 2 else { return true }
         updatesSkipped += 1
         return false
+    }
+
+    /// Calls off what nobody asked for. An answer that is being written on screen is finished: half of one helps nobody.
+    private func quietDown() {
+        if notesRunByItself, let run = notesRun {
+            run.cancel()
+            notesRun = nil
+            isUpdatingNotes = false
+        }
+        // One that was asked for is on screen from the start.
+        for id in answerRuns.keys where answers.first(where: { $0.id == id })?.state != .writing { discard(id) }
+        latest = nil
+        if followed?.isDetected == true { stopFollowing() }
     }
 
     /// A question found by the detector. Its answer stays out of `answers` until Claude agrees that it needs one,
@@ -496,7 +526,7 @@ public final class CallNotes {
                     entry.state = .done
                     entry.finishedAfter = sinceAsked()
                     show()
-                    if !entry.hints.isEmpty { follow(id) }
+                    if !entry.hints.isEmpty, !(detected && isQuiet) { follow(id, isDetected: detected) }
                 }
             } catch {
                 guard !Task.isCancelled else { return }
@@ -527,16 +557,18 @@ public final class CallNotes {
     /// The hints on screen for a big question, kept up to date while people talk about it.
     private struct Followed {
         let id: Answer.ID
+        /// Nobody asked for them.
+        let isDetected: Bool
         /// Said since the hints were last written.
         var newWords = 0
         var updated = ContinuousClock.now
         var failures = 0
     }
 
-    private func follow(_ id: Answer.ID) {
+    private func follow(_ id: Answer.ID, isDetected: Bool) {
         stopFollowing()
         guard !isOver else { return }
-        followed = Followed(id: id)
+        followed = Followed(id: id, isDetected: isDetected)
         getReady()
     }
 

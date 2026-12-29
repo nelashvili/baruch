@@ -17,8 +17,20 @@ struct MatterTests {
     private func say(_ call: CallNotes, _ text: String = "The drawings are nearly finished, just the second floor is left.") {
         call.add(.init(speaker: .them, time: Date(), text: text))
     }
-    private static func about(_ query: String, web: String = "", cv: Bool = false, summary: String = "S") -> String {
-        #"{"summary":"\#(summary)","query":"\#(query)","cv":\#(cv),"web":"\#(web)"}"#
+    private static func about(_ query: String, web: String = "", cv: Bool = false, summary: String = "S", importance: String? = "main") -> String {
+        let rating = importance.map { #""why":"because","importance":"\#($0)","# } ?? ""
+        return #"{"summary":"\#(summary)","query":"\#(query)",\#(rating)"cv":\#(cv),"web":"\#(web)"}"#
+    }
+    /// One check after the other, each with whatever it leads to.
+    private func check(_ call: CallNotes, _ fake: FakeLookups, times: Int) async {
+        let before = fake.runs(.decision).count
+        for count in 1...times {
+            say(call)
+            #expect(await eventually { fake.runs(.decision).count == before + count && !call.lookups.isFollowing })
+        }
+    }
+    private static func topics(_ fake: FakeLookups) -> [String] {
+        fake.runs(.sideAgent).compactMap { $0.prompt.firstMatch(of: /<topic>\n(.+)\n/).map { String($0.output.1) } }
     }
 
     @Test func bringsUpWhatIsKnownWithoutAQuestion() async {
@@ -103,17 +115,128 @@ struct MatterTests {
         call.cancel()
     }
 
-    @Test func hasNoLimitButLooksIntoATopicOnce() async {
-        var topics = ["topic 1", "topic 1"]
-        topics += (2...8).map { "topic \($0)" }
-        topics.append("The topic 8?")
+    @Test func looksIntoATopicOnceAndIntoAFewAtMost() async {
+        let most = CallLookups.maximumTopics
+        let topics = ["topic 1", "topic 1"] + (2...most + 2).map { "topic \($0)" } + ["The topic 2?"]
         let fake = FakeLookups(decisions: topics.map { Self.about($0) })
         let call = call(fake)
-        for _ in 0..<12 {
-            say(call)
-            #expect(await eventually { !call.lookups.isFollowing })
-        }
-        #expect(fake.runs(.sideAgent).count == 8 && fake.runs(.decision).count == 12)
+        var dropped: [String] = []
+        call.lookups.trace = { if case .dropped(let query) = $0 { dropped.append(query) } }
+        await check(call, fake, times: topics.count)
+        #expect(Self.topics(fake) == (1...most).map { "topic \($0)" })
+        #expect(dropped == ["topic \(most + 1)", "topic \(most + 2)"])
+        call.cancel()
+    }
+
+    @Test func whatOnlyComesUpInPassingIsLeftAloneAndDoesntCount() async {
+        let most = CallLookups.maximumTopics
+        let passing = (1...most + 1).map { Self.about("remark \($0)", importance: "passing") }
+        let main = (1...most).map { Self.about("topic \($0)", importance: $0 == 1 ? "main" : "needed") }
+        let fake = FakeLookups(decisions: passing + main)
+        let call = call(fake)
+        var told: [MatterDecision.Importance?] = [], reasons: Set<String> = []
+        call.lookups.trace = { if case .matter(_, let importance, let why, _, _, _, _) = $0 { told.append(importance); reasons.insert(why) } }
+        await check(call, fake, times: passing.count + main.count)
+        #expect(Self.topics(fake) == (1...most).map { "topic \($0)" })
+        #expect(told == passing.map { _ in .passing } + [.main] + (2...most).map { _ in .needed } && reasons == ["because"])
+        #expect(fake.runs(.decision).allSatisfy { !$0.prompt.contains("remark") })
+        call.cancel()
+    }
+
+    @Test(arguments: ["the kitchen, Joe", "המטבח, יוסי"]) func aRemarkThatTheTalkTurnsToIsLookedInto(query: String) async {
+        let fake = FakeLookups(decisions: [Self.about(query, importance: "passing"), Self.about(query, importance: "needed")])
+        let call = call(fake)
+        await check(call, fake, times: 1)
+        #expect(fake.runs(.sideAgent).isEmpty)
+        await check(call, fake, times: 1)
+        #expect(Self.topics(fake) == [query])
+        call.cancel()
+    }
+
+    /// Losing what the call is about is worse than one lookup too many.
+    @Test(arguments: [nil, "", "very", "MAIN"]) func aTopicWithoutAKnownRatingIsLookedInto(importance: String?) async {
+        let fake = FakeLookups(decisions: [Self.about("Joe, architect", importance: importance)])
+        let call = call(fake)
+        await check(call, fake, times: 1)
+        #expect(fake.runs(.sideAgent).count == 1)
+        call.cancel()
+    }
+
+    @Test func oneMoreTryAndTheWebLaterDontCountAsTopics() async {
+        let most = CallLookups.maximumTopics
+        let topics = (1...most).map { Self.about("topic \($0)") }
+        let fake = FakeLookups(decisions: topics + [Self.about("one too many"), Self.about("topic 1", web: "Northwind"), Self.about("one too many")])
+        fake.failures.withLock { $0 = 1 }
+        let call = call(fake)
+        await check(call, fake, times: most + 3)
+        #expect(Self.topics(fake) == (1...most).map { "topic \($0)" } + ["topic 1", "topic 1"])
+        #expect(fake.runs(.sideAgent).last?.searchesWeb == true)
+        call.cancel()
+    }
+
+    // MARK: A quiet call
+
+    @Test func aQuietCallDoesNothingByItself() async {
+        let fake = FakeLookups(decisions: [Self.about("Joe, architect")])
+        let call = call(fake)
+        call.lookups.settling = .zero
+        call.isQuiet = true
+        call.start()
+        say(call, "What did we agree with Dana on the price of the drawings?")
+        await call.updateNotes(byItself: true)
+        #expect(!call.lookups.isFollowing && !call.lookups.isBusy && fake.asked.withLock { $0.isEmpty })
+        // What the user asks for still works.
+        call.answerNow()
+        #expect(await eventually { call.answers.last?.state == .done })
+        await call.updateNotes()
+        #expect(call.notes.summary == "S")
+        fake.decisions.withLock { $0 = [FakeLookups.decide("accounts", "the price")] }
+        call.lookups.lookUpNow()
+        #expect(await eventually { call.lookups.shown.last?.state == .found })
+        #expect(fake.runs(.sideAgent).isEmpty)
+        call.cancel()
+    }
+
+    @Test func turnedQuietItCallsOffWhatNobodyAskedForAndLaterStartsFromNow() async {
+        let fake = FakeLookups(decisions: [Self.about("Joe, architect"), Self.about("")])
+        fake.hold(.sideAgent, .notes)
+        let call = call(fake)
+        call.start()
+        say(call, "First we talk about the roof.")
+        let update = Task { await call.updateNotes(byItself: true) }
+        #expect(await eventually { fake.runs(.sideAgent).count == 1 && fake.runs(.notes).count == 1 })
+        call.isQuiet = true
+        #expect(!call.lookups.isFollowing && !call.isUpdatingNotes)
+        #expect(await eventually { fake.running.withLock { $0.now } == 0 })
+        fake.hold()
+        await update.value
+        #expect(call.notes.summary.isEmpty)
+        say(call, "Then we talk about the garden wall.")
+        call.isQuiet = false
+        // The notes catch up, and the next check has only what is said from now on.
+        #expect(await eventually { call.notes.summary == "S" })
+        #expect(fake.runs(.notes).last.map { $0.prompt.contains("roof") && $0.prompt.contains("garden") } == true)
+        #expect(!call.lookups.isFollowing)
+        say(call, "And now about the kitchen floor.")
+        #expect(await eventually { call.lookups.shown.count == 1 })
+        #expect(fake.runs(.decision).last.map { $0.prompt.contains("kitchen") && !$0.prompt.contains("garden") } == true)
+        call.cancel()
+    }
+
+    @Test func turnedQuietItFinishesWhatTheUserAskedFor() async {
+        let fake = FakeLookups(decisions: [FakeLookups.decide("accounts", "the price")])
+        fake.hold(.accounts, .notes)
+        let call = call(fake)
+        say(call, "Yes.")
+        call.lookups.lookUpNow()
+        let update = Task { await call.updateNotes() }
+        #expect(await eventually { fake.runs(.accounts).count == 1 && fake.runs(.notes).count == 1 })
+        call.isQuiet = true
+        #expect(call.lookups.isLooking && call.isUpdatingNotes)
+        fake.hold()
+        await update.value
+        #expect(await eventually { call.lookups.shown.last?.state == .found })
+        #expect(call.notes.summary == "S")
         call.cancel()
     }
 

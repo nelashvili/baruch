@@ -24,7 +24,7 @@ struct AgyLockTests {
         let input = try JSONSerialization.data(withJSONObject: ["event": "user", "message": ["content": prompt]]) + Data("\n".utf8)
         var output = "", states: [String] = [], conversation: String?
         for try await item in try cli.launch(["--input-format", "stream-json", "--output-format", "stream-json", "--disable-slash-commands",
-                                              "--effort", "low", "--settings", settings.path],
+                                              "--effort", "low", "--model", cli.model, "--settings", settings.path],
                                              input: input, timeout: .seconds(100), directory: work) {
             guard case .line(let line) = item else { continue }
             output += line

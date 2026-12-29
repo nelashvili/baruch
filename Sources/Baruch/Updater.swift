@@ -6,8 +6,8 @@ import os
 
 private let log = Logger(subsystem: "com.elashvili.baruch", category: "update")
 
-/// Keeps Baruch up to date with its releases on GitHub: looks at every start and once a day, and puts the new version in place
-/// when Baruch ends. It ends by itself for that only when nobody is using it.
+/// Keeps Baruch up to date with its releases on GitHub: looks at every start and about once an hour, but not during a call, and puts
+/// the new version in place when Baruch ends. It ends by itself for that only when nobody is using it.
 @MainActor @Observable
 final class Updater {
     static let shared = Updater()
@@ -28,6 +28,16 @@ final class Updater {
     @ObservationIgnored private var isWanted = false
 
     private enum Reopening { case inFront, inMenuBar }
+    @ObservationIgnored private var schedule = UpdateSchedule()
+    @ObservationIgnored private var isChecking = false
+    @ObservationIgnored private var isAsleep = false
+    @ObservationIgnored private var isOnCall: () -> Bool = { false }
+    /// What GitHub last answered, so it needn't send the same list every hour.
+    @ObservationIgnored private var listed: (etag: String, newest: Release?)?
+    /// Downloaded and no good. Getting it again every hour would be no better.
+    @ObservationIgnored private var refused: (release: Release, why: Problem, at: ContinuousClock.Instant)?
+    /// Told once, however often its download is tried.
+    @ObservationIgnored private var found: Version?
     private static let day = Duration.seconds(86_400)
     /// For trying an update: -test-update-feed <URL of a list like GitHub's>. What it offers is checked like any other.
     private static let feed = UserDefaults.standard.string(forKey: "test-update-feed").flatMap(URL.init) ?? Release.feed
@@ -48,12 +58,13 @@ final class Updater {
     func run(_ model: AppModel) async {
         guard current != nil else { return }
         let start = ContinuousClock.now, setup = model.setup
-        var checked: ContinuousClock.Instant?
+        let session = model.session
+        isOnCall = { session.state != .idle }
+        watchSleep()
+        var wasOnCall = false
         while !Task.isCancelled {
-            if isAutomatic, checked.map({ .now - $0 >= Self.day }) ?? true {
-                checked = .now
-                await check()
-            }
+            if isOnCall() { wasOnCall = true } else if wasOnCall { (wasOnCall, schedule.isNudged) = (false, true) }
+            if isAutomatic, !isAsleep, schedule.isDue(at: .now) { await check() }
             let isNew = .now - start < .seconds(60)
             if isAutomatic, let staged, UserDefaults.standard.string(forKey: Self.triedKey) != staged.version.description {
                 func may(isOnCall: Bool) -> Bool {
@@ -70,6 +81,19 @@ final class Updater {
         }
     }
 
+    private func watchSleep() {
+        let center = NSWorkspace.shared.notificationCenter
+        center.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { Updater.shared.isAsleep = true }
+        }
+        center.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { _ in
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(20))  // The network takes a moment to come back.
+                (Updater.shared.isAsleep, Updater.shared.schedule.isNudged) = (false, true)
+            }
+        }
+    }
+
     /// Hiding Baruch leaves its windows as they were, but macOS then says they aren't visible.
     private var hasWindow: Bool { NSApp.isHidden || NSApp.windows.contains { $0.canBecomeMain && $0.isVisible || $0.isMiniaturized } }
 
@@ -81,33 +105,70 @@ final class Updater {
 
     // MARK: Getting it
 
-    func check() async {
-        guard let current, state != .checking, state != .downloading else { return }
-        state = .checking
+    func check(byUser: Bool = false) async {
+        guard let current, !isChecking, !isOnCall(), !schedule.isBlocked(at: .now) else { return }
+        isChecking = true
+        defer { isChecking = false }
         do {
-            var request = Self.request(Self.feed)
-            request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-            let (json, response) = try await URLSession.shared.data(for: request)
-            try Self.expectSuccess(response)
-            guard let release = try Release.newest(in: json, above: current) else { return state = .upToDate }
-            if let staged, staged.version >= release.version { return state = .ready(staged.version.description) }
-            let app = Bundle.main.bundleURL
-            // Also false for an app opened right from its disk image or from Downloads, which macOS runs from a read-only copy.
-            guard FileManager.default.isWritableFile(atPath: app.path), FileManager.default.isWritableFile(atPath: app.deletingLastPathComponent().path) else {
-                return state = .needsDownload(release.version.description, Release.page)
-            }
-            state = .downloading
-            Usage.tell(.update, [.step: .name(UsageStep.found)])
-            let new = try await Self.stage(release, for: app, id: Bundle.main.bundleIdentifier ?? "")
-            discard()
-            staged = (new.app, new.folder, release.version)
-            state = .ready(release.version.description)
+            try await look(above: current, byUser: byUser)
+            schedule.succeeded(at: .now)
         } catch {
-            Usage.tell(.update, [.step: .name(UsageStep.failed)])
-            Usage.problem(.update, error)
+            if schedule.failures == 0 {  // Not again for each retry, as on a Mac that is offline all day.
+                Usage.tell(.update, [.step: .name(UsageStep.failed)])
+                Usage.problem(.update, error)
+            }
+            let blocked = error as? Blocked
+            schedule.failed(at: .now, blockedFor: blocked?.pause)
             log.error("Update failed: \(String(describing: error), privacy: .private)")
-            state = staged.map { .ready($0.version.description) } ?? .failed((error as? Problem)?.text ?? String(localized: "GitHub couldn't be reached."))
+            state = staged.map { .ready($0.version.description) } ?? .failed((error as? Problem)?.text ?? blocked?.text ?? String(localized: "GitHub couldn't be reached."))
         }
+    }
+
+    private func look(above current: Version, byUser: Bool) async throws {
+        // One that is ready stays so, or its button would go away for a moment every hour.
+        func show(_ new: UpdateState) { if staged == nil { state = new } }
+        show(.checking)
+        guard let release = try await newest(above: current) else { return state = .upToDate }
+        if let staged, staged.version >= release.version { return state = .ready(staged.version.description) }
+        let app = Bundle.main.bundleURL
+        // Also false for an app opened right from its disk image or from Downloads, which macOS runs from a read-only copy.
+        guard FileManager.default.isWritableFile(atPath: app.path), FileManager.default.isWritableFile(atPath: app.deletingLastPathComponent().path) else {
+            return state = .needsDownload(release.version.description, Release.page)
+        }
+        if !byUser, let refused, refused.release == release, .now - refused.at < Self.day { return show(.failed(refused.why.text)) }
+        guard !isOnCall() else { return show(.idle) }  // It began meanwhile. Its end brings the next look.
+        show(.downloading)
+        if found != release.version { Usage.tell(.update, [.step: .name(UsageStep.found)]) }
+        found = release.version
+        let new: (app: URL, folder: URL)
+        do { new = try await Self.stage(release, for: app, id: Bundle.main.bundleIdentifier ?? "") }
+        catch let why as Problem {
+            refused = (release, why, .now)
+            throw why
+        }
+        discard()
+        staged = (new.app, new.folder, release.version)
+        state = .ready(release.version.description)
+    }
+
+    private func newest(above current: Version) async throws -> Release? {
+        var request = Self.request(Self.feed)
+        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        if let listed { request.setValue(listed.etag, forHTTPHeaderField: "If-None-Match") }
+        let (json, response) = try await URLSession.shared.data(for: request)
+        let http = response as? HTTPURLResponse
+        if let listed, http?.statusCode == 304 { return listed.newest }
+        try Self.expectSuccess(response)
+        let newest = try Release.newest(in: json, above: current)
+        listed = http?.value(forHTTPHeaderField: "ETag").map { ($0, newest) }
+        return newest
+    }
+
+    /// GitHub had too many requests, perhaps from others in the same office.
+    struct Blocked: Error, UsageCoded {
+        let pause: Duration
+        var usageCode: UsageCode { .unavailable }
+        var text: String { String(localized: "GitHub had too many requests from this network. Try again after \((Date.now + TimeInterval(pause.components.seconds)).formatted(date: .omitted, time: .shortened)).") }
     }
 
     enum Problem: Error, Equatable, UsageCoded {
@@ -139,7 +200,9 @@ final class Updater {
     }
 
     private nonisolated static func expectSuccess(_ response: URLResponse) throws {
-        if let status = (response as? HTTPURLResponse)?.statusCode, status != 200 { throw URLError(.badServerResponse) }
+        guard let response = response as? HTTPURLResponse, response.statusCode != 200 else { return }
+        if let pause = UpdateSchedule.pause(asked: response) { throw Blocked(pause: pause) }
+        throw URLError(.badServerResponse)
     }
 
     /// Downloads the release next to `app`, on the same disk, and checks it.
@@ -183,8 +246,22 @@ final class Updater {
 
     // MARK: Putting it in place
 
-    /// Asked for by the user.
-    func restart() { isWanted = true; restart(.inFront) }
+    /// Asked for by the user. A draft goes only if they say so. A call can begin while they are asked.
+    func restart(_ model: AppModel) {
+        isWanted = true
+        guard !model.hasDraft || confirmsLoss(), !model.isBusy else { return }
+        restart(.inFront)
+    }
+
+    private func confirmsLoss() -> Bool {
+        let alert = NSAlert()
+        alert.messageText = String(localized: "Restart and lose what you added for the next call?")
+        alert.informativeText = String(localized: "Names, background notes and files for the next call aren't saved. The update also goes in when you next quit \(productName).")
+        alert.addButton(withTitle: String(localized: "Not Now"))
+        alert.addButton(withTitle: String(localized: "Restart and Lose Them")).hasDestructiveAction = true
+        NSApplication.shared.activate()
+        return alert.runModal() == .alertSecondButtonReturn
+    }
 
     private func restart(_ how: Reopening) {
         guard let staged else { return }

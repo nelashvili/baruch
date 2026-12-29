@@ -121,10 +121,13 @@ public final class CallSession {
     package var notesProblem: String? { notesError?.localizedDescription }
     /// Off in most tests, because every summary uses the Claude plan.
     package var takesNotes = true
-    /// Whether questions from the other side get a suggested answer. Can be changed during the call.
+    /// Proactive mode: whether questions from the other side get a suggested answer, and live notes and lookups come by themselves.
+    /// Off, only the transcript goes on, and the final notes come after the call. Can be changed during the call.
     public var answersAutomatically = HostSettings.defaults.object(forKey: CallSession.proactiveKey) as? Bool ?? true {
         didSet {
             notes?.answersAutomatically = answersAutomatically
+            // Not at the end of the call, when it goes back to what the settings say: the final notes come next.
+            if state == .listening || !answersAutomatically { notes?.isQuiet = !answersAutomatically }
             dropUnwantedBriefing()
             if answersAutomatically != oldValue { onAnswersSwitch() }
         }
@@ -589,9 +592,10 @@ public final class CallSession {
         awaitsAssistant = true
         notesSetup = Task { [weak self] in
             do {
-                guard let assistant = try await self?.library.findAssistant() else { return }
-                guard try await assistant.account().isLoggedIn else { throw ClaudeError.notLoggedIn }
+                guard let found = try await self?.library.findAssistant() else { return }
+                guard try await found.account().isLoggedIn else { throw ClaudeError.notLoggedIn }
                 guard let self, !Task.isCancelled else { return }
+                let assistant = CountingAssistant(found, in: tally.requests)
                 let language = notesLanguage  // Only now: it may have been detected in the meantime.
                 var configuration = CallNotes.Configuration(
                     language: language, background: background, userName: userName, participants: participants,
@@ -604,6 +608,7 @@ public final class CallSession {
                     Array(library.calls.lazy.filter { $0.id != callID }.compactMap(EarlierCall.init).prefix(EarlierCall.most))
                 }
                 let call = CallNotes(assistant: assistant, configuration: configuration)
+                call.isQuiet = !answersAutomatically
                 // Stopped while this was getting ready: the last words are still to come, and nothing is looked up for them.
                 if state != .listening { call.lookups.stop() }
                 self.assistant = assistant
@@ -622,7 +627,7 @@ public final class CallSession {
                 if wantsBriefing, assistant.canLookUp { startBriefing(using: assistant, for: call, language: language) }
                 // The first summary shouldn't take the whole interval.
                 try await Task.sleep(for: .seconds(45))
-                await call.updateNotes()
+                await call.updateNotes(byItself: true)
             } catch {
                 guard !Task.isCancelled else { return }
                 Usage.problem(.account, error)

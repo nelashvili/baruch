@@ -441,15 +441,25 @@ enum Prompts {
         1. The user has a part in the matter: something in it is theirs to do, decide, present or receive. What \
         someone else tells about their own affairs, such as what they have to sign or decide, isn't enough, however close they are.
         2. It began before this call: people refer to what was sent, done, agreed or expected, they share the work, or the call was \
-        arranged for a reason, also between people who never spoke before. Someone who calls unasked has no history with the user.
+        arranged for a reason, also between people who never spoke before. Someone who calls unasked has no history with the user. A regular \
+        meeting of a team began with the last one: what was left open there, and the work the user reports on, are its matter, and it is main.
         3. There is something to search for: the name of a person, organisation, place or project, or a subject particular enough to \
         find the right thing.
 
         So there is nothing to look up when people talk about life, news or opinions, discuss how things work, or work through \
-        something made up, when it only comes up in passing, or when the background already tells where it stands. If one of the three \
+        something made up, or when the background already tells where it stands. If one of the three \
         isn't clear yet, wait rather than guess: you will be asked again as the talk goes on.
 
-        One lookup covers a subject with everyone and every detail in it. After that, look again only for a different matter, or when \
+        A lookup is costly, and a call is mainly about one matter, seldom two. So rate how much the matter in query is to this call:
+        "main": it is what the call is mainly about or was arranged for. A few lines are enough if they say so, such as an opening that \
+        goes straight to it, or a first item of a meeting. So is work the user shares with the others and reports on or answers for here, \
+        however short the round is and whatever else may follow: don't wait to see what the rest of the call is about.
+        "needed": it isn't, but the user has to decide, answer or present something in it on this call.
+        "passing": anything else, such as a remark on the way, an aside before or after the real subject, or an errand that is only \
+        mentioned. It isn't looked up. When the talk turns to it later, write it in query again with its new rating.
+
+        One lookup covers a subject with everyone and every detail in it, so another side of the same deal, case or project with the \
+        same people is not a different matter. After that, look again only for a different matter, or when \
         the talk clearly needs something that lookup wasn't for.
 
         Names are what speech recognition gets wrong most. A word used where a name belongs is a name, even if it is an ordinary word. \
@@ -464,9 +474,13 @@ enum Prompts {
         Write summary and query in the language people speak in new, not translated. Leave query empty if there is nothing to look \
         up, or not yet. A new name in web belongs in query too.
 
+        why says in at most 12 words what makes the matter main, needed or passing, or why there is nothing to look up.
+
+        importance is "main", "needed" or "passing", for the matter in query. Leave it empty if query is empty.
+
         cv is true if this call is there to judge the user's own experience, and otherwise false.
 
-        \(searchesWeb ? web : "")Reply with one JSON object and nothing else: {"summary": "...", "query": "...", "cv": false\(searchesWeb ? #", "web": "...""# : "")}
+        \(searchesWeb ? web : "")Reply with one JSON object and nothing else: {"summary": "...", "query": "...", "why": "...", "importance": "...", "cv": false\(searchesWeb ? #", "web": "...""# : "")}
         """
     }
 

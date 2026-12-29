@@ -26,4 +26,21 @@ extension WindowPlaceTests {
         privacy.isShown = false
         #expect(first.sharingType == .none)
     }
+
+    @Test func hidingIsExplainedOnceAndOnlyWhereItHappens() {
+        let privacy = ScreenPrivacy.shared, keys = ["showsInScreenSharing", "explainedScreenPrivacy"]
+        func forget() { keys.forEach(WindowPlace.defaults.removeObject) }
+        forget()
+        defer { privacy.stop(); forget() }
+        #expect(!privacy.needsExplaining)  // Nothing is hidden.
+        privacy.start()
+        #expect(privacy.needsExplaining)
+        privacy.isShown = true
+        #expect(!privacy.needsExplaining)
+        privacy.isShown = false
+        #expect(!privacy.needsExplaining)  // Whoever used the switch knows.
+        forget()
+        privacy.explained()
+        #expect(!privacy.needsExplaining)
+    }
 }

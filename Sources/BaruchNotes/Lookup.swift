@@ -105,16 +105,31 @@ struct LookupDecision: Decodable, Equatable {
 }
 
 /// What a small model without tools makes of the talk since the last time, about the call as a whole.
-struct MatterDecision: Decodable, Equatable {
+public struct MatterDecision: Decodable, Equatable {
     /// The call so far, for its next turn: it never sees the same lines twice.
     let summary: String
     /// Nil if nothing from before would help, or not yet.
     let topic: Topic?
+    /// Why there is a topic or none, in a few words. Only for the trace.
+    let why: String
+
+    /// How much the topic is to this call. Only one that comes up in passing isn't looked into.
+    public enum Importance: String, Sendable {
+        /// What the call is mainly about.
+        case main
+        /// The user has to decide, answer or present something in it.
+        case needed
+        case passing
+    }
 
     /// All that the side agent gets to know of the call.
     struct Topic: Equatable, Sendable {
         /// The history to look for.
         var query: String
+        /// Nil if the model didn't say, or said something else. It did pick the topic, so that one is looked into: losing what
+        /// the call is about is worse than one lookup too many, and there is a limit.
+        var importance: Importance?
+        var why = ""
         /// The user has to present themselves.
         var wantsCV = false
         /// The other side by its public name, for a web search. Empty for none.
@@ -150,13 +165,15 @@ struct MatterDecision: Decodable, Equatable {
     }
 
     static let summaryLength = 700
-    private enum Key: CodingKey { case summary, query, cv, web }
+    private enum Key: CodingKey { case summary, query, why, importance, cv, web }
 
-    init(from decoder: any Decoder) throws {
+    public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: Key.self)
         summary = String(try values.decode(String.self, forKey: .summary).split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(Self.summaryLength))
         let web = LookupDecision.line(try values.decodeIfPresent(String.self, forKey: .web) ?? "")
-        let topic = Topic(query: LookupDecision.line(try values.decode(String.self, forKey: .query)),
+        why = LookupDecision.line((try? values.decode(String.self, forKey: .why)) ?? "")
+        let importance = (try? values.decode(String.self, forKey: .importance)).flatMap { Importance(rawValue: $0.lowercased()) }
+        let topic = Topic(query: LookupDecision.line(try values.decode(String.self, forKey: .query)), importance: importance, why: why,
                           wantsCV: (try? values.decode(Bool.self, forKey: .cv)) ?? false, web: LookupDecision.isPrivate(web) ? "" : web)
         self.topic = topic.query.isEmpty && topic.web.isEmpty && !topic.wantsCV ? nil : topic
     }

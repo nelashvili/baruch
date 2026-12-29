@@ -27,6 +27,7 @@ public struct PreCallView: View {
     @State private var isOnCredit = false
     @State private var isPicking = false
     @Environment(\.layoutDirection) private var layoutDirection
+    @Environment(\.explainsScreenPrivacy) private var explainsPrivacy
 
     public init(_ model: PreCall, setup: Binding<CallSetup>, actions: PreCallActions) {
         (self.model, self._setup, self.actions) = (model, setup, actions)
@@ -46,6 +47,7 @@ public struct PreCallView: View {
                     sourceMenu
                 }
                 if Brand.current.name != Self.ownName { credit }
+                StartNotices()
             }
             .frame(maxWidth: 480)
             .padding(24)
@@ -107,8 +109,8 @@ public struct PreCallView: View {
                 .labelsHidden()
                 .disabled(model.isStarting || model.isWaiting)
             }
-            if setup.provider == .host, let detail = Brand.current.proactiveDetail {
-                Text(verbatim: detail)
+            if let detail = proactiveDetail {
+                detail
                     .font(.system(size: 11)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 16).padding(.bottom, 10)
             }
@@ -148,7 +150,7 @@ public struct PreCallView: View {
             }
             if let files = actions.files {
                 Divider().overlay(Theme.border)
-                row("Files", detail: Text("\(Brand.current.name) looks in them when the talk needs it.")) {
+                row("Files", detail: setup.isProactive ? Text("\(Brand.current.name) looks in them when the talk needs it.") : Text("\(Brand.current.name) looks in them when you ask.")) {
                     Button("Add…") { isPicking = true }.buttonStyle(PillButtonStyle()).accessibilityLabel("Add files…")
                         .help("PDF, Word, RTF, Markdown or text. You can also drop files here, or write their path in the background notes.")
                 }
@@ -164,6 +166,12 @@ public struct PreCallView: View {
         // A host can fill these in once the form is up.
         .onChange(of: setup.participants.isEmpty && setup.background.isEmpty) { if !$1 { showsDetails = true } }
         .onChange(of: setup.participants.isEmpty) { if !$1 { showsParticipants = true } }
+    }
+
+    /// Off, there is nothing to see during the call but the transcript, so that is said before it.
+    private var proactiveDetail: Text? {
+        if !setup.isProactive { return Text("Proactive mode is off. The notes come after the call.") }
+        return setup.provider == .host ? Brand.current.proactiveDetail.map { Text(verbatim: $0) } : nil
     }
 
     private var assistantDetail: Text {
@@ -243,7 +251,10 @@ public struct PreCallView: View {
     // MARK: Start
 
     private var startButton: some View {
-        Button(action: actions.start) {
+        Button {
+            if explainsPrivacy { ScreenPrivacy.shared.explained() }  // It was there to read.
+            actions.start()
+        } label: {
             HStack(spacing: 8) {
                 if model.isStarting || model.isWaiting { ProgressView().controlSize(.small).environment(\.colorScheme, .dark).accessibilityHidden(true) }
                 Text(model.isStarting ? "Getting ready…" : model.isWaiting ? "Waiting for your call. Click to cancel" : hasClaude ? "Start listening" : "Start transcript only")

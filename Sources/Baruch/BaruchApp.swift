@@ -36,7 +36,7 @@ struct BaruchApp: App {
     var body: some Scene {
         let _ = CleanExit.openMain = { [openWindow] in openWindow(id: "main") }
         Window("Baruch", id: "main") {
-            MainView(model: model).frame(minWidth: 340, minHeight: 480)
+            MainWindow(model: model).frame(minWidth: 340, minHeight: 480)
                 .onAppear { ScreenPrivacy.shared.start() }
                 .onChange(of: model.session.callID, initial: true) { _, id in
                     guard AutomatedRun.isRequested, let id else { return }
@@ -52,10 +52,11 @@ struct BaruchApp: App {
         }
         Settings {
             SettingsPage {
-                SettingsView(setup: $model.setup, callUsesClaude: model.callUsesClaude)
+                SettingsView(setup: $model.setup, callUsesClaude: model.callUsesClaude, models: model.models)
                 if let version = updater.current {
-                    UpdateSettingsView(version: version.description, state: updater.state, isAutomatic: $updater.isAutomatic, canRestart: !model.isBusy,
-                                       check: { Task { await updater.check() } }, restart: { updater.restart() })
+                    UpdateSettingsView(version: version.description, state: updater.state, isAutomatic: $updater.isAutomatic,
+                                       canCheck: model.session.state == .idle, canRestart: !model.isBusy,
+                                       check: { Task { await updater.check(byUser: true) } }, restart: { updater.restart(model) })
                 }
                 if usage.isActive {
                     UsageSettingsView(isOn: $usage.isOn, details: URL(string: "https://github.com/nelashvili/baruch/blob/main/docs/details.md#usage")!)
@@ -66,7 +67,7 @@ struct BaruchApp: App {
             .onChange(of: ScreenPrivacy.shared.isShown) { _, isShown in
                 Usage.tell(.settingChanged, [.setting: .name(UsageSetting.hidesFromSharing), .isOn: .flag(!isShown), .duringCall: .flag(model.ongoing != nil)])
             }
-            .onAppear { ScreenPrivacy.shared.start(); model.lookForVoice() }
+            .onAppear { ScreenPrivacy.shared.start(); model.lookForVoice(); Task { await model.listModels() } }
         }
         MenuBarExtra {
             MenuBarContent(model: model)
@@ -74,6 +75,23 @@ struct BaruchApp: App {
             MenuBarIcon(status: model.ongoing?.status)
         }
         .menuBarExtraStyle(.window)
+    }
+}
+
+/// Its own view, so what changes here doesn't make the whole app's scenes again.
+private struct MainWindow: View {
+    let model: AppModel
+
+    var body: some View {
+        MainView(model: model)
+            .environment(\.updateOnStart, update)
+            .environment(\.explainsScreenPrivacy, !AutomatedRun.isRequested && model.session.state == .idle)
+    }
+
+    /// Also not while another app is on a call: someone about to press Start must find Baruch there.
+    private var update: UpdateOnStart? {
+        guard case .ready(let version) = Updater.shared.state, !model.isBusy, model.appOnCall == nil else { return nil }
+        return UpdateOnStart(version: version) { Updater.shared.restart(model) }
     }
 }
 
@@ -99,7 +117,7 @@ private struct MenuBarContent: View {
     /// Nil unless an update is ready and nothing would be lost.
     private var update: (@MainActor () -> Void)? {
         guard case .ready = Updater.shared.state, !model.isBusy else { return nil }
-        return { Updater.shared.restart() }
+        return { Updater.shared.restart(model) }
     }
 
     private func show(_ selection: UUID?) {

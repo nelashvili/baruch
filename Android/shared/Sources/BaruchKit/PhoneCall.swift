@@ -149,7 +149,7 @@ final class PhoneCall {
     private func startNotes() {
         guard settings.hasKey else { return setupError = .notLoggedIn }
         setupError = nil
-        let assistant = makeAssistant(settings)
+        let assistant = CountingAssistant(makeAssistant(settings), in: tally.requests)
         var configuration = CallNotes.Configuration(
             language: notesLanguage, background: background, userName: settings.userName, participants: participants, interval: .seconds(60),
             answersAutomatically: settings.isProactive, answersWithin: 60, microphoneOnly: microphoneOnly)

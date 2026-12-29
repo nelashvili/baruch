@@ -158,14 +158,26 @@ struct CopilotTests {
         #expect(fake.model(run: 2) == "auto")
     }
 
+    @Test func aPickedModelAlsoWritesTheFinalNotes() async throws {
+        let fake = try FakeCopilot(FakeCopilot.answer("Hi"))
+        var cli = fake.cli, final = request
+        final.effort = .high
+        cli.model = "gpt-6.2-sol"
+        _ = try await cli.run(final)
+        #expect(fake.saved("arguments").contains("gpt-6.2-sol\n--reasoning-effort\nhigh"))
+        cli.model = "auto"
+        _ = try await cli.run(request)
+        #expect(fake.model(run: 2) == "auto" && !fake.saved("arguments", run: 2).contains("--reasoning-effort"))
+    }
+
     @Test(arguments: [
         (#"echo '{"type":"session.error","data":{"message":"402 Budget spent","statusCode":402}}'; exit 1"#, ClaudeError.usageLimit(resetsAt: nil)),
         (#"echo '{"type":"session.error","data":{"message":"You have exceeded your quota","statusCode":403}}'; exit 1"#, .usageLimit(resetsAt: nil)),
         (#"echo '{"type":"session.error","data":{"message":"Bad login","statusCode":401}}'; exit 1"#, .notLoggedIn),
         ("echo 'Error: No authentication information found.' >&2; exit 1", ClaudeCLI.copilotLoginOutOfReach),
-        ("echo 'Error: Failed to load models' >&2; exit 1", .failed("Error: Failed to load models")),
+        ("echo 'Error: Failed to load models' >&2; exit 1", .failed("Error: Failed to load models", .noAnswer)),
         (#"echo '{"type":"session.error","data":{"message":"Execution failed: Model \"other\" is not available."}}'; exit 1"#,
-         .failed(#"Execution failed: Model "other" is not available."#)),
+         .failed(#"Execution failed: Model "other" is not available."#, .noModel)),
     ]) func otherErrorsDontChangeTheModel(script: String, error: ClaudeError) async throws {
         let fake = try FakeCopilot(script)
         await #expect(throws: error) { try await fake.cli.run(request) }

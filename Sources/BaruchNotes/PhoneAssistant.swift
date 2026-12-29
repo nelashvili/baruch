@@ -77,7 +77,7 @@ public struct PhoneAssistant: Assistant {
                         let failure: ClaudeError = switch error {
                         case "key": .notLoggedIn
                         case "limit": .usageLimit(resetsAt: nil)
-                        default: .failed(error)
+                        default: .failed(error, .init(in: error))
                         }
                         return continuation.finish(throwing: failure)
                     }
@@ -92,7 +92,7 @@ public struct PhoneAssistant: Assistant {
                     continuation.yield(.reply(AssistantReply(text: text, json: json, usage: usage, toolsUsed: reply.toolsUsed ?? [], webQueries: reply.webQueries ?? [])))
                     return continuation.finish()
                 }
-                continuation.finish(throwing: Task.isCancelled ? CancellationError() : ClaudeError.failed("it stopped without an answer."))
+                continuation.finish(throwing: Task.isCancelled ? CancellationError() : ClaudeError.failed("it stopped without an answer.", .noAnswer))
             }
             let limit = Task {
                 try await Task.sleep(for: request.timeout)

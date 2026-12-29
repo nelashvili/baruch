@@ -292,7 +292,7 @@ public struct LivePanelView: View {
 
     private var proactiveDetail: Text {
         if call.usesHostAssistant, let detail = Brand.current.proactiveDetail { return Text(verbatim: detail) }
-        return Text("Suggests answers when someone asks you a question")
+        return Text("Suggests answers and keeps a summary as people talk. Off, the notes come after the call.")
     }
 
     /// Stays all through the call, or it would look as if the others on a call said nothing.
@@ -329,7 +329,7 @@ public struct LivePanelView: View {
             if let pause = actions.pause { Button("Pause listening", action: pause).disabled(call.status != .listening) }
             if !call.lookupPlaces.isEmpty, let setLooksThingsUp = actions.setLooksThingsUp {
                 Section("For this call only") {
-                    Toggle("Look things up", isOn: Binding { call.looksThingsUp } set: { setLooksThingsUp($0) })
+                    Toggle(call.answersAutomatically ? "Look things up" : "Look things up when I ask", isOn: Binding { call.looksThingsUp } set: { setLooksThingsUp($0) })
                     if call.lookupPlaces.web, let setSearchesWeb = actions.setSearchesWeb {
                         Toggle("Search the web too", isOn: Binding { call.searchesWeb } set: { setSearchesWeb($0) }).disabled(!call.looksThingsUp)
                     }
@@ -635,7 +635,7 @@ private struct NotesTab: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 if shown.summary.isEmpty {
-                    Text(call.hasClaude ? "The first summary comes after about a minute." : "The summary starts once the assistant is ready. The transcript is being saved.")
+                    Text(!call.answersAutomatically ? "Proactive mode is off. The notes come after the call." : call.hasClaude ? "The first summary comes after about a minute." : "The summary starts once the assistant is ready. The transcript is being saved.")
                         .font(.system(size: 13)).foregroundStyle(Theme.muted)
                 } else {
                     section("So far") { SummaryText(text: shown.summary, spacing: 6) }

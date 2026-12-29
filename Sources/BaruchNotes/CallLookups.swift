@@ -14,6 +14,10 @@ import Observation
 public final class CallLookups {
     /// By themselves, in one call. The user can always ask for more.
     public static let maximum = 12
+    /// Topics that are looked into in one call: a backstop, since a call is seldom about more. It counts topics, not runs. The one
+    /// more try of a topic that went wrong, or the web or the CV wanted for it later, doesn't count: each comes at most once for a
+    /// topic, and without it what was paid for would stay half done. One that isn't important is never looked into, so it doesn't count.
+    public static let maximumTopics = 3
 
     /// What the decision is made from.
     struct Conversation {
@@ -69,8 +73,9 @@ public final class CallLookups {
         case decided(LookupKind?, query: String, seconds: Double)
         /// Already looked up, or over the limit.
         case dropped(query: String)
-        /// What to look for about the call as a whole, or nil if there is nothing, or not yet.
-        case matter(String?, web: String, wantsCV: Bool, summary: String, seconds: Double)
+        /// What to look for about the call as a whole, or nil if there is nothing, or not yet. One that comes up in `.passing` isn't
+        /// looked into. One over the limit isn't either, and is `dropped` next. `why` may be empty.
+        case matter(String?, importance: MatterDecision.Importance?, why: String, web: String, wantsCV: Bool, summary: String, seconds: Double)
         case ended(Lookup, seconds: Double, AssistantReply?)
     }
     @ObservationIgnored public var trace: (@MainActor (Trace) -> Void)?
@@ -105,6 +110,17 @@ public final class CallLookups {
         }
     }
     private var choice: Set<LookupKind>
+
+    /// Nothing is looked up by itself, only when the user asks. After it, lookups go by what is said from then on. A topic that was
+    /// called off in the middle comes back at a later check: it is still what the call is about.
+    @ObservationIgnored var isQuiet = false {
+        didSet {
+            guard isQuiet, !oldValue else { return }
+            if !isLooking { cancelRun() }
+            (waiting, cued, unread) = (nil, nil, [])
+            callOffMatter()
+        }
+    }
 
     /// How long one may take in all, with the decision.
     @ObservationIgnored var limit = Duration.seconds(25)
@@ -156,6 +172,7 @@ public final class CallLookups {
 
     /// For each finished line, whoever said it. One that comes late calls for no lookup of its own, but still tells what the call is about.
     func heard(_ line: TranscriptLine, language: NotesLanguage, userName: String, isLate: Bool = false) {
+        guard !isQuiet else { return }
         followMatter(after: line)
         guard !isLate, !isOver, !kinds.isEmpty, automaticCount < Self.maximum else { return }
         if !LookupCue.isIn(line.text, language: language, userName: userName) {
@@ -246,7 +263,9 @@ public final class CallLookups {
         unread.append(line)
         var length = unread.reduce(0) { $0 + $1.text.count }
         while length > Self.unreadLength, unread.count > 1 { length -= unread.removeFirst().text.count }
-        guard matterRun == nil, lastMatterCheck.map({ Date().timeIntervalSince($0) >= matterInterval }) ?? true,
+        // With no new topic left to look into, a check can only bring more of an earlier one, so it needn't be asked as often.
+        let interval = matters.count < Self.maximumTopics ? matterInterval : 4 * matterInterval
+        guard matterRun == nil, lastMatterCheck.map({ Date().timeIntervalSince($0) >= interval }) ?? true,
               unread.reduce(0, { $0 + $1.wordCount }) >= matterWords else { return }
         lastMatterCheck = Date()
         follow { [weak self] in await self?.checkMatter() }
@@ -274,7 +293,18 @@ public final class CallLookups {
             if !allowed.contains(.web) { topic?.web = "" }
             return topic
         }
+        func tell(_ topic: MatterDecision.Topic?) {
+            trace?(.matter(topic?.query, importance: topic?.importance, why: topic?.why ?? decision.why, web: topic?.web ?? "", wantsCV: topic?.wantsCV ?? false,
+                           summary: decision.summary, seconds: (ContinuousClock.now - began).seconds))
+        }
         var topic = allowedPart(decision.topic)?.unseen(after: matters)
+        // Not among `matters`, so it may be raised again once the talk turns to it.
+        if let new = topic, new.importance == .passing || isOverLimit(new) {
+            tell(new)
+            if new.importance != .passing { trace?(.dropped(query: new.query)) }
+            if failedMatters.isEmpty { return }
+            topic = nil
+        }
         let isRetry = topic == nil && !failedMatters.isEmpty
         var failed: MatterDecision.Topic?
         if let index = isRetry ? 0 : failedMatters.firstIndex(where: { Lookup.isSame($0.query, topic?.query ?? "") }) { failed = failedMatters.remove(at: index) }
@@ -285,7 +315,7 @@ public final class CallLookups {
             whole.wantsCV = whole.wantsCV || failed.wantsCV
             topic = allowedPart(whole)
         }
-        trace?(.matter(topic?.query, web: topic?.web ?? "", wantsCV: topic?.wantsCV ?? false, summary: decision.summary, seconds: (ContinuousClock.now - began).seconds))
+        tell(topic)
         guard let topic else { return }
         if let index = matters.lastIndex(where: { Lookup.isSame($0.query, topic.query) }) {
             // Without the web this time, it may still be searched for when that is on again.
@@ -295,6 +325,10 @@ public final class CallLookups {
             matters.append(topic)
         }
         await lookInto(topic, isRetry: isRetry, since: began)
+    }
+
+    private func isOverLimit(_ topic: MatterDecision.Topic) -> Bool {
+        matters.count >= Self.maximumTopics && !matters.contains { Lookup.isSame($0.query, topic.query) }
     }
 
     /// Nobody asked for it, so whatever goes wrong stays unseen.

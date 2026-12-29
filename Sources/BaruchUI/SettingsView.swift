@@ -5,11 +5,13 @@ public struct SettingsView: View {
     @Binding var setup: CallSetup
     /// The call going on keeps the AI it began with, whatever is picked for the next.
     let callUsesClaude: Bool
+    let models: ModelOptions
     @Bindable private var privacy = ScreenPrivacy.shared
 
-    public init(setup: Binding<CallSetup>, callUsesClaude: Bool = false) {
+    public init(setup: Binding<CallSetup>, callUsesClaude: Bool = false, models: ModelOptions = .init()) {
         _setup = setup
         self.callUsesClaude = callUsesClaude
+        self.models = models
     }
 
     var offersClaudeTranslation: Bool { setup.provider == .claude || callUsesClaude }
@@ -26,6 +28,10 @@ public struct SettingsView: View {
             VStack(spacing: 0) {
                 if privacy.isStarted {  // Otherwise nothing is hidden, whatever the choice.
                     row("Hide from screen sharing", detail: Text("Also from recordings and screenshots. The menu bar icon still shows."), isOn: Binding { !privacy.isShown } set: { privacy.isShown = !$0 })
+                    Divider().overlay(Theme.border)
+                }
+                if !models.choices.isEmpty {
+                    modelRow
                     Divider().overlay(Theme.border)
                 }
                 row("Proactive mode", detail: proactiveDetail, isOn: $setup.isProactive)
@@ -66,16 +72,44 @@ public struct SettingsView: View {
         }
     }
 
-    private var proactiveDetail: Text {
-        if setup.provider == .host, let detail = Brand.current.proactiveDetail { return Text("\(Text("Suggests answers when someone asks you a question.")) \(Text(verbatim: detail))") }
-        return provider == .claude && setup.looksThingsUp ? Text("Suggests answers when someone asks you a question, and prepares a short briefing as a call starts.")
-            : Text("Suggests answers when someone asks you a question.")
+    private var modelRow: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Model").font(.system(size: 13)).foregroundStyle(Theme.text)
+                Group {
+                    if let gone = models.gone { Text("\(gone) isn't available, so \(models.usedName) is used.").foregroundStyle(Theme.amberText) }
+                    else { modelDetail.foregroundStyle(Theme.muted) }
+                }
+                .font(.system(size: 11)).multilineTextAlignment(.leading).fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Picker("Model", selection: Binding { models.used } set: { setup.model = $0 }) {
+                ForEach(models.choices) { Text(verbatim: $0.name).tag($0.id) }
+            }
+            .labelsHidden().fixedSize()
+        }
+        .padding(.horizontal, 16).padding(.vertical, 8)
+        .frame(minHeight: 46)
     }
+
+    private var modelDetail: Text {
+        setup.provider == .claude ? Text("Writes the notes and answers with \(setup.provider.label), from the next call on. Larger models use up your plan sooner. Small jobs keep a small model.")
+            : Text("Writes the notes and answers with \(setup.provider.label), from the next call on. Larger models use up your plan sooner.")
+    }
+
+    private var proactiveDetail: Text {
+        if setup.provider == .host, let detail = Brand.current.proactiveDetail { return Text("\(suggests) \(Text(verbatim: detail))") }
+        return provider == .claude && setup.looksThingsUp ? Text("Suggests answers, keeps a summary as people talk, and prepares a short briefing as a call starts. Off, only the transcript goes on, and the notes come after the call.")
+            : suggests
+    }
+
+    private var suggests: Text { Text("Suggests answers and keeps a summary as people talk. Off, only the transcript goes on, and the notes come after the call.") }
 
     /// Nil for a host's AI, which looks nothing up.
     private var lookupDetail: Text? {
         switch provider {
         case .host: nil
+        case .claude where !setup.isProactive, .agy where !setup.isProactive: Text("Only when you ask, with Look it up, because Proactive mode is off.")
         case .claude where setup.isClaudeUnlocked: Text("Finds facts as people talk, also without a question: in your calendar, email, chat, files and past calls.")
         case .claude: Text("Finds facts as people talk, also without a question: in your calendar, email, chat, files and past calls. Read-only.")
         case .agy: Text("Finds facts as people talk. Antigravity CLI looks only on the web.")

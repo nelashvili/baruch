@@ -234,6 +234,8 @@ final class CallSessionTests {
 
         let ended = try #require(told.last { $0.name == .callEnded && $0.values[.answersAsked] == .rough(1) })
         #expect(ended.values[.answersSuggested] == .rough(1) && ended.values[.isKept] == .flag(true) && ended.values[.ended] == .name(CallTally.Ending.user))
+        // Two answers at least, and nobody told what they used.
+        #expect(ended.values[.requests] == .name(CallTally.Requests.to25) && ended.values[.topics] == .rough(0))
         #expect(told.contains { $0.name == .notesWritten && $0.values[.isRetry] == .flag(false) })
         #expect(told.contains { $0.name == .searchUsed })
         let all = String(describing: told).lowercased()
@@ -262,6 +264,42 @@ final class CallSessionTests {
         #expect(try !model().setup.isClaudeUnlocked)
         HostSettings.defaults.set("claude", forKey: "provider")
         #expect(try !model().setup.isClaudeUnlocked, "Nor after a start with another AI")
+    }
+
+    @Test func aModelIsRememberedForEachProgram() throws {
+        let keys = ["provider"] + [AssistantProvider.claude, .codex, .copilot].map(AppModel.modelKey), stored = keys.map { HostSettings.defaults.object(forKey: $0) }
+        defer { for (key, value) in zip(keys, stored) { HostSettings.defaults.set(value, forKey: key) } }
+        for key in keys { HostSettings.defaults.removeObject(forKey: key) }
+        func model() throws -> AppModel { let (session, library) = try make(); return AppModel(session: session, library: library) }
+        let first = try model()
+        first.setup.provider = .claude
+        #expect(first.setup.model == nil && first.models.usedName == "Sonnet 5.6", "Also for whoever had Baruch before there was a choice")
+        first.setup.model = "claude-opus-5-6"
+        first.setup.provider = .codex
+        #expect(first.setup.model == nil && first.models.used == "gpt-6.2-sol")
+        first.setup.model = "gpt-6-luna"
+        first.setup.provider = .claude
+        #expect(first.models.usedName == "Opus 5.6")
+        #expect(try model().models.used == "claude-opus-5-6")
+
+        // The list no longer has it: the default from now on, and the user is told until they pick again.
+        first.setup.provider = .codex
+        first.offer([.init("gpt-6.2-sol", "GPT-6.2-Sol"), .init("gpt-7-astra", "GPT-7-Astra")], of: .codex)
+        defer { AppModel.ModelLists.shared[.codex] = nil }
+        #expect(first.models == ModelOptions(choices: [.init(id: "gpt-6.2-sol", name: "GPT-6.2-Sol"), .init(id: "gpt-7-astra", name: "GPT-7-Astra")], used: "gpt-6.2-sol", gone: "GPT-6-Luna"))
+        #expect(first.setup.model == nil && first.preCall.problems.contains { if case .failure = $0 { true } else { false } })
+        first.setup.model = "gpt-7-astra"
+        #expect(first.models.gone == nil && first.models.used == "gpt-7-astra")
+
+        // A request finds out.
+        first.setup.provider = .copilot
+        first.isMissing("gpt-6-luna", of: .copilot)
+        #expect(first.models.gone == nil && first.models.used == "auto", "Nobody picked it, so there is nothing to tell")
+        first.setup.model = "gpt-6.2-sol"
+        first.isMissing("gpt-6.2-sol", of: .copilot)
+        #expect(first.models.gone == "GPT-6.2 Sol" && first.models.choices.map(\.id) == ["auto"])
+        first.setup.provider = .host
+        #expect(first.models.choices.isEmpty)
     }
 
     @Test func theVoiceIsForgottenWhenAsked() throws {
