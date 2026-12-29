@@ -61,7 +61,8 @@ struct ClaudeCLITests {
         ("Not logged in · Please run /login", ClaudeError.notLoggedIn),
         ("You've hit your limit · resets 3pm", .usageLimit(resetsAt: nil)),
         ("You've hit your weekly limit", .usageLimit(resetsAt: nil)),
-        ("Overloaded", .failed("Overloaded")),
+        ("Overloaded", .failed("Overloaded", .overloaded)),
+        ("API Error: Connection error.", .failed("API Error: Connection error.", .noConnection)),
     ])
     func explainsFailures(message: String, expected: ClaudeError) async throws {
         let fake = try FakeClaude(FakeClaude.failure(message))
@@ -78,7 +79,7 @@ struct ClaudeCLITests {
 
     @Test func reportsACrash() async throws {
         let fake = try FakeClaude("echo 'bad option' >&2; exit 2")
-        await #expect(throws: ClaudeError.failed("bad option")) { try await fake.cli.run(request) }
+        await #expect(throws: ClaudeError.failed("bad option", .noAnswer)) { try await fake.cli.run(request) }
     }
 
     @Test func reportsAMissingCommand() async {

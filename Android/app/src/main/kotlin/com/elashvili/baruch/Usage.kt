@@ -33,13 +33,15 @@ val SHARED_NAMES = """
     search_used error first_time saved_calls hebrew_keyboard hebrew_model may_record_apps may_use_microphone provider signed_in step minutes setting on
     during_call app language seconds_to_start proactive looks_things_up searches_web translates_with_ai has_names has_background files ended length
     kept fell_behind answers_suggested answers_asked answers_failed lookups_accounts lookups_web lookups_files lookups_found lookups_failed
-    translated problems seconds retry action area code goes_on system system_code 0 1_to_5 6_to_20 over_20 start sound speech
+    translated problems requests tokens topics seconds retry action area code goes_on system system_code 0 1_to_5 6_to_20 over_20 start sound speech
     saving account notes live_notes answer lookup translation names briefing no_recording_permission no_microphone_permission no_microphone
     microphone_not_started no_display app_not_running app_quit no_sound unsupported_format apple_speech_unavailable words_lost whisper_missing
     whisper_not_started whisper_stopped whisper_clip_failed no_port hebrew_fell_back model_not_downloaded model_damaged not_installed not_signed_in
-    usage_limit timed_out unavailable wrong_format missing unreadable folder unsupported too_big no_text scanned locked keys too_many call_not_saved
+    usage_limit timed_out unavailable wrong_format no_answer command_not_started login_not_read tools_not_limited hooks_off tools_not_listed
+    not_kept_apart no_connection overloaded server_error request_refused too_long no_model missing unreadable folder unsupported too_big no_text scanned locked keys too_many call_not_saved
     calls_not_read call_not_deleted export_failed damaged not_genuine wrong_version needs_newer_macos not_replaced other screen_capture audio_video
     network posix status user by_itself baruch_quit problem under_5_min 5_to_15_min 15_to_30_min 30_to_60_min over_60_min
+    1_to_25 26_to_100 101_to_300 over_300 under_100k 100k_to_500k 500k_to_2m over_2m
 """.split(Regex("\\s+")).filter(String::isNotEmpty).toSet()
 
 val Enum<*>.told get() = name.lowercase()

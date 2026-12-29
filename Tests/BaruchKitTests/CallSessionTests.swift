@@ -234,6 +234,8 @@ final class CallSessionTests {
 
         let ended = try #require(told.last { $0.name == .callEnded && $0.values[.answersAsked] == .rough(1) })
         #expect(ended.values[.answersSuggested] == .rough(1) && ended.values[.isKept] == .flag(true) && ended.values[.ended] == .name(CallTally.Ending.user))
+        // Two answers at least, and nobody told what they used.
+        #expect(ended.values[.requests] == .name(CallTally.Requests.to25) && ended.values[.topics] == .rough(0))
         #expect(told.contains { $0.name == .notesWritten && $0.values[.isRetry] == .flag(false) })
         #expect(told.contains { $0.name == .searchUsed })
         let all = String(describing: told).lowercased()

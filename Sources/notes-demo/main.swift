@@ -17,7 +17,8 @@ let usage = """
       --ask TEXT                  ask for help on demand at the end of the call
       --slide image.jpg           show this slide from the start
       --markdown file.md          save the final notes
-      --events file.jsonl         log every event, with call-time seconds, for Tests/bench/score_replay.py
+      --events file.jsonl         log every event, with call-time seconds, for Tests/bench/score_replay.py, and at the end
+                                  what each job used
       --arrival start|end         when a line reaches the notes: at its start time (default), or when it was
                                   probably finished, at two and a half words a second, as live speech recognition does
       --summary yes|no            write the final notes at the end (default yes)
@@ -104,6 +105,29 @@ else { fail(usage) }
     }
 }
 
+/// What each job used, dearest first, printed and logged. Without names and translation, which this doesn't run.
+@MainActor func report(_ tally: RequestTally, to log: EventLog?, hasPrices: Bool) {
+    func row(_ name: String, _ count: RequestTally.Count) -> String {
+        func right(_ text: String, _ width: Int) -> String { String(repeating: " ", count: max(0, width - text.count)) + text }
+        let price = hasPrices ? String(format: "$%.3f", count.usage.listPriceUSD) : "-"
+        return name.padding(toLength: 14, withPad: " ", startingAt: 0) + right("\(count.requests)", 9) + right("\(count.failures)", 8)
+            + right("\(count.requests - count.usage.calls - count.failures)", 11) + right("\(count.usage.inputTokens)", 11) + right("\(count.usage.outputTokens)", 11) + right(price, 11)
+    }
+    print("\nJob            requests  failed  cancelled  tokens in tokens out list price")
+    let jobs = tally.jobs.sorted { ($0.value.usage.listPriceUSD, $0.value.usage.inputTokens, $0.key.rawValue) > ($1.value.usage.listPriceUSD, $1.value.usage.inputTokens, $1.key.rawValue) }
+    for (job, count) in jobs {
+        print(row(job.rawValue, count))
+        log?.write("job", ["job": job.rawValue, "requests": count.requests, "failures": count.failures, "replies": count.usage.calls]
+            .merging(tokens(count.usage, hasPrices: hasPrices)) { a, _ in a })
+    }
+    print(row("all", tally.total))
+    print("What failed or was cancelled used tokens too, but nobody told how many.")
+}
+
+func tokens(_ usage: ClaudeUsage?, hasPrices: Bool) -> [String: Any?] {
+    ["input_tokens": usage?.inputTokens, "output_tokens": usage?.outputTokens, "list_price_usd": hasPrices ? usage?.listPriceUSD : nil]
+}
+
 do {
     var background = try options["background"].map { try String(contentsOfFile: $0, encoding: .utf8) } ?? ""
     let participants = (options["participants"] ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
@@ -142,13 +166,14 @@ do {
         } catch { fail("\(path) can't be used: \(error)") }
     }
     if wantsLookups && kinds.isEmpty && files.isEmpty { fail("This kind of lookup isn't available with \(provider.rawValue).") }
-    guard try await cli.account().isLoggedIn else { fail(ClaudeError.notLoggedIn.message(for: provider)) }
+    let counter = RequestCounter(), assistant = CountingAssistant(cli, in: counter), hasPrices = provider == .claude
+    guard try await assistant.account().isLoggedIn else { fail(ClaudeError.notLoggedIn.message(for: provider)) }
 
     if wantsBriefing {
         print("Looking up a briefing...")
         let started = ContinuousClock.now
         let result = try await Briefing(language: language, background: background, userName: options["name"] ?? "",
-                                        participants: participants, meetingApp: options["app"] ?? "").write(using: cli)
+                                        participants: participants, meetingApp: options["app"] ?? "").write(using: assistant)
         let seconds = (ContinuousClock.now - started).seconds
         print("\n  BRIEFING (\(String(format: "%.1f", seconds)) s, \(result.allowedTools.count) MCP tools allowed, "
             + "\(String(format: "$%.3f", result.usage.listPriceUSD)) at API list prices)")
@@ -157,7 +182,10 @@ do {
         print("    " + (result.text ?? "(nothing found)").replacingOccurrences(of: "\n", with: "\n    ") + "\n")
         if let text = result.text { background = Briefing.merge(text, into: background) }
     }
-    guard let path else { exit(0) }
+    guard let path else {
+        report(counter.tally, to: nil, hasPrices: hasPrices)
+        exit(0)
+    }
 
     let lines = TranscriptLine.parse(try String(contentsOfFile: path, encoding: .utf8))
     guard let first = lines.first else { fail("No transcript lines found in \(path).") }
@@ -175,7 +203,7 @@ do {
     if wantsLookups { configuration.lookups = kinds }
     configuration.files = files
     configuration.earlierCalls = { [earlierCalls] in earlierCalls }
-    let call = CallNotes(assistant: cli, configuration: configuration)
+    let call = CallNotes(assistant: assistant, configuration: configuration)
     if let slide = options["slide"] { call.show(Slide(jpeg: try Data(contentsOf: URL(filePath: slide)))) }
 
     /// The line being added right now, so an answer can be tied to the line that asked for it.
@@ -191,6 +219,21 @@ do {
     log.write("start", ["transcript": path, "speed": speed, "interval": interval, "arrival": options["arrival"] ?? "start",
                         "language": language.rawValue, "name": options["name"], "lines": lines.count])
     var lookupsDone = 0, looksAbout = false
+    /// The topic being looked into, as the check that picked it told: what goes in the log beside what came of it.
+    var picked: [String: Any?]?
+    func logTopic(_ state: String, _ more: [String: Any?] = [:]) {
+        guard let topic = picked else { return }
+        picked = nil
+        log.write("topic", topic.merging(more) { a, _ in a }.merging(["state": state]) { a, _ in a })
+    }
+    func word(_ state: Lookup.State) -> String {
+        switch state {
+        case .looking: "looking"
+        case .found: "found"
+        case .nothing: "nothing"
+        case .failed(let error): "failed: \(error.message(for: provider))"
+        }
+    }
     call.lookups.trace = { trace in
         func time(_ seconds: Double) -> String { String(format: "%.1f s", seconds) }
         switch trace {
@@ -198,6 +241,10 @@ do {
         case .decided(let kind, let query, let seconds): print("    \(kind?.rawValue ?? "nothing") after \(time(seconds)): \(query)")
         case .matter(let query, let web, let wantsCV, let summary, let seconds):
             looksAbout = query != nil
+            logTopic("cancelled")
+            log.write("topic_check", ["query": query, "so_far": summary, "seconds": seconds])
+            // Why it was picked: the call as the model summed it up. How important it found the topic belongs here too.
+            if let query { picked = ["query": query, "web": web, "wants_cv": wantsCV, "so_far": summary] }
             print("  ABOUT  \(query ?? "nothing yet") (\(time(seconds)))"
                 + (web.isEmpty ? "" : "\n    online: \(web)") + (wantsCV ? "\n    with the CV" : "") + "\n    so far: \(summary)")
         case .dropped(let query): print("    already looked up, or over the limit: \(query)")
@@ -205,6 +252,13 @@ do {
             let tools = reply?.toolsUsed ?? [], denied = reply?.deniedTools ?? []
             lookupsDone += 1
             if lookup.isAboutCall { looksAbout = false }
+            let result: [String: Any?] = ["seconds": seconds, "facts": lookup.facts.map { "\($0.text) [\($0.source)]" }, "tools": tools, "web_queries": reply?.webQueries]
+                .merging(tokens(reply?.usage, hasPrices: hasPrices)) { a, _ in a }
+            if lookup.isAboutCall {
+                logTopic(word(lookup.state), result)
+            } else {
+                log.write("lookup", ["query": lookup.query, "kind": lookup.kind?.rawValue, "state": word(lookup.state)].merging(result) { a, _ in a })
+            }
             print("  LOOKED UP in \(time(seconds)) (\(lookup.isAboutCall ? "about the call" : lookup.kind?.rawValue ?? "nowhere"), \(String(format: "$%.3f", reply?.usage.listPriceUSD ?? 0)), tools: \(tools.isEmpty ? "none" : tools.joined(separator: ", "))"
                 + (denied.isEmpty ? ")" : ", refused: \(denied.joined(separator: ", ")))"))
             if case .failed(let error) = lookup.state { print("    failed: \(error.message(for: provider))") }
@@ -331,6 +385,8 @@ do {
             for fact in lookup.facts { print("    - \(fact.text) [\(fact.source)]") }
         }
         print("\(lookupsDone) lookups, \(call.usage.calls) calls, \(String(format: "$%.3f", call.usage.listPriceUSD)) at API list prices")
+        logTopic("cancelled")
+        report(counter.tally, to: log, hasPrices: hasPrices)
         exit(0)
     }
     await call.updateNotes()
@@ -344,12 +400,20 @@ do {
     guard options["summary"] != "no" else {
         call.cancel()
         print("\(call.usage.calls) Claude calls, \(String(format: "$%.3f", call.usage.listPriceUSD)) at API list prices")
+        logTopic("cancelled")
+        report(counter.tally, to: log, hasPrices: hasPrices)
         exit(0)
     }
 
     print("\nWriting the final notes...")
     let started = ContinuousClock.now
-    let summary = try await call.finish()
+    let summary: CallSummary
+    do { summary = try await call.finish() } catch {
+        // What the call used is worth knowing also when this fails.
+        logTopic("cancelled")
+        report(counter.tally, to: log, hasPrices: hasPrices)
+        throw error
+    }
     print("(took \(String(format: "%.1f", (ContinuousClock.now - started).seconds)) s)\n")
     for fix in summary.corrections ?? [] { print("misheard: \(fix.heard) -> \(fix.meant)") }
     let markdown = summary.markdown(title: summary.title ?? "Call", date: first.time, language: language)
@@ -357,6 +421,8 @@ do {
     if let file = options["markdown"] { try markdown.write(toFile: file, atomically: true, encoding: .utf8) }
     print("\(call.usage.calls) \(provider.rawValue) calls, \(call.usage.inputTokens) tokens in, \(call.usage.outputTokens) out, "
         + (provider != .claude ? "price unavailable" : "\(String(format: "$%.3f", call.usage.listPriceUSD)) at API list prices"))
+    logTopic("cancelled")
+    report(counter.tally, to: log, hasPrices: hasPrices)
 } catch {
     let provider = ClaudeCLI.Provider(rawValue: options["provider"] ?? "claude") ?? .claude
     fail((error as? ClaudeError)?.message(for: provider) ?? error.localizedDescription)
