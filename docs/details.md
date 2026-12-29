@@ -129,7 +129,7 @@ For names said aloud, on 20 AMI meetings with the voices already told apart, 29%
 
 ## Privacy
 
-To look for updates, Baruch asks GitHub for its list of releases, at every start and once a day. GitHub sees your IP address and that it was Baruch asking. Nothing about your calls is part of that. **Update automatically** in Settings turns it off.
+To look for updates, Baruch asks GitHub for its list of releases, at every start and about once an hour, also after the Mac wakes and after a call, but never during one. If nothing changed, GitHub doesn't send the list again. GitHub sees your IP address and that it was Baruch asking. Nothing about your calls is part of that. **Update automatically** in Settings turns it off. A new version goes in when Baruch quits, or by itself while no window is open and no call goes on. With a window open, the screen before a call offers **Restart to update**.
 
 Baruch also sends which features are used and what fails, without anything that was said or that names you: see [Usage](#usage), which lists all of it and how to turn it off.
 
@@ -139,7 +139,7 @@ Files you add are read on your Mac and kept in memory for that call only. The pa
 
 A web search sends its query to your provider and the search service it uses. For what a call is about, the side agent writes it, in a run that can also read your accounts, files and past calls: see [What the call is about](#what-the-call-is-about). Otherwise the query is written from the transcript and your background, by a model told to leave private details out. Baruch refuses these queries, and a name it would give the side agent to search for, when they have an email address, a link or a long number. It doesn't check the searches the side agent then makes, and it can't recognise every private detail, so turn **Search the web too** off for calls where that matters. Because anyone on a call can ask a question, others can set off a lookup in your accounts, and what they talk about can too. Only you see the result, unless your screen shows it.
 
-Baruch's own windows are left out of screen sharing, recordings and screenshots. Its menu bar icon still shows. This was checked on macOS 27.2 with Apple's screen capture and `screencapture`, not on macOS 26 and not in each meeting app, so try it with yours before you rely on it. A camera or someone beside you still sees the screen. To show the windows, for example to take a screenshot of Baruch, turn off **Hide from screen sharing** in **Settings** (⌘,).
+Baruch's own windows are left out of screen sharing, recordings and screenshots. Its menu bar icon still shows. This was checked on macOS 27.2 with Apple's screen capture and `screencapture`, not on macOS 26 and not in each meeting app, so try it with yours before you rely on it. A camera or someone beside you still sees the screen. To show the windows, for example to take a screenshot of Baruch, turn off **Hide from screen sharing** in **Settings** (⌘,). The screen before a call says so once, until you hide that line, open Settings from it or start a call.
 
 With Codex, Baruch turns off every feature it knows to bring tools, connectors of your ChatGPT account included. Versions of Baruch before this left those connectors within Codex's reach while it read a call.
 

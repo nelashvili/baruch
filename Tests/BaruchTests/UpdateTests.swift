@@ -42,6 +42,64 @@ struct UpdateTests {
         #expect(!may(call: true) && !may(call: true, untouched: true, window: true))
     }
 
+    // MARK: When to look
+
+    private func minutes(_ count: Int) -> Duration { .seconds(60 * count) }
+
+    @Test func itLooksAtTheStartAndThenEveryHour() {
+        let start = ContinuousClock.now
+        var schedule = UpdateSchedule()
+        #expect(schedule.isDue(at: start))
+        schedule.succeeded(at: start)
+        #expect(!schedule.isDue(at: start + minutes(59)) && schedule.isDue(at: start + minutes(60)))
+    }
+
+    @Test func wakingAndTheEndOfACallBringItForwardButNotInABurst() {
+        let start = ContinuousClock.now
+        var schedule = UpdateSchedule()
+        schedule.succeeded(at: start)
+        schedule.isNudged = true
+        #expect(!schedule.isDue(at: start + minutes(9)) && schedule.isDue(at: start + minutes(10)))
+        schedule.succeeded(at: start + minutes(10))
+        #expect(!schedule.isDue(at: start + minutes(69)) && schedule.isDue(at: start + minutes(70)))
+    }
+
+    @Test func aFailureIsTriedAgainLessAndLessOften() {
+        var now = ContinuousClock.now, schedule = UpdateSchedule()
+        for wait in [10, 20, 40, 60, 60, 60] {
+            schedule.failed(at: now)
+            #expect(!schedule.isDue(at: now + minutes(wait) - .seconds(1)) && schedule.isDue(at: now + minutes(wait)))
+            now += minutes(wait)
+        }
+        schedule.succeeded(at: now)
+        #expect(schedule.failures == 0 && !schedule.isDue(at: now + minutes(59)))
+    }
+
+    @Test func itWaitsAsLongAsGitHubSays() {
+        let start = ContinuousClock.now
+        var schedule = UpdateSchedule()
+        schedule.failed(at: start, blockedFor: minutes(45))
+        schedule.isNudged = true
+        #expect(schedule.isBlocked(at: start + minutes(44)) && !schedule.isDue(at: start + minutes(44)))
+        #expect(!schedule.isBlocked(at: start + minutes(45)) && schedule.isDue(at: start + minutes(45)))
+        schedule.failed(at: start, blockedFor: .seconds(5))
+        #expect(!schedule.isDue(at: start + minutes(9)))  // A short pause doesn't make it sooner.
+    }
+
+    @Test func gitHubsPauseIsReadFromItsAnswer() {
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        func pause(_ status: Int, _ headers: [String: String]) -> Duration? {
+            UpdateSchedule.pause(asked: HTTPURLResponse(url: Release.feed, statusCode: status, httpVersion: nil, headerFields: headers)!, now: now)
+        }
+        let used = ["x-ratelimit-remaining": "0", "x-ratelimit-reset": "1000900"]
+        #expect(pause(403, used) == .seconds(900) && pause(429, used) == .seconds(900))
+        #expect(pause(429, ["retry-after": "30"]) == .seconds(30))
+        #expect(pause(200, used) == nil && pause(500, used) == nil)
+        #expect(pause(403, ["x-ratelimit-remaining": "12", "x-ratelimit-reset": "1000900"]) == nil)
+        #expect(pause(403, ["x-ratelimit-remaining": "0", "x-ratelimit-reset": "5"]) == .zero)
+        #expect(pause(429, ["retry-after": "999999999"]) == .seconds(86_400))
+    }
+
     @Test func anotherSignerIsRefused() {
         #expect(!Release.isGenuine(URL(filePath: "/System/Applications/Calculator.app"), id: "com.apple.calculator", isNotarized: false))
         #expect(!Release.isGenuine(URL(filePath: "/nowhere.app"), id: "com.elashvili.baruch", isNotarized: false))
