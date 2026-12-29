@@ -200,13 +200,20 @@ extension ClaudeCLI {
         return (object?["required"] as? [String] ?? []).map { ($0, properties?[$0]?["type"] as? String) }
     }
 
+    /// What may be null may also be missing.
+    private static func optionalKeys(of schema: String) -> Set<String> {
+        let object = (try? JSONSerialization.jsonObject(with: Data(schema.utf8))) as? [String: Any]
+        let properties = object?["properties"] as? [String: [String: Any]] ?? [:]
+        return Set(properties.filter { ($0.value["type"] as? [String])?.contains("null") == true }.keys)
+    }
+
     /// Copilot has no option for a schema, so the reply is checked here. It may have come inside a copy of the schema, or with
     /// a list of lines for a text.
     static func json(in reply: String, schema: String) -> Data? {
-        let keys = keys(of: schema)
+        let keys = keys(of: schema), optional = optionalKeys(of: schema)
         guard let data = HostAssistant.json(in: reply),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
-        for var found in [object, object["properties"] as? [String: Any] ?? [:]] where keys.allSatisfy({ found[$0.name] != nil }) {
+        for var found in [object, object["properties"] as? [String: Any] ?? [:]] where keys.allSatisfy({ found[$0.name] != nil || optional.contains($0.name) }) {
             for key in keys where key.type == "string" {
                 if let lines = found[key.name] as? [String] { found[key.name] = lines.joined(separator: "\n") }
             }

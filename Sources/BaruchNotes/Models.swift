@@ -89,6 +89,57 @@ public struct LiveNotes: Equatable, Sendable, Codable {
     public init() {}
 }
 
+/// Details from earlier in the call, for requests that don't get all of the talk. Never shown, saved or exported.
+struct CallMemory: Equatable, Sendable {
+    /// Oldest first. Only new ones are written each time, which is much shorter than writing all of it again.
+    private(set) var facts: [String] = []
+
+    /// In characters. A full one is written again, shorter; whatever the model does, it never gets longer than `most`.
+    static let full = 4_000, most = 6_000, mostAdded = 3_000
+
+    var text: String { facts.map { "- \($0)" }.joined(separator: "\n") }
+    var length: Int { facts.reduce(0) { $0 + $1.count + 3 } }
+    var isEmpty: Bool { facts.isEmpty }
+    var isFull: Bool { length > Self.full }
+
+    /// `isWhole` if the model was asked to write all of it again.
+    mutating func update(with new: [String], isWhole: Bool) {
+        let new = new.flatMap { $0.split(whereSeparator: \.isNewline) }.compactMap { line in
+            let fact = line.trimmingCharacters(in: .whitespaces)
+            let text = fact.hasPrefix("- ") ? String(fact.dropFirst(2)) : fact
+            return text.isEmpty ? nil : String(text.prefix(300))
+        }
+        // Far too short means that only the new ones came back, and the rest must not go.
+        if isWhole, new.reduce(0, { $0 + $1.count }) > length / 5 {
+            facts = new
+        } else {
+            var length = 0
+            facts += new.filter { !facts.contains($0) }.prefix { length += $0.count + 3; return length <= Self.mostAdded }
+        }
+        while length > Self.most { facts.removeFirst() }
+    }
+
+    func renamed(_ renaming: Renaming) -> CallMemory {
+        var memory = self
+        memory.facts = facts.map(renaming.applied)
+        return memory
+    }
+}
+
+/// The reply to a notes request.
+struct NotesUpdate: Decodable, Sendable {
+    var notes: LiveNotes
+    /// Nil from an assistant that left it out, which must not cost the notes.
+    var memory: [String]?
+
+    private enum Key: CodingKey { case memory }
+    init(from decoder: any Decoder) throws {
+        notes = try LiveNotes(from: decoder)
+        let fields = try decoder.container(keyedBy: Key.self)
+        memory = (try? fields.decode([String].self, forKey: .memory)) ?? (try? fields.decode(String.self, forKey: .memory)).map { [$0] }
+    }
+}
+
 public struct Answer: Identifiable, Equatable, Sendable {
     public enum State: Equatable, Sendable { case writing, done, failed(ClaudeError) }
 
