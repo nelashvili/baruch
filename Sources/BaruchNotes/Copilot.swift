@@ -20,12 +20,7 @@ private struct CopilotUsage: Decodable {
     let tokenDetails: [String: Count]?
 }
 
-/// The model isn't offered to this account. Copilot says so before it sends anything.
-private struct CopilotModelMissing: Error {}
-
 extension ClaudeCLI {
-    /// For everything during a call: fast, and cheap on every plan.
-    static let copilotLiveModel = "gpt-6-luna"
     /// No model has this name, so asking for it shows whether Copilot is logged in and costs nothing.
     static let copilotLoginCheck = "baruch-login-check"
 
@@ -74,37 +69,25 @@ extension ClaudeCLI {
     func sendCopilot(_ request: AssistantRequest, onPart: (AssistantPart) -> Void) async throws {
         guard case .none = request.tools else { throw ClaudeError.failed("it can't look things up.") }
         guard let login = copilotLogin() else { throw ClaudeError.notLoggedIn }
-        let started = ContinuousClock.now
-        let choice = copilotChoice(for: request, login: login)
-        do {
-            try await runCopilot(request, choice, login: login, onPart: onPart)
-        } catch is CopilotModelMissing where choice.model == Self.copilotLiveModel {
-            CopilotLogin.withoutLiveModel.withLock { _ = $0.insert(login.key) }
-            copilotStandby.empty()  // It waits with the model that isn't there.
-            var request = request
-            request.timeout -= ContinuousClock.now - started
-            try await runCopilot(request, copilotChoice(for: request, login: login), login: login, onPart: onPart)
-        } catch is CopilotModelMissing {
-            throw ClaudeError.failed(String(localized: "Copilot offers no model to this account."), .noModel)
-        }
+        try await runCopilot(request, copilotChoice(for: request), login: login, onPart: onPart)
     }
 
     /// The instructions go in with the rest of the text, so one can wait for all kinds of requests that were prepared for.
     /// Others start their own: a lookup or an update of the notes would leave the next answer to start cold.
     func prepareCopilot(_ request: AssistantRequest) {
         guard request.jpeg == nil, let login = copilotLogin() else { return }
-        let choice = copilotChoice(for: request, login: login)
+        let choice = copilotChoice(for: request)
         copilotStandby.fill(choice.arguments + [login.key], for: request.instructions) { try? startCopilot(choice.arguments, login: login) }
     }
 
-    /// `auto` takes no effort. The final notes use it: there Copilot's own choice is worth its price.
-    private func copilotChoice(for request: AssistantRequest, login: CopilotLogin) -> (model: String, arguments: [String]) {
-        if request.effort == .high || CopilotLogin.withoutLiveModel.withLock({ $0.contains(login.key) }) { return ("auto", ["--model", "auto"]) }
-        return (Self.copilotLiveModel, ["--model", Self.copilotLiveModel, "--reasoning-effort", request.effort.rawValue])
+    /// `auto` takes no effort. Beside the default, which is small, the final notes use it: there Copilot's own choice is worth its price.
+    private func copilotChoice(for request: AssistantRequest) -> (model: String, arguments: [String]) {
+        guard let model = model(for: request), model != "auto", request.effort != .high || model != provider.defaultModel.id else { return ("auto", ["--model", "auto"]) }
+        return (model, ["--model", model, "--reasoning-effort", request.effort.rawValue])
     }
 
     /// The account Copilot was last used with. Nil if there is none.
-    private func copilotLogin() -> CopilotLogin? {
+    func copilotLogin() -> CopilotLogin? {
         let folder = environment["COPILOT_HOME"] ?? (environment["HOME"] ?? NSHomeDirectory()) + "/.copilot"
         return CopilotLogin(configuration: URL(filePath: folder).appending(path: "config.json"))
     }
@@ -170,7 +153,7 @@ extension ClaudeCLI {
                     try Task.checkCancellation()
                     let reply = (answer ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                     guard code == 0, failure == nil, !reply.isEmpty else {
-                        if failure?.message == "Execution failed: Model \"\(choice.model)\" is not available." { throw CopilotModelMissing() }
+                        if failure?.message == "Execution failed: Model \"\(choice.model)\" is not available." { throw ModelMissing(model: choice.model) }
                         throw Self.copilotError(detail: failure?.message ?? errorText, status: isRateLimited ? 429 : failure?.statusCode, code: code)
                     }
                     var usage = ClaudeUsage(calls: 1)
@@ -232,9 +215,6 @@ extension ClaudeCLI {
 
 /// Which account to use: a name and a host, as Copilot keeps them. The login itself stays in the Keychain.
 struct CopilotLogin: Sendable {
-    /// Accounts that turned out not to have the live model, so only the first request asks in vain.
-    static let withoutLiveModel = Mutex<Set<String>>([])
-
     let host, login: String
     let kind: String?
     var key: String { login + "@" + host }

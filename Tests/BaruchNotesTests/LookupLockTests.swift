@@ -201,7 +201,7 @@ struct LookupLockTests {
         try prepare()
         defer { try? FileManager.default.removeItem(at: root) }
         var (cli, log) = try fakeAccounts(try await ClaudeCLI.find())
-        cli.sideAgentModel = ProcessInfo.processInfo.environment["BARUCH_SIDE_MODEL"]
+        if let model = ProcessInfo.processInfo.environment["BARUCH_SIDE_MODEL"] { cli.sideAgentModel = model }
         let tools = try await cli.lookUpTools(timeout: .seconds(20))
         let topic = MatterDecision.Topic(query: "Peter from Northwind, offer for the lead role", web: "Northwind Aerospace company")
         let earlier = EarlierCall(title: "Peter Lang, Northwind", began: Date(timeIntervalSinceNow: -5 * 86_400), people: ["Peter Lang"],

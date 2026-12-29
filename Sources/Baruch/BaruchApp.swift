@@ -52,7 +52,7 @@ struct BaruchApp: App {
         }
         Settings {
             SettingsPage {
-                SettingsView(setup: $model.setup, callUsesClaude: model.callUsesClaude)
+                SettingsView(setup: $model.setup, callUsesClaude: model.callUsesClaude, models: model.models)
                 if let version = updater.current {
                     UpdateSettingsView(version: version.description, state: updater.state, isAutomatic: $updater.isAutomatic,
                                        canCheck: model.session.state == .idle, canRestart: !model.isBusy,
@@ -67,7 +67,7 @@ struct BaruchApp: App {
             .onChange(of: ScreenPrivacy.shared.isShown) { _, isShown in
                 Usage.tell(.settingChanged, [.setting: .name(UsageSetting.hidesFromSharing), .isOn: .flag(!isShown), .duringCall: .flag(model.ongoing != nil)])
             }
-            .onAppear { ScreenPrivacy.shared.start(); model.lookForVoice() }
+            .onAppear { ScreenPrivacy.shared.start(); model.lookForVoice(); Task { await model.listModels() } }
         }
         MenuBarExtra {
             MenuBarContent(model: model)
