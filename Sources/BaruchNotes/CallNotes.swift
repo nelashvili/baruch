@@ -127,10 +127,15 @@ public final class CallNotes {
     /// The user named someone: the notes so far say so too, and those being written now.
     public func rename(_ renaming: Renaming) {
         notes = notes.renamed(renaming)
+        memory = memory.renamed(renaming)
         if notesRun != nil { renamedMeanwhile.append(renaming) }
     }
     private var renamedMeanwhile: [Renaming] = []
     private var linesInNotes: Set<UUID> = []
+    private var memory = CallMemory()
+    private var linesInMemory: Set<UUID> = []
+    /// Updates in a row that the timer left out because little was said.
+    private var updatesSkipped = 0
     private var slide: Slide?
     private var slideIsInNotes = true
     private var slideTexts: [String] = []
@@ -266,28 +271,38 @@ public final class CallNotes {
     /// comes `byItself` in a quiet call.
     public func updateNotes(byItself: Bool = false) async {
         guard !isOver, notesRun == nil, !(byItself && isQuiet) else { return }
-        let new = lines.filter { !linesInNotes.contains($0.id) }
+        updatesSkipped = 0
+        // What piles up while updates fail goes in pieces, oldest first, so no request grows without limit and nothing is left out.
+        let left = lines.filter { !linesInNotes.contains($0.id) }
+        let new = Array(left.prefix(Self.fitting(left)))
         guard let first = new.first, let start = lines.firstIndex(of: first) else { return }
-        // A few lines already covered, so "yes, let's do that" makes sense.
-        let context = lines[..<start].suffix(4)
+        // A few lines already covered, so "yes, let's do that" makes sense. And what the memory missed, if a reply came without it.
+        let missed = memory.isEmpty ? start : min(start, startOfTalkSinceMemory)
+        let context = Self.latest(lines[..<start], from: max(0, min(missed, start - 4)), most: Self.recentLength)
+        let memoryIsFull = memory.isFull
         let slide = slideIsInNotes ? nil : self.slide
         let request = AssistantRequest(
             instructions: Prompts.notesInstructions(configuration.language, spoken: spokenLanguage, microphoneOnly: configuration.microphoneOnly),
             prompt: Prompts.notesPrompt(background: configuration.background, userName: configuration.userName,
-                                        participants: configuration.participants, previous: notes,
-                                        context: Array(context), new: new, slide: slide),
+                                        participants: configuration.participants, previous: notes, memory: memory,
+                                        context: context, new: new, slide: slide),
             jpeg: slide?.jpeg, jsonSchema: Prompts.notesSchema, job: .notes)
 
         isUpdatingNotes = true
         renamedMeanwhile = []
         let run = Task {
             do {
-                var updated = try await decode(LiveNotes.self, from: request)
+                let reply = try await decode(NotesUpdate.self, from: request)
                 guard !Task.isCancelled else { return }
+                var updated = reply.notes
                 updated.decisions = updated.decisions.cleaned()
                 updated.followUps = Array(updated.followUps.cleaned().prefix(3))
                 notes = renamedMeanwhile.reduce(updated) { $0.renamed($1) }
                 linesInNotes.formUnion(new.map(\.id))
+                if let facts = reply.memory {
+                    memory.update(with: facts.map { fact in renamedMeanwhile.reduce(fact) { $1.applied(to: $0) } }, isWhole: memoryIsFull)
+                    linesInMemory = linesInNotes
+                }
                 if slide == self.slide { slideIsInNotes = true }
                 notesError = nil
             } catch {
@@ -299,6 +314,7 @@ public final class CallNotes {
         guard notesRun == run else { return }  // Called off, and another may have begun.
         notesRun = nil
         isUpdatingNotes = false
+        if notesError == nil, new.count < left.count { await updateNotes(byItself: byItself) }
     }
 
     /// Ends live work and writes the final notes. If it throws, call it again to retry.
@@ -345,10 +361,20 @@ public final class CallNotes {
             while true {
                 do { try await Task.sleep(for: interval) } catch { return }
                 guard let self else { return }
+                guard isWorthUpdating else { continue }
                 // In its own task, so restarting the timer doesn't cancel an update.
                 await Task { await self.updateNotes(byItself: true) }.value
             }
         }
+    }
+
+    /// A few words don't need a request of their own: the next update has them, and answers get them anyway. After two such
+    /// waits they do, so that the last thing said before a silence still gets into the notes.
+    private var isWorthUpdating: Bool {
+        let words = lines.reduce(0) { $0 + (linesInNotes.contains($1.id) ? 0 : $1.wordCount) }
+        guard words > 0, words < 40, updatesSkipped < 2 else { return true }
+        updatesSkipped += 1
+        return false
     }
 
     /// Calls off what nobody asked for. An answer that is being written on screen is finished: half of one helps nobody.
@@ -448,7 +474,7 @@ public final class CallNotes {
         let id = entry.id
         let request = AssistantRequest(
             instructions: Prompts.answerInstructions(spoken(in: entry.question ?? ""), microphoneOnly: configuration.microphoneOnly),
-            prompt: Prompts.answerPrompt(background: configuration.background, notes: notes, recent: recentLines(),
+            prompt: Prompts.answerPrompt(background: configuration.background, notes: notes, memory: memory, recent: recentLines(),
                                          slide: slide, question: entry.question, userName: configuration.userName,
                                          participants: configuration.participants,
                                          detected: detected, found: found, files: fileText(for: entry.question)),
@@ -578,7 +604,7 @@ public final class CallNotes {
         let asked = Date()
         let reply = try await assistant.run(AssistantRequest(
             instructions: Prompts.hintsInstructions(spoken(in: answer.question ?? ""), microphoneOnly: configuration.microphoneOnly),
-            prompt: Prompts.hintsPrompt(background: configuration.background, notes: notes, recent: recentLines(), slide: slide,
+            prompt: Prompts.hintsPrompt(background: configuration.background, notes: notes, memory: memory, recent: recentLines(), slide: slide,
                                         question: answer.question, userName: configuration.userName,
                                         participants: configuration.participants, hints: answer.text, found: found, files: fileText(for: answer.question)),
             jpeg: slide?.jpeg, timeout: .seconds(40), job: .hints))
@@ -597,15 +623,35 @@ public final class CallNotes {
         }
     }
 
-    /// Everything the notes don't cover yet, and at least the last 12,000 characters, around 12 minutes of talk.
+    /// In characters: around 12 minutes of talk.
+    private static let recentLength = 12_000
+
+    /// What an answer gets beside the memory: everything said since, and around two minutes before it for context. Without a
+    /// memory, the last 12 minutes.
     private func recentLines() -> [TranscriptLine] {
-        var characters = 0
-        var start = lines.endIndex
-        while start > 0, characters < 12_000 || !linesInNotes.contains(lines[start - 1].id) {
-            start -= 1
-            characters += lines[start].text.count
+        guard !memory.isEmpty else { return Self.latest(lines[...], from: 0, most: Self.recentLength) }
+        let start = startOfTalkSinceMemory
+        let context = Self.latest(lines[..<start], from: 0, most: 2_000)
+        // More than that is only there when updates have failed for long.
+        return Self.latest(lines[...], from: start - context.count, most: 2 * Self.recentLength)
+    }
+
+    private var startOfTalkSinceMemory: Int { lines.firstIndex { !linesInMemory.contains($0.id) } ?? lines.endIndex }
+
+    /// The newest of the lines from `start` on that fit in `most` characters, and at least one.
+    private static func latest(_ lines: ArraySlice<TranscriptLine>, from start: Int, most: Int) -> [TranscriptLine] {
+        Array(lines[start...].suffix(fitting(lines[start...].reversed(), most)))
+    }
+
+    /// How many of these lines, from the first on, fit in `most` characters. At least one.
+    private static func fitting(_ lines: some Sequence<TranscriptLine>, _ most: Int = recentLength) -> Int {
+        var characters = 0, count = 0
+        for line in lines {
+            characters += line.text.count
+            if characters > most, count > 0 { break }
+            count += 1
         }
-        return Array(lines[start...])
+        return count
     }
 
     private func decode<T: Decodable>(_ type: T.Type, from request: AssistantRequest) async throws -> T {
