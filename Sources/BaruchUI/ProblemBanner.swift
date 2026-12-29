@@ -168,9 +168,9 @@ public struct ProblemBanner: View {
         case .usageLimit(let resets, let limit):
             return [says(limit), waits(until: resets, limit), pointsToModels ? models(limit) : nil].compactMap { $0 }.joined(separator: " ")
         case .paused(let why, onlyLookups: true):
-            return String(localized: "\(why) Nothing is looked up by itself until it works again, which \(name) tries less and less often. “Look it up” still tries at once.")
+            return String(localized: "\(sentence(why)) Nothing is looked up by itself until it works again, which \(name) tries less and less often. “Look it up” still tries at once.")
         case .paused(let why, _):
-            return String(localized: "Still transcribing. \(why) \(name) tries again by itself, less and less often, and the notes catch up once it works. What you ask for is tried at once.")
+            return String(localized: "Still transcribing. \(sentence(why)) \(name) tries again by itself, less and less often, and the notes catch up once it works. What you ask for is tried at once.")
         case .transcriptOnly(let reason): return reason
         case .noSound: return String(localized: "If someone is talking, check that the call or its browser tab isn't muted.")
         case .noMicrophone: return String(localized: "Connect one, and \(name) goes on listening.")
@@ -182,6 +182,9 @@ public struct ProblemBanner: View {
     private var aiName: String { provider == .claude ? "Claude" : provider.label }
 
     /// Claude's own words, when nothing better is known.
+    /// What a program says often has no full stop, and more follows here.
+    private func sentence(_ text: String) -> String { text.last.map { ".!?…".contains($0) } == false ? text + "." : text }
+
     private func says(_ limit: PlanLimit) -> String? {
         guard case .unknown(let words?) = limit else { return nil }
         return String(localized: "\(aiName) says: “\(words)”.")
@@ -201,7 +204,7 @@ public struct ProblemBanner: View {
 
     /// The other limits hold for all models, so there a smaller one only helps from then on.
     private func models(_ limit: PlanLimit) -> String {
-        if case .model = limit, callEnded { return String(localized: "Another model may still work: choose one in Settings, then try again.") }
+        if case .model = limit, callEnded { return String(localized: "Another model may still work: choose one in Settings, then click Write the notes now.") }
         if case .model = limit { return String(localized: "Another model may still work: choose one in Settings for the next call.") }
         return String(localized: "A smaller model, chosen in Settings, uses less of your plan.")
     }
