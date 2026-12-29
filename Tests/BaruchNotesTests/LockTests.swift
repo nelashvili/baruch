@@ -102,7 +102,8 @@ struct LockTests {
     @Test @MainActor func theOneThatWaitsAndTheOneThatListsTheToolsAreLocked() async throws {
         let waiting = try FakeClaude("exit 1")
         waiting.cli.prepare(.init(instructions: "x", prompt: "x"))
-        #expect(await eventually { !waiting.saved("arguments").isEmpty })
+        // Written after the arguments, which are all there by then.
+        #expect(await eventually { !waiting.saved("directory").isEmpty })
         waiting.cli.stopWaiting()
         check(waiting, allows: [])
 
