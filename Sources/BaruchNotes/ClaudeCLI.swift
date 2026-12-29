@@ -8,9 +8,32 @@ public enum ClaudeError: LocalizedError, Equatable, Sendable {
     case timedOut
     /// The host's AI doesn't help during calls. The reason is a whole sentence for the user.
     case unavailable(String)
-    case failed(String)
+    case failed(String, Reason = .other)
 
-    package static var wrongFormat: ClaudeError { .failed(String(localized: "its answer had the wrong format.")) }
+    /// Which failure it was, apart from the words, which are for the user only.
+    public enum Reason: Sendable, CaseIterable {
+        case wrongFormat, noAnswer, notStarted, loginNotRead
+        /// The lock: nothing was asked, or the answer wasn't used.
+        case toolsNotLimited, hooksOff, toolsNotListed, notKeptApart
+        case noConnection, overloaded, serverError, requestRefused, tooLong, noModel
+        case other
+
+        /// From what the program or the service said. The programs say it in English whatever the language of the Mac.
+        init(in detail: String, status: Int? = nil, otherwise: Reason = .other) {
+            let text = detail.lowercased()
+            func mentions(_ phrases: String...) -> Bool { phrases.contains(where: text.contains) }
+            self = if status == 529 || mentions("overloaded") { .overloaded }
+                else if mentions("prompt is too long") { .tooLong }
+                else if mentions("selected model") || mentions("model") && mentions("is not available") { .noModel }
+                else if mentions("connection error", "unable to connect", "no connection", "fetch failed", "network error", "enotfound", "econnrefused",
+                                 "econnreset", "etimedout", "error sending request") { .noConnection }
+                else if status.map({ $0 >= 500 }) ?? mentions("internal server error", "api error: 5") { .serverError }
+                else if status.map({ (400..<500).contains($0) }) ?? mentions("api error: 4") { .requestRefused }
+                else { otherwise }
+        }
+    }
+
+    package static var wrongFormat: ClaudeError { .failed(String(localized: "its answer had the wrong format."), .wrongFormat) }
 
     public var errorDescription: String? {
         switch self {
@@ -25,7 +48,7 @@ public enum ClaudeError: LocalizedError, Equatable, Sendable {
         case .timedOut:
             String(localized: "The assistant took too long to reply. Check your internet connection.")
         case .unavailable(let reason): reason
-        case .failed(let message):
+        case .failed(let message, _):
             String(localized: "The assistant couldn't reply: \(message)")
         }
     }
@@ -353,7 +376,7 @@ public struct ClaudeCLI: Assistant {
         }
         try Task.checkCancellation()
         guard let status = try? JSONDecoder().decode(Status.self, from: Data(output.utf8)) else {
-            throw ClaudeError.failed(String(localized: "its login status couldn't be read. Try updating Claude Code."))
+            throw ClaudeError.failed(String(localized: "its login status couldn't be read. Try updating Claude Code."), .loginNotRead)
         }
         return ClaudeAccount(isLoggedIn: status.loggedIn, email: status.email,
                              organization: status.orgName, plan: status.subscriptionType)
@@ -498,7 +521,7 @@ public struct ClaudeCLI: Assistant {
         }
         guard let tools else {
             let detail = errorText.trimmingCharacters(in: .whitespacesAndNewlines)
-            throw ClaudeError.failed(detail.isEmpty ? String(localized: "its tools couldn't be listed.") : String(detail.prefix(300)))
+            throw ClaudeError.failed(detail.isEmpty ? String(localized: "its tools couldn't be listed.") : String(detail.prefix(300)), .init(in: detail, otherwise: .toolsNotListed))
         }
         guard isUnlocked || isLocked else { throw Self.hooksAreOff }
         var found = isUnlocked ? LookUp(mcpTools: tools.filter { $0.hasPrefix("mcp__") }, supportsPermissionPrompts: await help) : LookUp(tools: tools, readers: readers, supportsPermissionPrompts: await help)
@@ -508,7 +531,7 @@ public struct ClaudeCLI: Assistant {
         return found
     }
 
-    private static let hooksAreOff = ClaudeError.failed(String(localized: "hooks are turned off in its settings, by you or your organization, and Baruch needs one to make sure that lookups only read."))
+    private static let hooksAreOff = ClaudeError.failed(String(localized: "hooks are turned off in its settings, by you or your organization, and Baruch needs one to make sure that lookups only read."), .hooksOff)
     private var hasHooksOff: Bool {
         guard testServers == nil else { return false }  // Then the user's settings aren't loaded.
         let folder = environment["CLAUDE_CONFIG_DIR"] ?? (environment["HOME"] ?? NSHomeDirectory()) + "/.claude"
@@ -533,7 +556,7 @@ public struct ClaudeCLI: Assistant {
         switch request.tools {
         case .accounts(let lookUp), .sideAgent(let lookUp, _):
             // The user put the lock back after these were listed.
-            guard !lookUp.isUnlocked || isUnlocked() else { throw ClaudeError.failed(String(localized: "its tools couldn't be limited to reading.")) }
+            guard !lookUp.isUnlocked || isUnlocked() else { throw ClaudeError.failed(String(localized: "its tools couldn't be limited to reading."), .toolsNotLimited) }
         case .none, .web: break
         }
         let arguments = arguments(for: request)
@@ -560,13 +583,13 @@ public struct ClaudeCLI: Assistant {
                 switch event.type {
                 case "system" where isWeb && event.subtype == "init":
                     // A later version may bring tools that the options don't cover. Leaving here stops the command.
-                    guard event.tools == [Self.webTool] else { throw ClaudeError.failed(String(localized: "its tools couldn't be limited to web search.")) }
+                    guard event.tools == [Self.webTool] else { throw ClaudeError.failed(String(localized: "its tools couldn't be limited to web search."), .toolsNotLimited) }
                     isLimited = true
                 case "system" where sideAgentSearches != nil && event.subtype == "init":
                     // As above: a later version may bring one that runs commands or opens pages.
                     let tools = event.tools ?? [], extra = LookUp.unexpectedBuiltIns(in: tools, searchesWeb: sideAgentSearches == true)
                     guard event.tools != nil, extra.isEmpty else {
-                        throw ClaudeError.failed(String(localized: "its tools couldn't be limited to reading.") + (extra.isEmpty ? "" : " (\(extra.joined(separator: ", ")))"))
+                        throw ClaudeError.failed(String(localized: "its tools couldn't be limited to reading.") + (extra.isEmpty ? "" : " (\(extra.joined(separator: ", ")))"), .toolsNotLimited)
                     }
                     isLimited = true
                 case "stream_event":
@@ -586,14 +609,14 @@ public struct ClaudeCLI: Assistant {
             case .exit(let code, let errorText):
                 guard let result else {
                     let detail = errorText.trimmingCharacters(in: .whitespacesAndNewlines)
-                    throw ClaudeError.failed(detail.isEmpty ? String(localized: "it stopped without an answer (code \(code)).") : String(detail.prefix(300)))
+                    throw ClaudeError.failed(detail.isEmpty ? String(localized: "it stopped without an answer (code \(code)).") : String(detail.prefix(300)), .init(in: detail, otherwise: .noAnswer))
                 }
                 if result.is_error == true {
                     throw Self.error(from: result, limitReached: limitReached, resetsAt: limitResets)
                 }
                 // Without that list nothing shows what it could use.
-                guard !isWeb || isLimited else { throw ClaudeError.failed(String(localized: "its tools couldn't be limited to web search.")) }
-                guard sideAgentSearches == nil || isLimited else { throw ClaudeError.failed(String(localized: "its tools couldn't be limited to reading.")) }
+                guard !isWeb || isLimited else { throw ClaudeError.failed(String(localized: "its tools couldn't be limited to web search."), .toolsNotLimited) }
+                guard sideAgentSearches == nil || isLimited else { throw ClaudeError.failed(String(localized: "its tools couldn't be limited to reading."), .toolsNotLimited) }
                 let json = Self.structuredOutput(in: resultLine).map { Data(Self.withPlainAtSigns(String(decoding: $0, as: UTF8.self).replacing("\\uff20", with: "@")).utf8) }
                 if request.jsonSchema != nil && json == nil { throw ClaudeError.wrongFormat }
                 onPart(.reply(AssistantReply(text: Self.withPlainAtSigns(result.result ?? ""), json: json, usage: result.totals, toolsUsed: toolsUsed,
@@ -611,7 +634,7 @@ public struct ClaudeCLI: Assistant {
         // These ask no model anything.
         if [["auth", "status"], ["--help"]].contains(arguments) { return arguments }
         guard arguments.first == "-p", !arguments.contains("--settings") else {
-            throw ClaudeError.failed(String(localized: "its tools couldn't be limited to reading."))
+            throw ClaudeError.failed(String(localized: "its tools couldn't be limited to reading."), .toolsNotLimited)
         }
         // Only a run with the user's accounts can do without. The others have nothing that the lock would keep from them.
         if isUnlocked(), arguments.contains("--mcp-config") || !arguments.contains("--strict-mcp-config") { return arguments }
@@ -640,14 +663,14 @@ public struct ClaudeCLI: Assistant {
         case .agy: Self.isLimitedAgy(arguments, in: directory)
         case .copilot: Self.isLimitedCopilot(arguments)
         }
-        guard isLimited else { throw ClaudeError.failed(String(localized: "its tools couldn't be turned off.")) }
+        guard isLimited else { throw ClaudeError.failed(String(localized: "its tools couldn't be turned off."), .toolsNotLimited) }
         var environment = environment ?? self.environment
         if provider == .claude {
             arguments = try locked(arguments, showsItself: showsLock)
             environment["CLAUDE_CODE_DISABLE_ATTACHMENTS"] = "1"  // See `withoutFileMentions`, which holds also if a later version drops this.
         }
         do { return try ChildProcess.start(executable, arguments, environment: environment, directory: directory) }
-        catch { throw ClaudeError.failed(error.localizedDescription) }
+        catch { throw ClaudeError.failed(error.localizedDescription, .notStarted) }
     }
 
     /// The commands that have started and wait for a request, by their arguments.
@@ -772,7 +795,7 @@ public struct ClaudeCLI: Assistant {
                                     "usage credits") {
             return .usageLimit(resetsAt: limitReached ? resetsAt : nil)
         }
-        return .failed(text.isEmpty ? String(localized: "unknown problem.") : String(text.prefix(300)))
+        return .failed(text.isEmpty ? String(localized: "unknown problem.") : String(text.prefix(300)), .init(in: text, status: result.api_error_status))
     }
 
     private static func structuredOutput(in line: Data) -> Data? {
