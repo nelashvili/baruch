@@ -208,7 +208,7 @@ public struct CallSetup: Equatable, Sendable {
     /// Whether Baruch may look things up during calls, and also on the web. Remembered; what the user changes during a call
     /// is for that call only.
     public var looksThingsUp = true, searchesWeb = true
-    /// Whether questions get an answer by themselves. Remembered in the same way.
+    /// Whether answers, live notes and lookups come by themselves. Remembered in the same way.
     public var isProactive = true
     /// Whether the AI translates the call, where it can, rather than macOS. Remembered.
     public var translatesWithAssistant = true

@@ -190,21 +190,23 @@ do {
     }
     log.write("start", ["transcript": path, "speed": speed, "interval": interval, "arrival": options["arrival"] ?? "start",
                         "language": language.rawValue, "name": options["name"], "lines": lines.count])
-    var lookupsDone = 0, looksAbout = false
+    var lookupsDone = 0, looksAbout: String?
     call.lookups.trace = { trace in
         func time(_ seconds: Double) -> String { String(format: "%.1f s", seconds) }
         switch trace {
         case .cue(let text): print("  LOOK UP?  \(text)")
         case .decided(let kind, let query, let seconds): print("    \(kind?.rawValue ?? "nothing") after \(time(seconds)): \(query)")
-        case .matter(let query, let web, let wantsCV, let summary, let seconds):
-            looksAbout = query != nil
-            print("  ABOUT  \(query ?? "nothing yet") (\(time(seconds)))"
-                + (web.isEmpty ? "" : "\n    online: \(web)") + (wantsCV ? "\n    with the CV" : "") + "\n    so far: \(summary)")
-        case .dropped(let query): print("    already looked up, or over the limit: \(query)")
+        case .matter(let query, let importance, let why, let web, let wantsCV, let summary, let seconds):
+            looksAbout = importance == .passing ? nil : query
+            print("  ABOUT  \(query ?? "nothing yet") (\([importance?.rawValue, time(seconds)].compactMap { $0 }.joined(separator: ", ")))"
+                + (why.isEmpty ? "" : "\n    why: \(why)") + (web.isEmpty ? "" : "\n    online: \(web)") + (wantsCV ? "\n    with the CV" : "") + "\n    so far: \(summary)")
+        case .dropped(let query):
+            if query == looksAbout { looksAbout = nil }
+            print("    already looked up, or over the limit: \(query)")
         case .ended(let lookup, let seconds, let reply):
             let tools = reply?.toolsUsed ?? [], denied = reply?.deniedTools ?? []
             lookupsDone += 1
-            if lookup.isAboutCall { looksAbout = false }
+            if lookup.isAboutCall { looksAbout = nil }
             print("  LOOKED UP in \(time(seconds)) (\(lookup.isAboutCall ? "about the call" : lookup.kind?.rawValue ?? "nowhere"), \(String(format: "$%.3f", reply?.usage.listPriceUSD ?? 0)), tools: \(tools.isEmpty ? "none" : tools.joined(separator: ", "))"
                 + (denied.isEmpty ? ")" : ", refused: \(denied.joined(separator: ", ")))"))
             if case .failed(let error) = lookup.state { print("    failed: \(error.message(for: provider))") }
@@ -318,7 +320,7 @@ do {
         addingLine = nil
     }
     try await wait(wantsLookups ? 26 : 6)
-    for _ in 0..<60 where looksAbout { try await wait(1) }
+    for _ in 0..<60 where looksAbout != nil { try await wait(1) }
     if looksUpNow {
         call.lookups.lookUpNow()
         while call.lookups.isLooking { try await wait(0.2) }
