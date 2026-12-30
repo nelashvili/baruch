@@ -55,4 +55,10 @@ class AfterCallTest {
         assertEquals("Two calls in Zoom differ", "Zoom call, ${time(at)}", Over("A", true, true, "Zoom call", isNamed = false, began = at).name)
         assertEquals(null, Over("A", isSaved = false, isWritten = false).name)
     }
+    @Test fun whatBaruchCanNoLongerSaveIsNotSaidToBeTried() {
+        for (isThere in listOf(true, false)) AfterCall.lost(isThere).let { (title, text) ->
+            assertFalse("$title $text", "keeps trying" in text || "yet" in "$title $text" || "is saved" in title)
+        }
+        assertTrue("couldn't be saved" in AfterCall.lost(isThere = false).first)
+    }
 }

@@ -82,7 +82,7 @@ class Baruch(private val context: Context) {
                 UsageKey.HEBREW_MODEL to UsageValue.flag(context.app.models.hasHebrew), UsageKey.SECONDS_TO_START to UsageValue.number(secondsToStart),
                 // Roughly those of both: the shared code tells only its range.
                 UsageKey.PROBLEMS to (UsageValue.shared(json.getJSONObject("values").optString("problems").takeIf { it != "0" }) ?: amount(Usage.problemCount))))
-            "calls" -> { calls = json.list("calls", ::PastCall); isWriting = json.getBoolean("isWriting"); libraryProblem = LibraryProblem.of(json); isLoaded = json.getBoolean("isLoaded"); savedCalls = if (json.getString("query").isEmpty()) calls.size else savedCalls; tellOpened(); tellUnsaved(json.texts("unsaved").toSet()) }
+            "calls" -> { calls = json.list("calls", ::PastCall); isWriting = json.getBoolean("isWriting"); libraryProblem = LibraryProblem.of(json); val wasLoaded = isLoaded; isLoaded = json.getBoolean("isLoaded"); savedCalls = if (json.getString("query").isEmpty()) calls.size else savedCalls; tellOpened(); tellUnsaved(json.texts("unsaved").toSet()); if (isLoaded && !wasLoaded) overNotes.correct() }
             "report" -> report = Report(json)
             "shared" -> onShared(json)
             "fileProblem" -> notice = "${json.getString("name")}: ${json.getString("why")}"
@@ -98,7 +98,8 @@ class Baruch(private val context: Context) {
 
     // MARK: For `Usage`
 
-    private var isLoaded = false
+    /** The saved calls were read. */
+    var isLoaded = false; private set
     private var savedCalls = 0
     private var toldOpenedAt: Long? = null
     private var isOpening = false

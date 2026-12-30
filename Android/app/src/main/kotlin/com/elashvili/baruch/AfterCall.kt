@@ -44,6 +44,11 @@ class AfterCall {
             else -> null
         }
 
+        /** For a call that wasn't saved when Baruch was last heard of, and that a new Baruch doesn't have in memory. `isThere` is whether there is a file of it. */
+        fun lost(isThere: Boolean): Pair<String, String> =
+            if (isThere) "The end of this call may be missing" to "Baruch was closed before it could save all of it."
+            else "This call couldn't be saved" to "Baruch was closed before it could save it."
+
         /** What to say of a call that is over, and what else. `recording` says when its sound goes. */
         fun told(isWritten: Boolean, isUnsaved: Boolean, hasKey: Boolean, recording: String?): Pair<String, String?> = Pair(
             if (isWritten) "Your notes are ready" else if (isUnsaved) "The transcript isn't saved yet" else "The transcript is saved",
