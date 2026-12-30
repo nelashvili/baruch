@@ -70,3 +70,11 @@ final class HeldAssistant: Assistant {
     func modelName(for request: AssistantRequest) -> String? { model }
     func lookUpTools(timeout: Duration) async throws -> ClaudeCLI.LookUp { .init() }
 }
+
+extension CallNotes {
+    /// No time passes any more, so what is said next follows at once.
+    func stopTheClock() {
+        let now = ContinuousClock.now
+        clock = { now }
+    }
+}

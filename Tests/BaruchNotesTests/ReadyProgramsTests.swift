@@ -99,15 +99,19 @@ struct ReadyProgramsTests {
         #expect((1...fake.runs).allSatisfy { !isRunning(fake, $0) })
     }
 
-    @Test func oneThatStopsByItselfIsNotStartedOverAndOver() async throws {
+    @Test func oneThatStopsByItselfIsStartedAgainOnlyAfterFiveSeconds() async throws {
         let fake = try FakeClaude(FakeClaude.result("Hi"), keepsReady: true)
         fake.cli.prepare(request())
         #expect(await started(fake, 1))
+        #expect(await eventually { fake.cli.ready?.count == 1 })
+        let stopped = Date()
         kill(try #require(pid(fake, 1)), SIGKILL)
-        #expect(await eventually { fake.cli.ready?.count == 0 })
-        fake.cli.prepare(request())
-        #expect(fake.cli.ready?.count == 0 && fake.runs == 1)  // Only after five seconds.
-        #expect(try await fake.cli.run(request()).text == "Hi")  // A request doesn't wait for that.
+        #expect(await eventually { !isRunning(fake, 1) })
+        fake.cli.prepare(request())  // Asking again doesn't make it sooner.
+        #expect(await started(fake, 2))
+        let began = try FileManager.default.attributesOfItem(atPath: fake.folder.appending(path: "run2/pid").path)[.creationDate] as? Date
+        #expect(try #require(began).timeIntervalSince(stopped) >= 4.9)
+        #expect(try await fake.cli.run(request()).text == "Hi")
         fake.cli.stopWaiting()
     }
 

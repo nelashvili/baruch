@@ -193,6 +193,7 @@ struct CallNotesTests {
     @Test func restartsWhenTheQuestionGoesOn() async throws {
         let fake = try FakeClaude("if [ $n = 1 ]; then exec sleep 30; fi\n\(FakeClaude.result("Two weeks."))")
         let call = call(fake)
+        call.stopTheClock()
         call.add(line(.them, "How long would it take", at: 1))
         #expect(await eventually { !fake.saved("input").isEmpty })
         call.add(line(.them, "to move all our data over", at: 2))
@@ -203,6 +204,7 @@ struct CallNotesTests {
     @Test func secondPartOfAQuestionReplacesTheAnswerInPlace() async throws {
         let ai = HeldAssistant()
         let call = CallNotes(assistant: ai, configuration: .init(language: .english, keepsClaudeReady: true))
+        call.stopTheClock()
         call.add(line(.them, "Tell me about yourself.", at: 1))
         try await ai.next(.answer).reply("Six years.")
         #expect(await eventually { call.answers.first?.state == .done })

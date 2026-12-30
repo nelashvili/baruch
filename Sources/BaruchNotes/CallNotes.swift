@@ -185,6 +185,8 @@ public final class CallNotes {
     @ObservationIgnored private var waitingForFinal: [UUID: CheckedContinuation<CallSummary, any Error>] = [:]
     @ObservationIgnored private var waitingForUpdate: [CheckedContinuation<Void, Never>] = []
     @ObservationIgnored private let began = ContinuousClock.now
+    /// Tests that are about how soon something was said stop it. On a busy Mac, more than those 15 seconds can pass between two of their lines.
+    @ObservationIgnored var clock: @MainActor () -> ContinuousClock.Instant = { .now }
     @ObservationIgnored private var waking: (at: Int, task: Task<Void, Never>)?
 
     public convenience init(assistant: any Assistant, configuration: Configuration) { self.init(assistant: assistant, configuration: configuration, core: KeptNotesFlow.core) }
@@ -346,7 +348,7 @@ public final class CallNotes {
     // MARK: What the flow says
 
     private var now: NotesFlow.Moment {
-        .init(ms: (ContinuousClock.now - began).milliseconds, date: Date().timeIntervalSinceReferenceDate, notesPaused: assistant.isPaused(.notes),
+        .init(ms: (clock() - began).milliseconds, date: Date().timeIntervalSinceReferenceDate, notesPaused: assistant.isPaused(.notes),
               answersPaused: assistant.isPaused(.answer), hintsPaused: assistant.isPaused(.hints))
     }
 
@@ -362,8 +364,9 @@ public final class CallNotes {
         guard flow.wakeAt != waking?.at else { return }
         waking?.task.cancel()
         waking = flow.wakeAt.map { at in
-            (at, Task { [weak self, began] in
-                guard (try? await Task.sleep(until: began + .milliseconds(at), clock: .continuous)) != nil, let self else { return }
+            let wait = began + .milliseconds(at) - clock()
+            return (at, Task { [weak self] in
+                guard (try? await Task.sleep(for: max(wait, .milliseconds(1)))) != nil, let self else { return }
                 waking = nil
                 tell(.tick)
             })

@@ -108,6 +108,7 @@ struct FlowTrapTests {
         let ai = HeldAssistant()
         let traps = traps(way) { if case .wrote = $0 { true } else if case .replied = $0 { true } else { false } }
         let call = call(ai, traps)
+        call.stopTheClock()
         call.add(line(.them, "How long have you worked there?", at: 1))
         let asked = try await ai.next(.answer)
         asked.write("Six years")
