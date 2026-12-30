@@ -266,6 +266,18 @@ final class CallSessionTests {
         #expect(try !model().setup.isClaudeUnlocked, "Nor after a start with another AI")
     }
 
+    /// Left there by a version that could show the AI of another app.
+    @Test func aStoredChoiceThatIsNoLongerOfferedIsTheDefault() throws {
+        let keys = ["provider", "useCodex"], stored = keys.map { HostSettings.defaults.object(forKey: $0) }
+        defer { for (key, value) in zip(keys, stored) { HostSettings.defaults.set(value, forKey: key) } }
+        HostSettings.defaults.set("host", forKey: "provider")
+        HostSettings.defaults.removeObject(forKey: "useCodex")
+        let (session, library) = try make(), model = AppModel(session: session, library: library)
+        #expect(model.setup.provider == .claude && model.models.usedName == "Sonnet 5.6")
+        model.setup.provider = .codex
+        #expect(HostSettings.defaults.string(forKey: "provider") == "codex")
+    }
+
     @Test func aModelIsRememberedForEachProgram() throws {
         let keys = ["provider"] + [AssistantProvider.claude, .codex, .copilot].map(AppModel.modelKey), stored = keys.map { HostSettings.defaults.object(forKey: $0) }
         defer { for (key, value) in zip(keys, stored) { HostSettings.defaults.set(value, forKey: key) } }
@@ -298,8 +310,6 @@ final class CallSessionTests {
         first.setup.model = "gpt-6.2-sol"
         first.isMissing("gpt-6.2-sol", of: .copilot)
         #expect(first.models.gone == "GPT-6.2 Sol" && first.models.choices.map(\.id) == ["auto"])
-        first.setup.provider = .host
-        #expect(first.models.choices.isEmpty)
     }
 
     @Test func theVoiceIsForgottenWhenAsked() throws {

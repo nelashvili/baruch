@@ -10,21 +10,31 @@ import Synchronization
 /// When the last request for an answer reached the AI.
 let reached = Mutex<UInt64>(0)
 
-let assistant = HostAssistant { request in
-    let time = now()
-    if request.job == .answer { reached.withLock { $0 = time } }
-    let reply = switch request.job {
-    case .notes: #"{"summary":"They talked about the plan.","decisions":["Start in May"],"followUps":["Who signs?"],"memory":["The plan starts in May."]}"#
-    default: "In May, once the contract is signed."
+struct InstantAssistant: Assistant {
+    var canLookUp: Bool { false }
+    func account() async throws -> ClaudeAccount { throw ClaudeError.notInstalled }
+    func prepare(_ request: AssistantRequest) {}
+    func stopWaiting() {}
+    func lookUpTools(timeout: Duration) async throws -> ClaudeCLI.LookUp { throw ClaudeError.notInstalled }
+    func stream(_ request: AssistantRequest) -> AsyncThrowingStream<AssistantPart, any Error> {
+        let time = now()
+        if request.job == .answer { reached.withLock { $0 = time } }
+        let reply = switch request.job {
+        case .notes: #"{"summary":"They talked about the plan.","decisions":["Start in May"],"followUps":["Who signs?"],"memory":["The plan starts in May."]}"#
+        default: "In May, once the contract is signed."
+        }
+        return AsyncThrowingStream {
+            $0.yield(.reply(AssistantReply(text: reply, json: request.jsonSchema == nil ? nil : Data(reply.utf8))))
+            $0.finish()
+        }
     }
-    return AsyncThrowingStream { $0.yield(reply); $0.finish() }
 }
 
 @MainActor func play(_ talk: String) async throws -> Metrics {
     let lines = try twoHours(from: talk)
     let configuration = CallNotes.Configuration(language: .english, background: "We sell planning software.", userName: "Sam Reyes",
                                                 participants: ["Dana Levi", "Omri Katz"])
-    let call = CallNotes(assistant: assistant, configuration: configuration)
+    let call = CallNotes(assistant: InstantAssistant(), configuration: configuration)
     var asked = false
     call.trace = { if case .asked = $0 { asked = true } }
 

@@ -99,21 +99,16 @@ public final class AppModel {
     }
     private var defaults: UserDefaults { HostSettings.defaults }
 
-    /// `store` nil keeps calls in memory only. `assistant` is the host's own AI, which `Brand.assistantName` names. It is asked
-    /// unless the user chose another.
-    public convenience init(store: (any CallStore)?, assistant: HostAssistant? = nil) {
+    /// `store` nil keeps calls in memory only.
+    public convenience init(store: (any CallStore)?) {
         let unlocking = Unlocking(), missing = MissingModels()
         let library = CallLibrary(store: store) {
-            if let command = ClaudeCLI.Provider(rawValue: Self.picked.rawValue) {
-                let stored = Self.storedModel(of: Self.picked)
-                // Without a list the choice is taken at its word. If it isn't there, the first request says so.
-                var cli = try await ClaudeCLI.find(provider: command, model: ModelLists.shared[command].map { command.model(for: stored, in: $0).model.id } ?? stored)
-                cli.onMissingModel = { model in Task { @MainActor in missing.told?(command, model) } }
-                cli.isUnlocked = { unlocking.isOn }
-                return cli
-            }
-            guard let assistant else { throw ClaudeError.notInstalled }
-            return assistant
+            let command = Self.picked.command, stored = Self.storedModel(of: Self.picked)
+            // Without a list the choice is taken at its word. If it isn't there, the first request says so.
+            var cli = try await ClaudeCLI.find(provider: command, model: ModelLists.shared[command].map { command.model(for: stored, in: $0).model.id } ?? stored)
+            cli.onMissingModel = { model in Task { @MainActor in missing.told?(command, model) } }
+            cli.isUnlocked = { unlocking.isOn }
+            return cli
         }
         self.init(session: CallSession(library: library), library: library, unlocking: unlocking)
         missing.told = { [weak self] in self?.isMissing($1, of: $0) }
@@ -187,7 +182,6 @@ public final class AppModel {
     private var goneModel: (provider: ClaudeCLI.Provider, name: String)?
 
     public var models: ModelOptions {
-        guard let command else { return .init() }
         let list = offered(command)
         return .init(choices: list.map { .init(id: $0.id, name: $0.name) }, used: command.model(for: setup.model, in: list).model.id,
                      gone: goneModel?.provider == command ? goneModel?.name : nil)
@@ -195,7 +189,8 @@ public final class AppModel {
 
     /// Asks the program that is picked what models it has.
     public func listModels() async {
-        guard let command, command.listsModels, let cli = try? await library.findAssistant() as? ClaudeCLI, cli.provider == command, let list = await cli.listModels() else { return }
+        let command = command
+        guard command.listsModels, let cli = try? await library.findAssistant() as? ClaudeCLI, cli.provider == command, let list = await cli.listModels() else { return }
         offer(list, of: command)
     }
 
@@ -229,8 +224,8 @@ public final class AppModel {
         lookForVoice()
     }
 
-    /// The command in use. Nil is the host's assistant.
-    private var command: ClaudeCLI.Provider? { .init(rawValue: setup.provider.rawValue) }
+    /// The command in use.
+    private var command: ClaudeCLI.Provider { setup.provider.command }
 
     /// What the session had before the user changed it for the call going on.
     @ObservationIgnored private var usual: [ReferenceWritableKeyPath<CallSession, Bool>: Bool] = [:]
@@ -312,7 +307,7 @@ public final class AppModel {
         if !CGPreflightScreenCaptureAccess() { permissionProblems.append(.screenRecordingPermission) }
         if [.denied, .restricted].contains(AVCaptureDevice.authorizationStatus(for: .audio)) { permissionProblems.append(.microphonePermission) }
         await checkAccount()
-        if let command, command.listsModels, ModelLists.shared[command] == nil { Task { await listModels() } }
+        if command.listsModels, ModelLists.shared[command] == nil { Task { await listModels() } }
     }
 
     /// Runs while the choice of app is on screen.
@@ -505,7 +500,6 @@ public final class AppModel {
         call.lookups = notes?.lookups.shown.map { LookedUp($0, from: command) } ?? []
         // Of the assistant this call began with, whatever is picked for the next.
         call.lookupPlaces = notes.map { LookupPlaces($0.lookups.possible) } ?? .init()
-        call.usesHostAssistant = callProvider == .host
         call.files = shelf.shown
         call.translation = LiveTranslation(
             language: session.translator.into.flatMap { LanguageSetting(rawValue: $0.rawValue) }, isShown: session.showsTranslation,
@@ -807,9 +801,20 @@ public final class AppModel {
     }
 }
 
+extension AssistantProvider {
+    var command: ClaudeCLI.Provider {
+        switch self {
+        case .claude: .claude
+        case .codex: .codex
+        case .agy: .agy
+        case .copilot: .copilot
+        }
+    }
+}
+
 extension Problem {
-    /// The banners for a command say how to install or log in to it. The host's assistant has none of that.
-    init(_ error: ClaudeError, from command: ClaudeCLI.Provider?) {
+    /// The banners say how to install or log in to the command.
+    init(_ error: ClaudeError, from command: ClaudeCLI.Provider) {
         self = switch error {
         case .notInstalled: .claudeNotInstalled
         case .notLoggedIn: .claudeNotLoggedIn
@@ -843,7 +848,7 @@ extension LookupPlaces {
 }
 
 extension LookedUp {
-    init(_ lookup: Lookup, from command: ClaudeCLI.Provider?) {
+    init(_ lookup: Lookup, from command: ClaudeCLI.Provider) {
         let state: State = switch lookup.state {
         case .looking: .looking
         case .found: .found
@@ -858,7 +863,7 @@ extension LookedUp {
 }
 
 extension SuggestedAnswer {
-    init(_ answer: Answer, from command: ClaudeCLI.Provider?) {
+    init(_ answer: Answer, from command: ClaudeCLI.Provider) {
         let state: State = switch answer.state {
         case .writing: ["", "-"].contains(answer.text) ? .thinking : .streaming
         case .done: .done

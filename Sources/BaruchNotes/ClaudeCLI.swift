@@ -6,7 +6,7 @@ public enum ClaudeError: LocalizedError, Equatable, Sendable {
     case notLoggedIn
     case usageLimit(resetsAt: Date?, UsageLimit? = nil)
     case timedOut
-    /// The host's AI doesn't help during calls. The reason is a whole sentence for the user.
+    /// The AI doesn't help during calls. The reason is a whole sentence for the user.
     case unavailable(String)
     case failed(String, Reason = .other)
 
@@ -50,7 +50,7 @@ public enum ClaudeError: LocalizedError, Equatable, Sendable {
         }
     }
 
-    /// The same, in the words of the program that was used. Nil is the host's own assistant.
+    /// The same, in the words of the program that was used. Nil is Claude on the phone, where there is no program.
     public func message(for provider: ClaudeCLI.Provider?) -> String {
         guard let provider else {
             return switch self {

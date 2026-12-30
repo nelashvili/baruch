@@ -294,7 +294,7 @@ public final class CallLookups {
                 prompt: Prompts.matterPrompt(conversation, soFar: callSoFar, new: unread, earlier: matters.map(\.remembered)), timeout: .seconds(25), isSmall: true, isAboutCall: true, job: .topicCheck))
             onUsage(reply.usage)
             try Task.checkCancellation()
-            guard let json = HostAssistant.json(in: reply.text) else { return }
+            guard let json = JSONFinder.object(in: reply.text) else { return }
             decision = try JSONDecoder().decode(MatterDecision.self, from: json)
         } catch { return }  // The same lines come again with the next check.
         callSoFar = decision.summary
@@ -532,7 +532,7 @@ public final class CallLookups {
             timeout: min(.seconds(10), try left(until: end)), isSmall: true, job: .lookupChoice, isByHand: isRequested))
         onUsage(reply.usage)
         // Asked for in words: Claude Code's own way to return JSON took a second turn, 7.7 seconds in place of 1.6.
-        guard let json = HostAssistant.json(in: reply.text), let decision = try? JSONDecoder().decode(LookupDecision.self, from: json) else {
+        guard let json = JSONFinder.object(in: reply.text), let decision = try? JSONDecoder().decode(LookupDecision.self, from: json) else {
             throw ClaudeError.wrongFormat
         }
         return decision

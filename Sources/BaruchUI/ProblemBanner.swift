@@ -94,7 +94,6 @@ public struct ProblemBanner: View {
         switch problem {
         case .microphonePermission: String(localized: "\(Brand.current.name) can't use the microphone")
         case .screenRecordingPermission: String(localized: "\(Brand.current.name) can't hear the meeting")
-        case .claudeNotInstalled where provider == .host, .claudeNotLoggedIn where provider == .host: String(localized: "\(provider.label) isn't set up")
         case .claudeNotInstalled: String(localized: "\(provider.label) isn't installed")
         case .claudeNotLoggedIn: String(localized: "\(provider.label) isn't logged in")
         case .usageLimit(_, .fiveHour): String(localized: "\(aiName)'s five-hour limit is reached")
@@ -122,10 +121,6 @@ public struct ProblemBanner: View {
             return String(localized: "Without it, your side of the call is missing. Turn on \(listed) under Microphone in System Settings.")
         case .screenRecordingPermission:
             return String(localized: "Meeting sound comes through Screen & System Audio Recording. Turn on \(listed) there, then reopen the app.")
-        case .claudeNotInstalled where provider == .host, .claudeNotLoggedIn where provider == .host:
-            if callEnded { return String(localized: "To write the notes, choose an AI in \(name)'s settings.") }
-            return compact ? String(localized: "Still transcribing. For notes, choose an AI in \(name)'s settings.")
-                : String(localized: "You can still get a transcript. For notes and answers, choose an AI in \(name)'s settings.")
         case .claudeNotInstalled where provider == .codex:
             return String(localized: "Install Codex CLI, then run “codex login” in Terminal to enable notes and answers.")
         case .claudeNotLoggedIn where provider == .codex:

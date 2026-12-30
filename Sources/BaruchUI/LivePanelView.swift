@@ -283,8 +283,7 @@ public struct LivePanelView: View {
     }
 
     private var proactiveDetail: Text {
-        if call.usesHostAssistant, let detail = Brand.current.proactiveDetail { return Text(verbatim: detail) }
-        return Text("Suggests answers and keeps a summary as people talk. Off, the notes come after the call.")
+        Text("Suggests answers and keeps a summary as people talk. Off, the notes come after the call.")
     }
 
     /// Stays all through the call, or it would look as if the others on a call said nothing.

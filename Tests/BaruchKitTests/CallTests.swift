@@ -37,7 +37,7 @@ struct CallTests {
         SavedCall(id: UUID(), title: title, appName: "Zoom", began: Date(timeIntervalSince1970: seconds), duration: 60, isHebrew: false)
     }
 
-    private func make(_ store: FakeStore, assistant: HostAssistant) -> AppModel {
+    private func make(_ store: FakeStore, assistant: ScriptedAssistant) -> AppModel {
         let library = CallLibrary(store: store) { assistant }
         return AppModel(session: CallSession(library: library), library: library)
     }
@@ -79,7 +79,7 @@ struct CallTests {
 
     @Test func aCallFromTheFirstQuestionToTheNotes() async throws {
         let prompts = Mutex<[String]>([])
-        let assistant = HostAssistant { request in
+        let assistant = ScriptedAssistant { request in
             prompts.withLock { $0.append(request.prompt) }
             return AsyncThrowingStream {
                 $0.yield(request.jsonSchema == nil ? "About 340 people." : Self.summary)
@@ -108,7 +108,7 @@ struct CallTests {
     /// Questions and notes in a language that the form doesn't offer, and what is shown when the notes can't be written.
     @Test func aCallInGermanWhoseNotesFail() async throws {
         let asked = Mutex<[String]>([])
-        let assistant = HostAssistant { request in
+        let assistant = ScriptedAssistant { request in
             asked.withLock { $0.append(request.instructions) }
             return AsyncThrowingStream {
                 if request.jsonSchema == nil { $0.yield("Etwa 340."); $0.finish() } else { $0.finish(throwing: ClaudeError.failed("Kein Netz.")) }
@@ -136,7 +136,7 @@ struct CallTests {
         let prompts = Mutex<[String]>([])
         var lookups: Set<LookupKind> { [.web] }
         var canLookUp: Bool { false }
-        func account() async throws -> BaruchNotes.ClaudeAccount { try await HostAssistant { _ in AsyncThrowingStream { $0.finish() } }.account() }
+        func account() async throws -> BaruchNotes.ClaudeAccount { try await ScriptedAssistant { _ in AsyncThrowingStream { $0.finish() } }.account() }
         func prepare(_ request: AssistantRequest) {}
         func stopWaiting() {}
         func lookUpTools(timeout: Duration) async throws -> ClaudeCLI.LookUp { throw ClaudeError.notInstalled }
@@ -145,7 +145,7 @@ struct CallTests {
             let text = request.prompt.hasPrefix("<query>") ? "- Swift 6.4 [swift.org]"
                 : request.instructions.contains("decide whether looking something up") ? #"{"kind":"web","query":"latest Swift release"}"#
                 : request.jsonSchema == nil ? "Let me see." : CallTests.summary
-            return HostAssistant { _ in AsyncThrowingStream { $0.yield(text); $0.finish() } }.stream(request)
+            return ScriptedAssistant { _ in AsyncThrowingStream { $0.yield(text); $0.finish() } }.stream(request)
         }
     }
 
@@ -176,7 +176,7 @@ struct CallTests {
     }
 
     @Test func whatIsSwitchedDuringACallIsForThatCallOnly() async {
-        let model = make(FakeStore(), assistant: HostAssistant { _ in AsyncThrowingStream { $0.finish() } }), session = model.session
+        let model = make(FakeStore(), assistant: ScriptedAssistant { _ in AsyncThrowingStream { $0.finish() } }), session = model.session
         let before = model.setup, keys = [CallSession.lookupsKey, CallSession.webKey, CallSession.proactiveKey]
         let stored = keys.map { HostSettings.defaults.object(forKey: $0) as? Bool }
         session.takesNotes = false
@@ -205,7 +205,7 @@ struct CallTests {
 
     @Test(arguments: [true, false]) func withoutProactiveModeOnlyTheFinalNotesAreWritten(fromTheStart: Bool) async throws {
         let jobs = Mutex<[RequestJob]>([]), store = FakeStore()
-        let model = make(store, assistant: HostAssistant { request in
+        let model = make(store, assistant: ScriptedAssistant { request in
             jobs.withLock { $0.append(request.job) }
             return AsyncThrowingStream { $0.yield(Self.summary); $0.finish() }
         }), session = model.session
@@ -228,7 +228,7 @@ struct CallTests {
         let briefings = Mutex((begun: 0, cancelled: 0))
         var lookups: Set<LookupKind> { [] }
         var canLookUp: Bool { true }
-        func account() async throws -> BaruchNotes.ClaudeAccount { try await HostAssistant { _ in AsyncThrowingStream { $0.finish() } }.account() }
+        func account() async throws -> BaruchNotes.ClaudeAccount { try await ScriptedAssistant { _ in AsyncThrowingStream { $0.finish() } }.account() }
         func prepare(_ request: AssistantRequest) {}
         func stopWaiting() {}
         func lookUpTools(timeout: Duration) async throws -> ClaudeCLI.LookUp {
@@ -258,7 +258,7 @@ struct CallTests {
     }
 
     @Test func aBriefingNeedsProactiveModeAndLookups() {
-        let session = make(FakeStore(), assistant: HostAssistant { _ in AsyncThrowingStream { $0.finish() } }).session
+        let session = make(FakeStore(), assistant: ScriptedAssistant { _ in AsyncThrowingStream { $0.finish() } }).session
         (session.writesBriefing, session.looksThingsUp, session.answersAutomatically) = (true, true, true)
         #expect(session.wantsBriefing)
         session.answersAutomatically = false
@@ -270,7 +270,7 @@ struct CallTests {
     }
 
     @Test func anAssistantThatCannotLookUpOffersNoLookups() async {
-        let model = make(FakeStore(), assistant: HostAssistant { _ in AsyncThrowingStream { $0.finish() } })
+        let model = make(FakeStore(), assistant: ScriptedAssistant { _ in AsyncThrowingStream { $0.finish() } })
         model.session.beginCall()
         #expect(await eventually { model.session.notes != nil })
         #expect(model.liveCall?.lookupPlaces.isEmpty == true)
@@ -278,7 +278,7 @@ struct CallTests {
     }
 
     @Test func anEchoIsNotInTheCall() async {
-        let store = FakeStore(), model = make(store, assistant: HostAssistant { _ in AsyncThrowingStream { $0.finish() } })
+        let store = FakeStore(), model = make(store, assistant: ScriptedAssistant { _ in AsyncThrowingStream { $0.finish() } })
         model.session.takesNotes = false
         model.session.beginCall()
         say("What kinds of notifications are we talking about?", .me, in: model.session)
@@ -290,7 +290,7 @@ struct CallTests {
     @Test func aSpeakerNamedDuringTheCallKeepsTheNameToTheEnd() async throws {
         let prompts = Mutex<[String]>([])
         // Still says "Dana" in the final notes, as if they were asked for before the last change.
-        let assistant = HostAssistant { request in
+        let assistant = ScriptedAssistant { request in
             prompts.withLock { $0.append(request.prompt) }
             return AsyncThrowingStream {
                 $0.yield(request.jsonSchema == nil ? "Yes." : #"{"title":"Beta","summary":"Dana starts.","decisions":[],"followUps":[],"actionItems":[{"task":"Start","owner":"Dana"}],"corrections":[]}"#)
@@ -329,7 +329,7 @@ struct CallTests {
 
     @Test func aNameGivenWhileTheFinalNotesAreWrittenIsInThem() async throws {
         let isAsked = Mutex(false), mayAnswer = Mutex(false)
-        let assistant = HostAssistant { _ in
+        let assistant = ScriptedAssistant { _ in
             isAsked.withLock { $0 = true }
             return AsyncThrowingStream { stream in
                 Task {

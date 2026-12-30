@@ -98,15 +98,16 @@ public struct PreCallView: View {
                 }
                 Divider().overlay(Theme.border)
             }
-            row("Notes and answers", detail: assistantDetail) {
+            row("Notes and answers", detail: Text("\(setup.provider.label) gets the live transcript.")) {
                 Picker("Notes and answers", selection: $setup.provider) {
-                    ForEach(AssistantProvider.available) { Text($0.label).tag($0) }
+                    ForEach(AssistantProvider.allCases) { Text($0.label).tag($0) }
                 }
                 .labelsHidden()
                 .disabled(model.isStarting || model.isWaiting)
             }
-            if let detail = proactiveDetail {
-                detail
+            // Off, there is nothing to see during the call but the transcript, so that is said before it.
+            if !setup.isProactive {
+                Text("Proactive mode is off. The notes come after the call.")
                     .font(.system(size: 11)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 16).padding(.bottom, 10)
             }
@@ -155,17 +156,6 @@ public struct PreCallView: View {
         .card()
         .tint(Theme.text)
         .disabled(model.isStarting)
-    }
-
-    /// Off, there is nothing to see during the call but the transcript, so that is said before it.
-    private var proactiveDetail: Text? {
-        if !setup.isProactive { return Text("Proactive mode is off. The notes come after the call.") }
-        return setup.provider == .host ? Brand.current.proactiveDetail.map { Text(verbatim: $0) } : nil
-    }
-
-    private var assistantDetail: Text {
-        if setup.provider == .host, let detail = Brand.current.assistantDetail { return Text(verbatim: detail) }
-        return Text("\(setup.provider.label) gets the live transcript.")
     }
 
     private var sourceName: String {

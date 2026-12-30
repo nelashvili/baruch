@@ -71,7 +71,6 @@ struct Screen: Identifiable {
         },
         Screen("1-settings-codex") { settings(edited(CallSetup()) { $0.provider = .codex }, models: Samples.codexModels) },
         Screen("1-settings-model-gone") { settings(CallSetup(), models: ModelOptions(choices: Samples.models.choices, used: "sonnet", gone: "Opus 5.6")) },
-        Screen("1-settings-host-ai") { settings(edited(CallSetup()) { $0.provider = .host }, models: ModelOptions()) },
         Screen("1-before-call-last-used", 340, 720) { pre(PreCall(apps: Samples.apps, automaticApp: .init(id: "chrome", reason: .lastTime), account: Samples.account), CallSetup(userName: "Dana")) },
         Screen("1-before-call-found-narrow", 340, 720) { pre(PreCall(apps: Samples.apps, automaticApp: .init(id: "chrome", reason: .microphone), account: Samples.account), CallSetup(userName: "Dana")) },
         Screen("1-before-call-long-name", 340, 720) { pre(PreCall(apps: [.init(id: "teams", name: "Microsoft Teams (work or school)", icon: nil)], automaticApp: .init(id: "teams", reason: .microphone), account: Samples.account), CallSetup(userName: "Dana")) },

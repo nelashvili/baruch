@@ -47,7 +47,7 @@ struct FileShelfTests {
     private var a: String { folder.path + "/a.txt" }
     private var b: String { folder.path + "/b b.txt" }
 
-    private func make(assistant: HostAssistant? = nil) -> AppModel {
+    private func make(assistant: ScriptedAssistant? = nil) -> AppModel {
         let library = CallLibrary(store: nil) { if let assistant { assistant } else { throw ClaudeError.notInstalled } }
         let model = AppModel(session: CallSession(library: library), library: library)
         model.shelf.pause = .milliseconds(100)
@@ -117,7 +117,7 @@ struct FileShelfTests {
     }
 
     @Test func whatIsWrittenDuringACallIsForTheNext() async throws {
-        let model = make(assistant: HostAssistant { _ in AsyncThrowingStream { $0.yield(#"{"title":"T","summary":"S","decisions":[],"followUps":[],"actionItems":[],"corrections":[]}"#); $0.finish() } })
+        let model = make(assistant: ScriptedAssistant { _ in AsyncThrowingStream { $0.yield(#"{"title":"T","summary":"S","decisions":[],"followUps":[],"actionItems":[],"corrections":[]}"#); $0.finish() } })
         model.typeBackground(a)
         #expect(await eventually { model.session.files.count == 1 })
         model.shelf.check(model.setup.background)  // As at the start, which empties the form.
@@ -148,7 +148,7 @@ struct FileShelfTests {
 
     @Test func filesServeOneCallAndOnlyTheirNamesAreKept() async throws {
         let prompts = Mutex<[String]>([])
-        let model = make(assistant: HostAssistant { request in
+        let model = make(assistant: ScriptedAssistant { request in
             prompts.withLock { $0.append(request.prompt) }
             let text = request.instructions.contains("decide whether looking something up") ? #"{"kind":"files","query":"notice period"}"#
                 : request.prompt.contains("<query>") ? "- It is 60 days [1]"

@@ -177,13 +177,10 @@ public struct AutomaticApp: Equatable, Sendable {
 }
 
 public enum AssistantProvider: String, CaseIterable, Identifiable, Sendable {
-    /// The host's own, only offered when `Brand.current.assistantName` is set.
-    case host
     case claude, codex, agy, copilot
     public var id: Self { self }
     public var label: String {
         switch self {
-        case .host: Brand.current.assistantName ?? Brand.current.name
         case .claude: "Claude Code"
         case .codex: "Codex CLI"
         case .agy: "Antigravity CLI"
@@ -191,13 +188,9 @@ public enum AssistantProvider: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// What the user can pick from. The first is the default.
-    public static var available: [AssistantProvider] { Brand.current.assistantName == nil ? [.claude, .codex, .agy, .copilot] : allCases }
-
-    /// The stored choice, if it is still offered. `useCodex` is how it was stored before there were three.
+    /// The stored choice, if it is still offered, or else Claude Code. `useCodex` is how it was stored before there were three.
     public static func picked(stored: String?, useCodex: Bool) -> AssistantProvider {
-        let choice = stored.flatMap(AssistantProvider.init) ?? (useCodex ? .codex : nil)
-        return choice.flatMap { available.contains($0) ? $0 : nil } ?? available[0]
+        stored.flatMap(AssistantProvider.init) ?? (useCodex ? .codex : .claude)
     }
 }
 
@@ -207,7 +200,7 @@ public struct ModelOptions: Equatable, Sendable {
         public var id: String, name: String
         public init(id: String, name: String) { (self.id, self.name) = (id, name) }
     }
-    /// Empty for a host's AI, whose model is the host's matter: then there is no setting.
+    /// Without any there is no setting.
     public var choices: [Choice]
     /// The one in use: what the user picked, or else the default.
     public var used: String
@@ -221,7 +214,7 @@ public struct ModelOptions: Equatable, Sendable {
 
 /// What the user picks before a call.
 public struct CallSetup: Equatable, Sendable {
-    public var provider = AssistantProvider.available[0]
+    public var provider = AssistantProvider.claude
     /// Nil leaves it to Baruch.
     public var appID: MeetingApp.ID?
     /// Hears the microphone and no app, whatever `appID` is. Baruch never picks this by itself.
@@ -491,8 +484,6 @@ public struct LiveCall: Equatable, Sendable {
     /// Empty hides everything about lookups.
     public var lookupPlaces = LookupPlaces()
     public var looksThingsUp = true, searchesWeb = true
-    /// The AI of this call is the host's own.
-    public var usesHostAssistant = false
     /// What the user gave for this call. They are used also when lookups are off.
     public var files: [AttachedFile] = []
     public var translation = LiveTranslation()

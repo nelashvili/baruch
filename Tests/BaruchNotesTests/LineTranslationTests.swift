@@ -36,7 +36,7 @@ struct LineTranslationTests {
 
     /// Two in a row that hang hold up the lines before macOS takes over.
     @Test func aHangingTranslationIsGivenUpSoon() async throws {
-        let assistant = HostAssistant { request in
+        let assistant = ScriptedAssistant { request in
             #expect(request.timeout == .seconds(5))
             return AsyncThrowingStream { $0.yield("שלום"); $0.finish() }
         }
