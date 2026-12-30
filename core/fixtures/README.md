@@ -43,7 +43,7 @@ One case on each line: `{"call":"wordCount","in":…,"out":…}`. `call` is what
 
 Compare bytes, not strings: in Swift é is equal to e + ◌́.
 
-`lookup-flows.jsonl` has a `script` on each line, whose `steps` are what is said, how much time goes by and what the AI replies, and in `came` what was new after each step: the requests with what is in their prompts, those called off, what happened behind them, and last what is on screen. The scripts called "random" were made up by chance, by what was waiting for an answer. `FLOWS=5000` with `RECORD_FIXTURES=1` makes more of them.
+`lookup-flows.jsonl` has a `script` on each line, whose `steps` are what is said, how much time goes by and what the AI replies, and in `came` what was new after each step: the requests with what is in their prompts, those called off, what happened behind them, and last what is on screen. The scripts called "random" were made up by chance, by what was waiting for an answer. `FLOWS=5000` with `RECORD_FIXTURES=1` makes more of them. They are from before the decisions moved to Blood, but for "found in the accounts, then asked for again twice": the same fact was on two cards then.
 
 The two older files have an object with its own fields on each line, with `null` written out: `question-detector.jsonl` has `text`, `language`, `userName` and the `question` found, `voice-groups.jsonl` has `settings`, `clips` with the `voice` each got, and then all `voices` and what each number stands for now (`current`).
 

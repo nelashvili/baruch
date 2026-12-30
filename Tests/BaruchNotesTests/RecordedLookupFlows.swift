@@ -14,17 +14,21 @@ struct RecordedLookupFlows {
         if ProcessInfo.processInfo.environment["RECORD_FIXTURES"] != nil {
             await #expect(processExitsWith: .success) { @MainActor in try await RecordedLookupFlows.record() }
         }
-        await #expect(processExitsWith: .success) { @MainActor in try await RecordedLookupFlows.check([.blood, .swift, .broken]) }
+        await #expect(processExitsWith: .success) { @MainActor in try await RecordedLookupFlows.check([(.blood, traps: false), (.swift, false), (.broken, false), (.blood, true)]) }
     }
 
-    private static func check(_ modes: [CoreFunction.Mode.Kind]) async throws {
+    /// With `traps` the core traps at every event that comes while a request is under way: a choice, a listing, a search or a run of the side
+    /// agent. All goes on as if it hadn't, and what was found still reaches only what it may, which `LookupRun` checks for each request.
+    private static func check(_ modes: [(kind: CoreFunction.Mode.Kind, traps: Bool)]) async throws {
         let lines = try Data(contentsOf: file).split(separator: UInt8(ascii: "\n")).map { try JSONDecoder().decode(Line.self, from: Data($0)) }
         #expect(lines.count >= 150)
         Recorded.setZone(nil)
         for mode in modes {
-            CoreFunction.mode.set(mode)
+            CoreFunction.mode.set(mode.kind)
+            let failures = CoreFunction.mode.counts.failures
             await inGroups(lines) { line in
                 let run = LookupRun(line.script)
+                run.lookups.trapsCore = mode.traps
                 for (number, (step, came)) in zip(line.script.steps, line.came).enumerated() {
                     let now = await run.perform(step, expecting: came)
                     if now != came {
@@ -34,6 +38,8 @@ struct RecordedLookupFlows {
                 }
                 run.lookups.stop()
             }
+            let failed = CoreFunction.mode.counts.failures - failures
+            #expect(mode.traps || mode.kind == .broken ? failed > 1_000 : failed == 0)
         }
     }
 

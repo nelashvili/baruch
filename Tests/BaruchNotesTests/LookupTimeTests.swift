@@ -42,8 +42,9 @@ struct LookupTimeTests {
         call.cancel()
     }
 
-    @Test(arguments: [(0, 10), (9, 10), (17, 8)]) func theListOfToolsHasTenSecondsAtMost(before: Int, left: Int) async throws {
+    @Test(arguments: [(25, 0, 10), (25, 9, 10), (20, 12, 8)]) func theListOfToolsHasTenSecondsAtMost(limit: Int, before: Int, left: Int) async throws {
         let call = call()
+        call.lookups.limit = .seconds(limit)
         call.lookups.lookUpNow()
         let choice = try await ai.next(.choice)
         #expect(choice.timeout == .seconds(10))
@@ -53,12 +54,13 @@ struct LookupTimeTests {
         #expect(list.timeout == .seconds(left))
         time.advance(by: .seconds(2))
         list.reply()
-        #expect(try await ai.next(.accounts).timeout == .seconds(25 - before - 2))
+        #expect(try await ai.next(.accounts).timeout == .seconds(limit - before - 2))
         call.cancel()
     }
 
-    @Test(arguments: [(3, 25), (60, 15)]) func theListForATopicHasTwentyFiveSecondsAtMost(before: Int, left: Int) async throws {
+    @Test(arguments: [(75, 3, 25), (40, 25, 15)]) func theListForATopicHasTwentyFiveSecondsAtMost(limit: Int, before: Int, left: Int) async throws {
         let call = call()
+        call.lookups.matterLimit = .seconds(limit)
         (call.lookups.matterWords, call.lookups.matterInterval) = (5, 0)
         say(call, "The drawings of the house are nearly finished.")
         let check = try await ai.next(.check)
@@ -69,7 +71,26 @@ struct LookupTimeTests {
         #expect(list.timeout == .seconds(left))
         time.advance(by: .seconds(5))
         list.reply()
-        #expect(try await ai.next(.sideAgent).timeout == .seconds(75 - before - 5))
+        #expect(try await ai.next(.sideAgent).timeout == .seconds(limit - before - 5))
+        call.cancel()
+    }
+
+    /// An assistant ends its requests itself. One that doesn't would keep every later lookup waiting.
+    @Test func aRequestThatNeverEndsIsGivenUp() async throws {
+        let call = call()
+        call.lookups.lookUpNow()
+        let choice = try await ai.next(.choice)
+        time.advance(by: .milliseconds(14_999))
+        #expect(await eventually { time.next == .seconds(15) })
+        #expect(call.lookups.isLooking)
+        time.advance(by: .milliseconds(1))
+        #expect(await eventually { !call.lookups.isBusy })
+        #expect(call.lookups.shown.map(\.state) == [.failed(.timedOut)])
+        // Too late: it changes nothing any more.
+        choice.reply(FakeLookups.decide("accounts", "the price"))
+        call.lookups.lookUpNow()
+        _ = try await ai.next(.choice, 2)
+        #expect(ai.asked(.list).isEmpty)
         call.cancel()
     }
 

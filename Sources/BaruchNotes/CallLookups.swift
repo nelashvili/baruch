@@ -11,14 +11,16 @@ import Observation
 /// accounts, files and past calls, without anyone asking, and comes back with a few facts. Of this call it gets the
 /// topic and who is on it, never what was said, and with that the notes of the last calls. The web is searched after it, in a run
 /// of its own that has nothing from there.
+///
+/// When to ask, for what and where, and what to call off is decided in `LookupFlow` and `TopicFlow`, which run in Blood. Here is what they
+/// can't do: the requests and what they are sent, what came back, and what is on screen. Nothing that was found goes to either of them.
 @MainActor @Observable
 public final class CallLookups {
     /// By themselves, in one call. The user can always ask for more.
-    public static let maximum = 12
-    /// Topics that are looked into in one call: a backstop, since a call is seldom about more. It counts topics, not runs. The one
-    /// more try of a topic that went wrong, or the web or the CV wanted for it later, doesn't count: each comes at most once for a
-    /// topic, and without it what was paid for would stay half done. One that isn't important is never looked into, so it doesn't count.
-    public static let maximumTopics = 3
+    public nonisolated static let maximum = 12
+    /// Topics that are looked into in one call: a backstop, since a call is seldom about more. One that isn't important is never looked into,
+    /// so it doesn't count.
+    public nonisolated static let maximumTopics = 3
     /// About one topic, from the accounts, and what the web may add to them. It has places of its own, or it would be searched for nothing.
     static let maximumFacts = 4, maximumWebFacts = 2
 
@@ -44,21 +46,23 @@ public final class CallLookups {
         didSet {
             guard !isLettingGo else { return }
             let gone = Set(oldValue.files.map(\.id)).subtracting(files.files.map(\.id))
-            if !gone.isEmpty {
-                if run?.kind == .files || kinds.isEmpty { cancelRun() }
-                // Not only from now on: a file added by mistake should leave nothing behind.
-                func left(_ lookups: [Lookup]) -> [Lookup] {
-                    lookups.compactMap { lookup in
-                        guard lookup.kind == .files, lookup.state == .found else { return lookup }
-                        var lookup = lookup
-                        lookup.facts.removeAll { $0.file.map(gone.contains) ?? false }
-                        return lookup.facts.isEmpty ? nil : lookup
-                    }
-                }
-                (shown, done) = (left(shown), left(done))
+            tell(.files(hasAny: !files.isEmpty, lostAny: !gone.isEmpty))
+            guard !gone.isEmpty else { return }
+            // Not only from now on: a file added by mistake should leave nothing behind.
+            func isGone(_ fact: Lookup.Fact) -> Bool { fact.file.map(gone.contains) ?? false }
+            shown = shown.compactMap { lookup in
+                guard lookup.kind == .files, lookup.state == .found else { return lookup }
+                var lookup = lookup
+                lookup.facts.removeAll(where: isGone)
+                return lookup.facts.isEmpty ? nil : lookup
             }
-            // What wasn't found may be in the new one.
-            done.removeAll { $0.kind == .files && $0.state != .found }
+            for (request, found) in brought where found.facts.contains(where: isGone) {
+                brought[request]?.facts.removeAll(where: isGone)
+                if brought[request]?.facts.isEmpty == true {
+                    brought[request] = nil
+                    tell(.factsGone(request: request))
+                }
+            }
         }
     }
     @ObservationIgnored private var isLettingGo = false
@@ -98,23 +102,9 @@ public final class CallLookups {
     public var allowed: Set<LookupKind> {
         get { choice }
         set {
-            let old = choice
             choice = newValue.intersection(assistant.lookups)
-            guard !choice.isSuperset(of: old) else { return }
-            // One that is still choosing goes on, and can only choose what is left.
-            if let run, !(run.kind.map(kinds.contains) ?? !kinds.isEmpty) { cancelRun() }
-            if !choice.contains(.accounts) {
-                callOffMatter()
-            } else if !choice.contains(.web), var topic = currentMatter, !topic.web.isEmpty {
-                callOffMatter()
-                // What the accounts had is on screen. Only the web is left, and it waits until it is allowed again.
-                guard topic.card == nil else { return }
-                failedMatters.removeAll { $0 == topic }
-                topic.web = ""
-                if let index = matters.lastIndex(where: { Lookup.isSame($0.query, topic.query) }) { matters[index].web = "" }
-                currentMatter = topic
-                follow { [weak self] in await self?.lookInto(topic, isRetry: false) }
-            }
+            tell(.allowed(accounts: choice.contains(.accounts), web: choice.contains(.web)))
+            tell(about: .allowed(accounts: choice.contains(.accounts), web: choice.contains(.web)))
         }
     }
     private var choice: Set<LookupKind>
@@ -123,10 +113,9 @@ public final class CallLookups {
     /// called off in the middle comes back at a later check: it is still what the call is about.
     @ObservationIgnored var isQuiet = false {
         didSet {
-            guard isQuiet, !oldValue else { return }
-            if !isLooking { cancelRun() }
-            (waiting, cued, unread) = (nil, nil, [])
-            callOffMatter()
+            guard isQuiet != oldValue else { return }
+            tell(.quiet(isQuiet))
+            tell(about: .quiet(isQuiet))
         }
     }
 
@@ -140,20 +129,33 @@ public final class CallLookups {
 
     @ObservationIgnored private let assistant: PausingAssistant
     @ObservationIgnored private let questions: QuestionFinder
-    @ObservationIgnored private var run: (id: UUID, task: Task<Void, Never>, kind: LookupKind?)?
+    /// What is decided, and what it is decided from.
+    @ObservationIgnored private var flow = LookupFlow()
+    @ObservationIgnored private var topics = TopicFlow()
+    @ObservationIgnored private var timer: Timer?
+    @ObservationIgnored private var topicTimer: Timer?
+    private struct Timer { var at: Int, task: Task<Void, Never> }
+    /// Those on their way. Whatever comes for one that isn't here any more is dropped.
+    @ObservationIgnored private var requests: [Request: Task<Void, Never>] = [:]
+    private enum Request: Hashable { case lookup(Int), topic(Int) }
+    /// The tools that each listing found, for the one run it was made for.
+    @ObservationIgnored private var tools: [Request: ClaudeCLI.LookUp] = [:]
+    /// What each request found, and the card it is on.
+    @ObservationIgnored private var brought: [Int: (card: Lookup.ID, facts: [Lookup.Fact])] = [:]
+    @ObservationIgnored private var broughtAbout: [Int: [Lookup.Fact]] = [:]
+    /// The card of each topic.
+    @ObservationIgnored private var cards: [Int: Lookup.ID] = [:]
+    /// The one under way, what it was asked with, and since when.
+    @ObservationIgnored private var current = Lookup(isRequested: false)
+    @ObservationIgnored private var asking: Conversation?
+    @ObservationIgnored private var began = 0
+
     /// Talk about a file isn't always a question, so it counts as a reason to look, but not on every line.
-    @ObservationIgnored private var lastTouch: Duration?
     @ObservationIgnored var touchInterval: TimeInterval = 20
-    /// When a line that came during a lookup was heard. Only the latest counts.
-    @ObservationIgnored private var waiting: Duration?
-    /// The first line that called for a lookup since the last decision.
-    @ObservationIgnored private var cued: TranscriptLine.ID?
-    /// The last line there was when something was found. What was said until then has been dealt with. What came to nothing or
-    /// was called off hasn't: the user may never have seen that it was tried, and ask for just that.
-    @ObservationIgnored private var dealtWith: TranscriptLine.ID?
-    @ObservationIgnored private var done: [Lookup] = []
-    @ObservationIgnored private(set) var automaticCount = 0
-    @ObservationIgnored private var isOver = false
+    /// Lines by the number that the core knows them by.
+    @ObservationIgnored private var numbers: [TranscriptLine.ID: Int] = [:]
+    /// Said since the last check of what the call is about that worked.
+    @ObservationIgnored private var unread: [Int: TranscriptLine] = [:]
 
     /// How much new talk it takes to ask again what the call is about, and how long at least.
     @ObservationIgnored var matterWords = 30
@@ -161,412 +163,343 @@ public final class CallLookups {
     /// It answers no question, so it may take its time to read.
     @ObservationIgnored var matterLimit = Duration.seconds(75)
     @ObservationIgnored var earlierCalls: @MainActor () -> [EarlierCall] = { [] }
-    @ObservationIgnored private var matterRun: (id: UUID, task: Task<Void, Never>)?
-    /// Said since the last check that worked, and what that one made of everything before.
-    @ObservationIgnored private var unread: [TranscriptLine] = []
-    @ObservationIgnored private var callSoFar = ""
-    /// About eight minutes of talk, for when checks failed or waited for a long lookup.
-    private static let unreadLength = 6_000
-    @ObservationIgnored private var lastMatterCheck: Duration?
-    /// Looked into already. Not in `done`: a question about one of them is still worth its own lookup.
-    @ObservationIgnored private var matters: [MatterDecision.Topic] = []
-    /// Those that went wrong or were called off. Each gets one more try, at a later check that has nothing new.
-    @ObservationIgnored private var failedMatters: [MatterDecision.Topic] = []
-    /// The one being looked into.
-    @ObservationIgnored private var currentMatter: MatterDecision.Topic?
+    /// For tests: makes the core trap while a request is under way.
+    @ObservationIgnored var trapsCore = false
 
     init(assistant: PausingAssistant, allowed: Set<LookupKind>, questions: QuestionFinder) {
         self.assistant = assistant
         self.questions = questions
         choice = allowed.intersection(assistant.lookups)
+        (flow.accounts, flow.web) = (choice.contains(.accounts), choice.contains(.web))
+        (topics.accounts, topics.web) = (flow.accounts, flow.web)
     }
 
     /// For each finished line, whoever said it. One that comes late calls for no lookup of its own, but still tells what the call is about.
     func heard(_ line: TranscriptLine, language: NotesLanguage, userName: String, isLate: Bool = false) {
-        guard !isQuiet else { return }
-        followMatter(after: line)
-        guard !isLate, !isOver, !kinds.isEmpty, automaticCount < Self.maximum, !isPaused() else { return }
-        if !LookupCue.isIn(line.text, language: language, userName: userName, questions: questions) {
-            guard lastTouch.map({ (clock.now() - $0).seconds >= touchInterval }) ?? true, files.isTouched(by: line.text) else { return }
-            lastTouch = clock.now()
+        guard !isQuiet, !flow.isOver else { return }
+        let number = number(of: line.id)
+        unread[number] = line
+        tell(about: .heard(line: number, length: line.text.count, words: line.wordCount))
+        var reason: LookupFlow.Reason?
+        if !isLate, !kinds.isEmpty {
+            if LookupCue.isIn(line.text, language: language, userName: userName, questions: questions) { reason = .words } else if files.isTouched(by: line.text) { reason = .file }
         }
-        trace?(.cue(line.text))
-        waiting = clock.now()
-        cued = cued ?? line.id
-        startWaiting()
+        tell(.heard(line: number, reason: reason, isLate: isLate), line: line)
     }
 
     /// Looks up whatever was just said and shows what came of it. It takes the place of one that runs by itself.
-    public func lookUpNow() {
-        guard !isOver, !kinds.isEmpty, !isLooking else { return }
-        cancelRun()
-        (waiting, cued) = (nil, nil)
-        start(isRequested: true)
-    }
+    public func lookUpNow() { tell(.ask) }
 
     /// Ends everything, for good. What was found stays.
     public func stop() {
-        isOver = true
-        cancelRun()
-        callOffMatter()
+        tell(.stop)
+        tell(about: .stop)
     }
 
     /// For tests: as if these had been looked up and found, for the talk so far.
     func remember(_ lookups: [(kind: LookupKind, query: String)]) {
-        if !lookups.isEmpty { dealtWith = conversation()?.recent.last?.id }
-        done += lookups.map { found in
-            var lookup = Lookup(isRequested: false)
-            (lookup.kind, lookup.query, lookup.state) = (found.kind, found.query, .found)
-            return lookup
+        if !lookups.isEmpty { flow.dealtWith = conversation()?.recent.last.map { number(of: $0.id) } }
+        for found in lookups {
+            flow.tried.append(.init(kind: found.kind, query: found.query, facts: .init(request: flow.nextID, from: .accounts)))
+            flow.nextID += 1
         }
     }
-    var isBusy: Bool { run != nil }
+    var automaticCount: Int { flow.count }
+    var isBusy: Bool { flow.run != nil }
+    /// For tests.
+    var isFollowing: Bool { topics.run != nil }
+
+    private func number(of line: TranscriptLine.ID) -> Int {
+        if let number = numbers[line] { return number }
+        numbers[line] = numbers.count + 1
+        return numbers.count
+    }
+
+    // MARK: Asking
+
     /// Whether the small model that decides about lookups is left alone for now.
     private func isPaused(aboutCall: Bool = false) -> Bool {
         assistant.isPaused(AssistantRequest(instructions: "", prompt: "", isSmall: true, isAboutCall: aboutCall, job: aboutCall ? .topicCheck : .lookupChoice))
     }
-    /// For tests.
-    var isFollowing: Bool { matterRun != nil }
 
-    private func cancelRun() {
-        run?.task.cancel()
-        run = nil
-        shown.removeAll { $0.state == .looking }
-    }
+    private var now: Int { clock.now().inMilliseconds }
 
-    private func startWaiting() {
-        guard run == nil, !isOver, let heard = waiting else { return }
-        waiting = nil
-        // The talk has moved on.
-        if clock.now() - heard < .seconds(20) { start(isRequested: false) } else { cued = nil }
-    }
-
-    private func start(isRequested: Bool) {
-        let id = UUID(), lookup = Lookup(isRequested: isRequested)
-        if isRequested { shown.append(lookup) }
-        let task = Task {
-            if !isRequested { try? await clock.sleep(settling) }
-            guard !Task.isCancelled else { return }
-            await perform(lookup)
-            guard run?.id == id else { return }
-            run = nil
-            startWaiting()
+    /// Sends a request. What comes of it goes to `then` or `failed`, unless it was called off meanwhile.
+    private func send<Reply: Sendable>(_ request: Request, _ work: @escaping @MainActor () async throws -> Reply, then: @escaping @MainActor (Reply) -> Void,
+                                       failed: @escaping @MainActor (LookupFlow.Problem, ClaudeError) -> Void) {
+        requests[request] = Task {
+            let result: Result<Reply, any Error>
+            do { result = .success(try await work()) } catch { result = .failure(error) }
+            guard requests.removeValue(forKey: request) != nil else { return }
+            switch result {
+            case .success(let reply): then(reply)
+            case .failure(let error):
+                let known = error as? ClaudeError ?? .failed(error.localizedDescription)
+                failed(error is AssistantPaused ? .paused : known == .timedOut ? .timedOut : .other, known)
+            }
         }
-        run = (id, task, nil)
     }
 
-    // MARK: What the call is about
-
-    private func callOffMatter() {
-        matterRun?.task.cancel()
-        matterRun = nil
-        if let currentMatter { failedMatters.append(currentMatter) }
-        currentMatter = nil
+    private func run(_ request: AssistantRequest) async throws -> AssistantReply {
+        let reply = try await assistant.run(request)
+        onUsage(reply.usage)
+        return reply
     }
 
-    private func follow(_ work: @escaping @MainActor () async -> Void) {
-        let id = UUID()
-        matterRun = (id, Task {
-            await work()
-            guard matterRun?.id == id else { return }
-            (matterRun, currentMatter) = (nil, nil)
+    private func callOff(_ request: Request) {
+        requests.removeValue(forKey: request)?.cancel()
+        tools[request] = nil
+    }
+
+    private func wake(_ timer: Timer?, at time: Int?, _ work: @escaping @MainActor () -> Void) -> Timer? {
+        if let timer, timer.at == time { return timer }
+        timer?.task.cancel()
+        guard let time else { return nil }
+        return Timer(at: time, task: Task { [clock] in
+            try? await clock.sleep(.milliseconds(time) - clock.now())
+            if !Task.isCancelled { work() }
         })
-    }
-
-    private func followMatter(after line: TranscriptLine) {
-        guard !isOver, allowed.contains(.accounts) else { return unread = [] }
-        unread.append(line)
-        var length = unread.reduce(0) { $0 + $1.text.count }
-        while length > Self.unreadLength, unread.count > 1 { length -= unread.removeFirst().text.count }
-        // With no new topic left to look into, a check can only bring more of an earlier one, so it needn't be asked as often.
-        let interval = matters.count < Self.maximumTopics ? matterInterval : 4 * matterInterval
-        guard matterRun == nil, lastMatterCheck.map({ (clock.now() - $0).seconds >= interval }) ?? true,
-              unread.reduce(0, { $0 + $1.wordCount }) >= matterWords, !isPaused(aboutCall: true) else { return }
-        lastMatterCheck = clock.now()
-        follow { [weak self] in await self?.checkMatter() }
-    }
-
-    /// Asks what the call is about, and looks into it if that is new.
-    private func checkMatter() async {
-        let began = clock.now()
-        guard let conversation = conversation(), let last = unread.last?.id else { return }
-        let decision: MatterDecision
-        do {
-            let reply = try await assistant.run(AssistantRequest(
-                instructions: Prompts.matterInstructions(searchesWeb: allowed.contains(.web), microphoneOnly: conversation.microphoneOnly),
-                prompt: Prompts.matterPrompt(conversation, soFar: callSoFar, new: unread, earlier: matters.map(\.remembered)), timeout: .seconds(25), isSmall: true, isAboutCall: true, job: .topicCheck))
-            onUsage(reply.usage)
-            try Task.checkCancellation()
-            guard let json = JSONFinder.object(in: reply.text) else { return }
-            decision = try JSONDecoder().decode(MatterDecision.self, from: json)
-        } catch { return }  // The same lines come again with the next check.
-        callSoFar = decision.summary
-        if let index = unread.firstIndex(where: { $0.id == last }) { unread.removeFirst(index + 1) }
-        // It may have been turned off since the question was sent.
-        func allowedPart(_ topic: MatterDecision.Topic?) -> MatterDecision.Topic? {
-            var topic = topic
-            if !allowed.contains(.web) { topic?.web = "" }
-            return topic
-        }
-        func tell(_ topic: MatterDecision.Topic?) {
-            trace?(.matter(topic?.query, importance: topic?.importance, why: topic?.why ?? decision.why, web: topic?.web ?? "", wantsCV: topic?.wantsCV ?? false,
-                           summary: decision.summary, seconds: (clock.now() - began).seconds))
-        }
-        var topic = allowedPart(decision.topic)?.unseen(after: matters)
-        // One that only lacks the web waits for it.
-        let retry = failedMatters.firstIndex { $0.card == nil || allowed.contains(.web) }
-        // Not among `matters`, so it may be raised again once the talk turns to it.
-        if let new = topic, new.importance == .passing || isOverLimit(new) {
-            tell(new)
-            if new.importance != .passing { trace?(.dropped(query: new.query)) }
-            if retry == nil { return }
-            topic = nil
-        }
-        let isRetry = topic == nil && retry != nil
-        var failed: MatterDecision.Topic?
-        if let index = isRetry ? retry : failedMatters.firstIndex(where: { Lookup.isSame($0.query, topic?.query ?? "") }) { failed = failedMatters.remove(at: index) }
-        if let failed {
-            // More is wanted of one that went wrong: one run brings both.
-            var whole = topic ?? failed
-            if whole.web.isEmpty { whole.web = failed.web }
-            whole.wantsCV = whole.wantsCV || failed.wantsCV
-            topic = allowedPart(whole)
-        }
-        tell(topic)
-        guard let topic else { return }
-        if let index = matters.lastIndex(where: { Lookup.isSame($0.query, topic.query) }) {
-            // Without the web this time, it may still be searched for when that is on again.
-            if !topic.web.isEmpty || failed?.web.isEmpty == false { matters[index].web = topic.web }
-            matters[index].wantsCV = matters[index].wantsCV || topic.wantsCV
-        } else {
-            matters.append(topic)
-        }
-        await lookInto(topic, isRetry: isRetry, since: began)
-    }
-
-    private func isOverLimit(_ topic: MatterDecision.Topic) -> Bool {
-        matters.count >= Self.maximumTopics && !matters.contains { Lookup.isSame($0.query, topic.query) }
-    }
-
-    /// Nobody asked for it, so whatever goes wrong stays unseen.
-    private func lookInto(_ topic: MatterDecision.Topic, isRetry: Bool, since start: Duration? = nil) async {
-        let began = start ?? clock.now(), end = began + matterLimit
-        func seconds() -> Double { (clock.now() - began).seconds }
-        guard !Task.isCancelled, let conversation = conversation() else { return }
-        currentMatter = topic
-        var lookup = Lookup(isRequested: false)
-        (lookup.kind, lookup.query, lookup.isAboutCall) = (.accounts, topic.query, true)
-        if topic.card != nil { return await searchWeb(topic, isRetry: isRetry, since: began) }
-        do {
-            guard !assistant.isPaused(AssistantRequest(instructions: "", prompt: "", tools: .sideAgent(.init(), searchesWeb: false), job: .topic)) else { throw AssistantPaused() }
-            // Listed anew each time, as for the other lookups. On a busy Mac that alone can take ten seconds.
-            let tools = try await assistant.lookUpTools(timeout: min(.seconds(25), try left(until: end)))
-            try Task.checkCancellation()
-            let earlier = Array(earlierCalls().prefix(EarlierCall.most))
-            // Hours of talk, so not on the main thread.
-            let transcripts = await Task.detached { EarlierCallFiles(earlier) }.value
-            defer { transcripts.remove() }
-            try Task.checkCancellation()
-            let found = try await assistant.run(AssistantRequest(
-                instructions: Prompts.sideAgentInstructions(conversation.language),
-                prompt: Prompts.sideAgentPrompt(topic, now: Date(), userName: conversation.userName, participants: conversation.participants,
-                                                pastCalls: zip(earlier, transcripts.paths).map { $0.described(at: $1) },
-                                                // What is in the user's files stays out of the accounts.
-                                                shown: [conversation.briefing].filter { !$0.isEmpty } + shown.filter { $0.kind != .files }.flatMap(\.facts).suffix(12).map(\.text)),
-                timeout: try left(until: end), tools: .sideAgent(tools, searchesWeb: false), job: .topic))
-            onUsage(found.usage)
-            try Task.checkCancellation()
-            lookup.facts = fresh(Lookup.facts(in: found.text, most: Self.maximumFacts), most: Self.maximumFacts, briefing: conversation.briefing)
-            lookup.state = lookup.facts.isEmpty ? .nothing : .found
-            trace?(.ended(lookup, seconds: seconds(), found))
-            // Before the web is searched, which can take as long again.
-            show(lookup)
-            // All that the web run gets from this one is yes or no, so nothing read in the accounts can leave in a query.
-            guard !topic.web.isEmpty, MatterDecision.isRightForWeb(found.text) else { return }
-            var rest = topic
-            rest.card = lookup.id
-            await searchWeb(rest, isRetry: isRetry, since: began)
-        } catch {
-            guard !Task.isCancelled else { return }
-            if error is AssistantPaused { return failedMatters.append(topic) }  // It wasn't tried.
-            if !isRetry { failedMatters.append(topic) }
-            lookup.state = .failed(error as? ClaudeError ?? .failed(error.localizedDescription))
-            ended[lookup.id] = lookup
-            trace?(.ended(lookup, seconds: seconds(), nil))
-        }
-    }
-
-    /// Adds what the web has to the card of a topic whose accounts were looked through. One that fails is tried once more, without them.
-    private func searchWeb(_ topic: MatterDecision.Topic, isRetry: Bool, since began: Duration) async {
-        guard !Task.isCancelled, let conversation = conversation(), let id = topic.card else { return }
-        currentMatter = topic
-        func seconds() -> Double { (clock.now() - began).seconds }
-        do {
-            guard allowed.contains(.web) else { throw AssistantPaused() }
-            let reply = try await assistant.run(AssistantRequest(
-                instructions: Prompts.webInstructions(conversation.language), prompt: Prompts.webPrompt(topic.web),
-                timeout: try left(until: began + matterLimit), tools: .web, job: .topic))
-            onUsage(reply.usage)
-            try Task.checkCancellation()
-            // The card may have lost facts to a question since, or be gone.
-            let card = shown.first { $0.id == id }
-            guard var lookup = card ?? ended[id] else { return }
-            if card == nil { lookup.facts = [] }
-            let found = fresh(Lookup.facts(in: reply.text), most: Self.maximumWebFacts, briefing: conversation.briefing)
-            var added = lookup
-            (added.facts, added.state) = (found, found.isEmpty ? .nothing : .found)
-            trace?(.ended(added, seconds: seconds(), reply))
-            guard !found.isEmpty else { return }
-            lookup.facts += found
-            lookup.state = .found
-            show(lookup)
-        } catch {
-            guard !Task.isCancelled else { return }
-            if error is AssistantPaused { return failedMatters.append(topic) }  // It wasn't tried.
-            if !isRetry { failedMatters.append(topic) }
-            guard var lookup = ended[id] else { return }
-            (lookup.facts, lookup.state) = ([], .failed(error as? ClaudeError ?? .failed(error.localizedDescription)))
-            trace?(.ended(lookup, seconds: seconds(), nil))
-        }
-    }
-
-    /// Those that aren't on screen or in the briefing. A question may have brought some of them up in the meantime.
-    private func fresh(_ facts: [Lookup.Fact], most: Int, briefing: String) -> [Lookup.Fact] {
-        let known = shown.flatMap(\.facts) + Lookup.facts(in: briefing, most: .max)
-        var fresh: [Lookup.Fact] = []
-        for fact in facts where fresh.count < most && !(known + fresh).contains(where: { fact.isCovered(by: $0) }) { fresh.append(fact) }
-        return fresh
     }
 
     // MARK: One lookup
 
-    private func perform(_ start: Lookup) async {
-        var lookup = start
-        let began = clock.now(), end = began + limit
-        func seconds() -> Double { (clock.now() - began).seconds }
-        do {
-            guard var conversation = conversation() else { return }
-            conversation.newCount = newCount(in: conversation.recent, isRequested: lookup.isRequested)
-            cued = nil
-            let decision = try await decide(from: conversation, isRequested: lookup.isRequested, before: end)
-            try Task.checkCancellation()
-            // It can only pick from what is allowed; this makes sure.
-            let kind = decision.kind.flatMap { kinds.contains($0) ? $0 : nil }
-            trace?(.decided(kind, query: decision.query, seconds: seconds()))
-            guard let kind else {
-                lookup.state = .nothing
-                return show(lookup)
-            }
-            (lookup.kind, lookup.query) = (kind, decision.query)
-            if let earlier = done.last(where: { $0.kind == kind && Lookup.isSame($0.query, lookup.query) }) {
-                if earlier.state == .found { dealtWith = conversation.recent.last?.id }
-                // Asked for again, a fact comes back at once, and what wasn't found is worth another try.
-                if !lookup.isRequested { trace?(.dropped(query: lookup.query)); return }
-                if earlier.state == .found {
-                    shown.removeAll { $0.id == earlier.id }
-                    (lookup.facts, lookup.state) = (earlier.facts, .found)
-                    return show(lookup)
-                }
-            }
-            if !lookup.isRequested {
-                guard automaticCount < Self.maximum else { return }
-                automaticCount += 1
-            }
-            run?.kind = kind
-            let excerpts = kind == .files ? files.excerpts(for: decision.query, length: CallFiles.lookupLength, fills: true) : []
-            let reply = try await fetch(kind, decision.query, excerpts, in: conversation, isByHand: lookup.isRequested, before: end)
-            onUsage(reply.usage)
-            try Task.checkCancellation()
-            lookup.facts = kind == .files ? Lookup.facts(in: reply.text, from: excerpts) : Lookup.facts(in: reply.text)
-            lookup.state = lookup.facts.isEmpty ? .nothing : .found
-            if lookup.state == .found { dealtWith = conversation.recent.last?.id }
-            trace?(.ended(lookup, seconds: seconds(), reply))
-        } catch {
-            if error is AssistantPaused {
-                if !lookup.isRequested, lookup.kind != nil { automaticCount -= 1 }  // Nothing was sent.
-                return
-            }
-            guard !Task.isCancelled else { return }
-            // Choosing where to look failed. That counts too, or it could fail all call long. Finding nothing to look up doesn't.
-            if !lookup.isRequested, lookup.kind == nil { automaticCount += 1 }
-            lookup.state = .failed(error as? ClaudeError ?? .failed(error.localizedDescription))
-            trace?(.ended(lookup, seconds: seconds(), nil))
+    /// `line`, `error` and `reply` are what the event is about, for what is shown or told of it.
+    private func tell(_ event: LookupFlow.Event, line: TranscriptLine? = nil, error: ClaudeError = .timedOut, reply: AssistantReply? = nil) {
+        let settings = LookupFlow.Settings(settling: settling.inMilliseconds, limit: limit.inMilliseconds, touchInterval: Int(touchInterval * 1000))
+        let now = now
+        let areAccountsPaused = assistant.isPaused(AssistantRequest(instructions: "", prompt: "", tools: .accounts(.init()), job: .lookup))
+        let (actions, wakeAt) = flow.step(event, settings, now: .init(at: now, isChoicePaused: isPaused(), areAccountsPaused: areAccountsPaused), traps: trapsCore)
+        timer = wake(timer, at: wakeAt) { [weak self] in
+            self?.timer = nil
+            self?.tell(.tick)
         }
-        // Also one that failed: trying it again each time the topic comes back would use up the limit.
-        if lookup.kind != nil { done.append(lookup) }
-        show(lookup)
+        for action in actions { perform(action, now, line, error, reply) }
+    }
+
+    private func perform(_ action: LookupFlow.Action, _ now: Int, _ line: TranscriptLine?, _ error: ClaudeError, _ reply: AssistantReply?) {
+        // Not from now on: a request of ten seconds says more about the AI than one of a little less.
+        func left(_ by: Int) -> Duration { .milliseconds(by - now) }
+        var seconds: Double { Double(now - began) / 1000 }
+        switch action {
+        case .noticed: if let line { trace?(.cue(line.text)) }
+        case .began(_, let isByHand):
+            current = Lookup(isRequested: isByHand)
+            if isByHand { shown.append(current) }
+        case .choose(let request, let earlier, let cued, let dealtWith, let isByHand, let by):
+            began = now
+            choose(request, earlier, cued, dealtWith, isByHand: isByHand, left(by))
+        case .decided(let kind, let query): trace?(.decided(kind, query: query, seconds: seconds))
+        case .dropped(let query): trace?(.dropped(query: query))
+        case .listTools(let request, let by):
+            // Listed anew each time. A tool that appeared since the last time could be allowed by the user's own settings.
+            send(.lookup(request)) { [assistant] in try await assistant.lookUpTools(timeout: left(by)) } then: { [weak self] in
+                self?.tools[.lookup(request)] = $0
+                self?.tell(.listed(request: request))
+            } failed: { [weak self] in self?.tell(.failed(request: request, $0), error: $1) }
+        case .searchFiles(let request, let query, let isByHand, let by):
+            let excerpts = files.excerpts(for: query, length: CallFiles.lookupLength, fills: true)
+            search(request, { AssistantRequest(instructions: Prompts.filesInstructions($0.language), prompt: Prompts.filesPrompt(query, excerpts),
+                                               timeout: left(by), job: .lookup, isByHand: isByHand) }) { Lookup.facts(in: $0, from: excerpts) }
+        case .searchAccounts(let request, let query, let list, let isByHand, let by):
+            guard let tools = tools.removeValue(forKey: .lookup(list)) else { return }
+            search(request, { AssistantRequest(instructions: Prompts.accountsInstructions($0.language),
+                                               prompt: Prompts.accountsPrompt(query, now: Date(), userName: $0.userName, participants: $0.participants),
+                                               timeout: left(by), tools: .accounts(tools), job: .lookup, isByHand: isByHand) }) { Lookup.facts(in: $0) }
+        case .searchWeb(let request, let query, let isByHand, let by):
+            search(request, { AssistantRequest(instructions: Prompts.webInstructions($0.language), prompt: Prompts.webPrompt(query),
+                                               timeout: left(by), tools: .web, job: .lookup, isByHand: isByHand) }) { Lookup.facts(in: $0) }
+        case .cancel(let request): callOff(.lookup(request))
+        case .withdraw: shown.removeAll { $0.id == current.id }
+        case .ended(_, let kind, let query, let outcome):
+            (current.kind, current.query) = (kind, query)
+            switch outcome {
+            case .found(let found):
+                (current.facts, current.state) = (brought[found.request]?.facts ?? [], .found)
+                brought[found.request]?.card = current.id
+            case .nothing: current.state = .nothing
+            case .failed: current.state = .failed(error)
+            }
+            if kind != nil || current.state != .nothing { trace?(.ended(current, seconds: seconds, reply)) }
+            show(current)
+        case .showAgain(_, let kind, let query, let found):
+            let earlier = brought[found.request]
+            shown.removeAll { $0.id == earlier?.card }
+            (current.kind, current.query, current.facts, current.state) = (kind, query, earlier?.facts ?? [], .found)
+            brought[found.request]?.card = current.id
+            show(current)
+        }
+    }
+
+    private func choose(_ request: Int, _ earlier: [String], _ cued: Int?, _ dealtWith: Int?, isByHand: Bool, _ timeout: Duration) {
+        var conversation = conversation()
+        if let recent = conversation?.recent {
+            // Told apart here, because a small model asked about "the end" of the talk takes the last question along with the new one.
+            conversation?.newCount = LookupFlow.newCount(recent.map { number(of: $0.id) }, cued: cued, dealtWith: dealtWith, isByHand: isByHand)
+        }
+        asking = conversation
+        let kinds = kinds, lastLine = conversation?.recent.last.map { number(of: $0.id) }
+        // What was found and what is in the files stay out: words from either must not end up in a web search.
+        let overview = files.overview(talk: conversation?.justSaid.map(\.text) ?? [])
+        send(.lookup(request)) { [weak self] in
+            guard let self, let conversation else { throw AssistantPaused() }
+            let reply = try await run(AssistantRequest(
+                instructions: Prompts.lookupInstructions(kinds, microphoneOnly: conversation.microphoneOnly),
+                prompt: Prompts.lookupPrompt(conversation, files: overview, earlier: earlier, isRequested: isByHand),
+                timeout: timeout, isSmall: true, job: .lookupChoice, isByHand: isByHand))
+            // Asked for in words: Claude Code's own way to return JSON took a second turn, 7.7 seconds in place of 1.6.
+            guard let json = JSONFinder.object(in: reply.text), let decision = try? JSONDecoder().decode(LookupDecision.self, from: json) else {
+                throw ClaudeError.wrongFormat
+            }
+            return decision
+        } then: { [weak self] in
+            self?.tell(.chosen(request: request, kind: $0.kind, query: $0.query, lastLine: lastLine))
+        } failed: { [weak self] in self?.tell(.failed(request: request, $0), error: $1) }
+    }
+
+    private func search(_ request: Int, _ make: (Conversation) -> AssistantRequest, facts: @escaping (String) -> [Lookup.Fact]) {
+        let wanted = asking.map(make)
+        send(.lookup(request)) { [weak self] in
+            guard let self, let wanted else { throw AssistantPaused() }
+            return try await run(wanted)
+        } then: { [weak self] reply in
+            guard let self else { return }
+            let found = facts(reply.text)
+            if !found.isEmpty { brought[request] = (current.id, found) }
+            tell(.found(request: request, hasFacts: !found.isEmpty), reply: reply)
+        } failed: { [weak self] in self?.tell(.failed(request: request, $0), error: $1) }
     }
 
     /// One that nobody asked for shows only if it found something.
     private func show(_ lookup: Lookup) {
         if lookup.state != .looking { ended[lookup.id] = lookup }
-        // What answers a question belongs on its own card, so it leaves the one about the call.
-        if lookup.state == .found, !lookup.isAboutCall {
-            shown = shown.compactMap { card in
-                guard card.isAboutCall else { return card }
-                var card = card
-                card.facts.removeAll { fact in lookup.facts.contains { fact.isCovered(by: $0) } }
-                return card.facts.isEmpty ? nil : card
-            }
-        }
+        if lookup.state == .found, !lookup.isAboutCall { shown = LookupCards.withoutAnswered(shown, by: lookup.facts) }
         if let index = shown.firstIndex(where: { $0.id == lookup.id }) { shown[index] = lookup }
         // The last one is on screen, and what the user is waiting for stays there.
         else if lookup.state == .found { shown.insert(lookup, at: shown.firstIndex { $0.state == .looking } ?? shown.endIndex) }
     }
 
-    /// From the line that called for a lookup, or the last few when the user asks, but never what led to an earlier lookup.
-    /// Told apart here, because a small model asked about "the end" of the talk takes the last question along with the new one.
-    private func newCount(in lines: [TranscriptLine], isRequested: Bool) -> Int {
-        func count(from id: TranscriptLine.ID?) -> Int? { lines.lastIndex { $0.id == id }.map { lines.count - $0 } }
-        let said = isRequested ? 3 : min(count(from: cued) ?? 3, 6)
-        // Nothing new since: the user asks about the same lines again.
-        guard let new = count(from: dealtWith).map({ $0 - 1 }), new > 0 else { return min(said, lines.count) }
-        return min(said, new, lines.count)
-    }
+    // MARK: What the call is about
 
-    private func decide(from conversation: Conversation, isRequested: Bool, before end: Duration) async throws -> LookupDecision {
-        let kinds = kinds
-        let reply = try await assistant.run(AssistantRequest(
-            instructions: Prompts.lookupInstructions(kinds, microphoneOnly: conversation.microphoneOnly),
-            // What was found and what is in the files stay out: words from either must not end up in a web search.
-            prompt: Prompts.lookupPrompt(conversation, files: files.overview(talk: conversation.justSaid.map(\.text)),
-                                         // Asked for again, it should come back, not be left out.
-                                         earlier: isRequested ? [] : done.map(\.query), isRequested: isRequested),
-            timeout: min(.seconds(10), try left(until: end)), isSmall: true, job: .lookupChoice, isByHand: isRequested))
-        onUsage(reply.usage)
-        // Asked for in words: Claude Code's own way to return JSON took a second turn, 7.7 seconds in place of 1.6.
-        guard let json = JSONFinder.object(in: reply.text), let decision = try? JSONDecoder().decode(LookupDecision.self, from: json) else {
-            throw ClaudeError.wrongFormat
+    private func tell(about event: TopicFlow.Event, why: String = "", error: ClaudeError = .timedOut, reply: AssistantReply? = nil) {
+        let settings = TopicFlow.Settings(words: matterWords, interval: Int(matterInterval * 1000), limit: matterLimit.inMilliseconds)
+        let now = now
+        let areAccountsPaused = assistant.isPaused(AssistantRequest(instructions: "", prompt: "", tools: .sideAgent(.init(), searchesWeb: false), job: .topic))
+        let (actions, wakeAt) = topics.step(event, settings, now: .init(at: now, isCheckPaused: isPaused(aboutCall: true), areAccountsPaused: areAccountsPaused), traps: trapsCore)
+        topicTimer = wake(topicTimer, at: wakeAt) { [weak self] in
+            self?.topicTimer = nil
+            self?.tell(about: .tick)
         }
-        return decision
+        for action in actions { perform(action, now, why, error, reply) }
+        if unread.count > topics.unread.count {
+            let kept = Set(topics.unread.map(\.line))
+            unread = unread.filter { kept.contains($0.key) }
+        }
     }
 
-    private func fetch(_ kind: LookupKind, _ query: String, _ excerpts: [CallFiles.Excerpt], in conversation: Conversation,
-                       isByHand: Bool, before end: Duration) async throws -> AssistantReply {
-        switch kind {
-        case .files:
-            return try await assistant.run(AssistantRequest(
-                instructions: Prompts.filesInstructions(conversation.language), prompt: Prompts.filesPrompt(query, excerpts),
-                timeout: try left(until: end), job: .lookup, isByHand: isByHand))
-        case .accounts:
-            guard !assistant.isPaused(AssistantRequest(instructions: "", prompt: "", tools: .accounts(.init()), job: .lookup, isByHand: isByHand)) else { throw AssistantPaused() }
-            // Listed anew each time. A tool that appeared since the last time could be allowed by the user's own settings.
-            let tools = try await assistant.lookUpTools(timeout: min(.seconds(10), try left(until: end)))
+    private func perform(_ action: TopicFlow.Action, _ now: Int, _ why: String, _ error: ClaudeError, _ reply: AssistantReply?) {
+        func seconds(_ began: Int) -> Double { Double(now - began) / 1000 }
+        switch action {
+        case .check(let request, let soFar, let lines, let earlier, let by):
+            check(request, soFar, lines.compactMap { unread[$0] }, earlier, .milliseconds(by - now))
+        case .raised(let topic, let began):
+            trace?(.matter(topic?.query, importance: topic?.importance, why: topic?.why ?? why, web: topic?.web ?? "", wantsCV: topic?.wantsCV ?? false,
+                           summary: topics.soFar, seconds: seconds(began)))
+        case .dropped(let query): trace?(.dropped(query: query))
+        case .listTools(let request, let by):
+            send(.topic(request)) { [assistant] in try await assistant.lookUpTools(timeout: .milliseconds(by - now)) } then: { [weak self] in
+                self?.tools[.topic(request)] = $0
+                self?.tell(about: .listed(request: request))
+            } failed: { [weak self] in self?.tell(about: .failed(request: request, $0), error: $1) }
+        case .readAccounts(let request, let topic, let list, let by):
+            guard let tools = tools.removeValue(forKey: .topic(list)) else { return }
+            readAccounts(request, topic, tools, by)
+        case .searchWeb(let request, let query, let by):
+            let conversation = conversation()
+            send(.topic(request)) { [weak self] in
+                guard let self, let conversation else { throw AssistantPaused() }
+                return try await run(AssistantRequest(instructions: Prompts.webInstructions(conversation.language), prompt: Prompts.webPrompt(query),
+                                                      timeout: .milliseconds(by - now), tools: .web, job: .topic))
+            } then: { [weak self] reply in
+                guard let self else { return }
+                broughtAbout[request] = fresh(Lookup.facts(in: reply.text), most: Self.maximumWebFacts, briefing: conversation?.briefing ?? "")
+                tell(about: .searched(request: request, hasFacts: broughtAbout[request]?.isEmpty == false), reply: reply)
+            } failed: { [weak self] in self?.tell(about: .failed(request: request, $0), error: $1) }
+        case .cancel(let request): callOff(.topic(request))
+        case .ended(let card, let query, let found, let began):
+            var lookup = aboutCall(query)
+            (cards[card], lookup.facts) = (lookup.id, found.flatMap { broughtAbout.removeValue(forKey: $0.request) } ?? [])
+            lookup.state = found == nil ? .nothing : .found
+            trace?(.ended(lookup, seconds: seconds(began), reply))
+            show(lookup)
+        case .added(let card, let found, let began):
+            // The card may have lost facts to a question since, or be gone.
+            guard let id = cards[card], var lookup = shown.first(where: { $0.id == id }) ?? ended[id] else { return }
+            if !shown.contains(where: { $0.id == id }) { lookup.facts = [] }
+            let facts = found.flatMap { broughtAbout.removeValue(forKey: $0.request) } ?? []
+            var added = lookup
+            (added.facts, added.state) = (facts, found == nil ? .nothing : .found)
+            trace?(.ended(added, seconds: seconds(began), reply))
+            guard found != nil else { return }
+            lookup.facts += facts
+            lookup.state = .found
+            show(lookup)
+        case .wentWrong(let card, let query, _, let isWeb, let began):
+            // Nobody asked for it, so it stays unseen. What the accounts had stays as it was.
+            guard var lookup = isWeb ? cards[card].flatMap({ ended[$0] }) : aboutCall(query) else { return }
+            (lookup.facts, lookup.state) = ([], .failed(error))
+            if !isWeb { ended[lookup.id] = lookup }
+            trace?(.ended(lookup, seconds: seconds(began), nil))
+        }
+    }
+
+    private func aboutCall(_ query: String) -> Lookup {
+        var lookup = Lookup(isRequested: false)
+        (lookup.kind, lookup.query, lookup.isAboutCall) = (.accounts, query, true)
+        return lookup
+    }
+
+    private func check(_ request: Int, _ soFar: String, _ new: [TranscriptLine], _ earlier: [String], _ timeout: Duration) {
+        let conversation = conversation(), searchesWeb = allowed.contains(.web)
+        send(.topic(request)) { [weak self] in
+            guard let self, let conversation else { throw AssistantPaused() }
+            let reply = try await run(AssistantRequest(
+                instructions: Prompts.matterInstructions(searchesWeb: searchesWeb, microphoneOnly: conversation.microphoneOnly),
+                prompt: Prompts.matterPrompt(conversation, soFar: soFar, new: new, earlier: earlier), timeout: timeout, isSmall: true, isAboutCall: true, job: .topicCheck))
+            guard let json = JSONFinder.object(in: reply.text) else { throw ClaudeError.wrongFormat }
+            return try JSONDecoder().decode(MatterDecision.self, from: json)
+        } then: { [weak self] in
+            self?.tell(about: .checked(request: request, summary: $0.summary, $0.topic), why: $0.why)
+        } failed: { [weak self] in self?.tell(about: .failed(request: request, $0), error: $1) }
+    }
+
+    private func readAccounts(_ request: Int, _ topic: MatterDecision.Topic, _ tools: ClaudeCLI.LookUp, _ by: Int) {
+        let conversation = conversation()
+        send(.topic(request)) { [weak self] in
+            guard let self, let conversation else { throw AssistantPaused() }
+            let earlier = Array(earlierCalls().prefix(EarlierCall.most))
+            // Hours of talk, so not on the main thread.
+            let transcripts = await Task.detached { EarlierCallFiles(earlier) }.value
+            defer { transcripts.remove() }
             try Task.checkCancellation()
-            return try await assistant.run(AssistantRequest(
-                instructions: Prompts.accountsInstructions(conversation.language),
-                prompt: Prompts.accountsPrompt(query, now: Date(), userName: conversation.userName, participants: conversation.participants),
-                timeout: try left(until: end), tools: .accounts(tools), job: .lookup, isByHand: isByHand))
-        case .web:
-            return try await assistant.run(AssistantRequest(
-                instructions: Prompts.webInstructions(conversation.language), prompt: Prompts.webPrompt(query),
-                timeout: try left(until: end), tools: .web, job: .lookup, isByHand: isByHand))
-        }
+            let left = Duration.milliseconds(by) - clock.now()
+            guard left > .zero else { throw ClaudeError.timedOut }
+            return try await run(AssistantRequest(
+                instructions: Prompts.sideAgentInstructions(conversation.language),
+                prompt: Prompts.sideAgentPrompt(topic, now: Date(), userName: conversation.userName, participants: conversation.participants,
+                                                pastCalls: zip(earlier, transcripts.paths).map { $0.described(at: $1) },
+                                                // What is in the user's files stays out of the accounts.
+                                                shown: [conversation.briefing].filter { !$0.isEmpty } + shown.filter { $0.kind != .files }.flatMap(\.facts).suffix(12).map(\.text)),
+                timeout: left, tools: .sideAgent(tools, searchesWeb: false), job: .topic))
+        } then: { [weak self] reply in
+            guard let self else { return }
+            broughtAbout[request] = fresh(Lookup.facts(in: reply.text, most: Self.maximumFacts), most: Self.maximumFacts, briefing: conversation?.briefing ?? "")
+            // All that the web run gets from this one is yes or no, so nothing read in the accounts can leave in a query.
+            tell(about: .read(request: request, hasFacts: broughtAbout[request]?.isEmpty == false, isRightForWeb: MatterDecision.isRightForWeb(reply.text)), reply: reply)
+        } failed: { [weak self] in self?.tell(about: .failed(request: request, $0), error: $1) }
     }
 
-    private func left(until end: Duration) throws -> Duration {
-        let left = end - clock.now()
-        guard left > .zero else { throw ClaudeError.timedOut }
-        return left
+    /// Those that aren't on screen or in the briefing.
+    private func fresh(_ facts: [Lookup.Fact], most: Int, briefing: String) -> [Lookup.Fact] {
+        LookupCards.fresh(facts, known: shown.flatMap(\.facts) + Lookup.facts(in: briefing, most: .max), most: most)
     }
 }

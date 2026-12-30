@@ -15,73 +15,50 @@ pub struct Private {
     priv from: Source
 }
 
-/// `key` is the host's name for what it keeps.
+/// `key` is the request that brought it, by which the host keeps it.
 pub fn Private.new(key: u64, from: Source) -> Private { Private { key, from } }
 pub fn Private.key(p: Private) -> u64 { p.key }
 pub fn Private.from(p: Private) -> Source { p.from }
 
-/// The tools that a listing found, and whether that was without the lock. The host keeps the list.
+/// The tools that one listing found, by its request. The host keeps the list itself, for one run and no longer.
 @derive(Copy, Eq, Show, bind.Pack)
-pub struct ToolList {
-    priv key: u64
-    priv is_lifted: bool
-}
+pub struct ToolList { priv request: u64 }
 
-pub fn ToolList.new(key: u64, is_lifted: bool) -> ToolList { ToolList { key, is_lifted } }
-pub fn ToolList.key(t: ToolList) -> u64 { t.key }
-pub fn ToolList.is_lifted(t: ToolList) -> bool { t.is_lifted }
+pub fn ToolList.of(request: u64) -> ToolList { ToolList { request } }
 
-/// What the choice wrote to look for. It saw the talk and what the user wrote, and neither the briefing nor anything that was looked up.
+/// What a small model without tools wrote to look for. It saw the talk and what the user wrote, and neither the briefing nor anything that
+/// was looked up. Empty for nothing.
 @derive(Eq, Show, bind.Pack)
 pub struct Query { priv text: str }
 
-/// Only for the reply of the choice.
+/// Only for the reply of such a model.
 pub fn Query.chosen(text: str) -> Query { Query { text: text.clone() } }
 pub fn Query.text(q: Query) -> str { q.text.clone() }
+pub fn Query.is_empty(q: Query) -> bool { q.text.len() == 0 }
 
 /// All that a web search gets.
 @derive(Eq, Show, bind.Pack)
 pub struct WebQuery { priv text: str }
 
-pub fn Query.for_web(q: Query) -> WebQuery { WebQuery { text: q.text.clone() } }
-pub fn WebQuery.text(q: WebQuery) -> str { q.text.clone() }
-
-priv const SMALL: [str; 16] = ["the", "a", "an", "of", "for", "in", "on", "at", "is", "are", "was", "were", "what", "של", "את", "מה"]
-
-/// Whether two ask for the same thing: the same words but for small ones. The port of `Lookup.isSame`.
-pub fn Query.is_same(a: Query, b: Query) -> bool {
-    // One folder for both, or its stand-ins would differ.
-    let folder = baruch_core.text.Folder.new()
-    let first = words(mut folder, a.text)
-    let second = words(mut folder, b.text)
-    if first.is_empty() { return false }
-    for word in first { if !second.contains(word) { return false } }
-    for word in second { if !first.contains(word) { return false } }
-    true
+/// The only way to one. None if there is nothing to look for, or it has what a search never needs.
+pub fn Query.for_web(q: Query) -> Option<WebQuery> {
+    if q.is_empty() || baruch_core.replies.is_private(q.text) { return .None }
+    .Some(WebQuery { text: q.text.clone() })
 }
 
-priv fn words(mut folder: baruch_core.text.Folder, text: str) -> Vec<Vec<u8>> {
-    let folded: Vec<u8> = []
-    folder.fold(text, mut folded)
-    let all: Vec<Vec<u8>> = []
-    let word: Vec<u8> = []
-    let at = 0u64
-    while at < folded.len() {
-        let (c, size) = baruch_core.text.decode(folded, at)
-        if folder.kind(c).word && c != '_' {
-            for i in at..at + size { word.push(folded[i]) }
-        } else {
-            keep(mut all, word)
-            word.clear()
-        }
-        at += size
-    }
-    keep(mut all, word)
-    all
+/// What was looked up about the call, for the next checks, which must not ask for it again. They write web queries too, so it is made of
+/// queries only.
+pub fn Query.remembered(q: Query, web: Query) -> Query {
+    if web.is_empty() { return q.clone() }
+    Query { text: "${q.text} (looked up on the web: ${web.text})" }
 }
 
-priv fn keep(mut all: Vec<Vec<u8>>, word: Vec<u8>) {
-    if word.is_empty() { return }
-    for small in SMALL { if std.bytes.of_str(small) == word { return } }
-    all.push(word.clone())
-}
+/// The call so far in the words of the model that follows what it is about, which sees only the talk. The next check gets it.
+@derive(Eq, Show, bind.Pack)
+pub struct Summary { priv text: str }
+
+/// Only for the reply of that model.
+pub fn Summary.written(text: str) -> Summary { Summary { text: text.clone() } }
+
+/// Whether two ask for the same thing: the same words but for small ones.
+pub fn Query.is_same(a: Query, b: Query) -> bool { baruch_core.replies.is_same_query(a.text, b.text) }

@@ -40,6 +40,8 @@ What was checked, for each: the code and the tests as they were on 29 December 2
 
 ## CallLookups
 
+When to ask, for what and where is decided in `lookups.blood`, what the call is about in `topics.blood` and which fact is on which card in `cards.blood`. `LookupFlow` and `TopicFlow` have the same in Swift, which answers when the core fails. The state is with the Swift side and goes to the core with each event, so a trap loses nothing. `CallLookups` keeps the texts, writes the prompts, and sends the requests. What they bring never goes to the two flows, only which request had something, and for the web whether the name is right.
+
 **In:** each finished line, what the talk was (`conversation`, the last 4,000), where it may look (`allowed`, and `files`), earlier calls, `lookUpNow`. **Out:** `shown`, `ended`, the usage, and for tests a trace.
 
 **One lookup.** A line with a cue, or one that touches on a file (at most every 20 s), waits 1 s. Then a small model without tools decides where to look and for what (at most 10 s), and one run looks there. All of it has 25 s, the accounts' list of tools at most 10 s of that. One at a time; of the lines that come meanwhile the latest counts, unless it is 20 s old. At most 12 by themselves in a call, 3 facts each. What was looked up already isn't again, except by hand.
@@ -56,10 +58,12 @@ What was checked, for each: the code and the tests as they were on 29 December 2
 - A query that looks private (`isPrivate`) is not sent to the web.
 - What was turned off meanwhile is not used, also when the reply is already on its way.
 - A fact from a file goes when the file goes. What was found stays after `stop`.
+- A request that doesn't end is given up 5 s after its time. An assistant ends its own, which also tells whether to leave the AI alone. What comes later is dropped.
+- Asked for once more, a fact comes back in place of the card it was on.
 - One held back by a pause doesn't count and isn't a failure. A failed choice does count, or it could fail all call long.
 - The transcripts of earlier calls are files only while the run that reads them goes on, also after a crash or quitting. A call deleted meanwhile isn't used.
 
-**Tests:** `LookupTests`, `LookupTimeTests` (with the time in the test's hands), `LookupLockTests`, `MatterTests`, `CallFileTests`, `SlowCallTests`. For the first three rules: `theWebGetsOnlyTheQueryAndTheAccountsOnlyWhatItTakesToFindIt`, `aNameTheAccountsDontConfirmIsNotSearchedFor`, `theTextOfAFileNeverReachesTheOtherRuns`, `whatIsInAFileStaysOutOfTheSideAgent`, `whatWasFoundStaysOutOfTheNextCheck`, `briefingStaysOutOfLookupAndMatterPrompts`.
+**Tests:** `RecordedLookupFlows` (whole calls, step by step, also with a core that traps at each reply, and for each request what it may know), `FlowsInBothLanguages`, `lookups_tests.blood`, `topics_tests.blood`, `LookupTests`, `LookupTimeTests` (with the time in the test's hands), `LookupLockTests`, `MatterTests`, `CallFileTests`, `SlowCallTests`. For the first three rules: `theWebGetsOnlyTheQueryAndTheAccountsOnlyWhatItTakesToFindIt`, `aNameTheAccountsDontConfirmIsNotSearchedFor`, `theTextOfAFileNeverReachesTheOtherRuns`, `whatIsInAFileStaysOutOfTheSideAgent`, `whatWasFoundStaysOutOfTheNextCheck`, `briefingStaysOutOfLookupAndMatterPrompts`.
 
 **Gaps**
 - One test that puts a different secret in each source (briefing, accounts, file, earlier call, web) and goes through every request of a whole call, to see which reached which. Today each path has its own test, so a new path would have none. **Write this one first.**

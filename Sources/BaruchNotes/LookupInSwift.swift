@@ -32,6 +32,12 @@ enum LookupInSwift {
         }
     }
 
+    static func fresh(_ facts: [Lookup.Fact], known: [Lookup.Fact], most: Int) -> [Lookup.Fact] {
+        var fresh: [Lookup.Fact] = []
+        for fact in facts where fresh.count < most && !(known + fresh).contains(where: { isCovered(fact, by: $0) }) { fresh.append(fact) }
+        return fresh
+    }
+
     static func isSame(_ a: String, _ b: String) -> Bool {
         func words(_ text: String) -> Set<String> { Set(text.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)) }
         let small: Set = ["the", "a", "an", "of", "for", "in", "on", "at", "is", "are", "was", "were", "what", "של", "את", "מה"]

@@ -134,6 +134,12 @@ extension CoreFunction {
     public static let isPrivate = CoreFunction("lookups", baruch_is_private)
     public static let unseen = CoreFunction("lookups", baruch_unseen)
     public static let isRightForWeb = CoreFunction("lookups", baruch_is_right_for_web)
+    // exports_lookups.blood.
+    public static let lookupsStep = CoreFunction("lookups", baruch_lookups_step)
+    public static let lookupsNewCount = CoreFunction("lookups", baruch_lookups_new_count)
+    public static let topicsStep = CoreFunction("lookups", baruch_topics_step)
+    public static let freshFacts = CoreFunction("lookups", baruch_cards_fresh)
+    public static let factsLeft = CoreFunction("lookups", baruch_cards_left)
 }
 
 // Models, limits and pauses: exports_requests.blood.

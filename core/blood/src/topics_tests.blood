@@ -1,0 +1,123 @@
+namespace baruch_core.topics
+
+// As in lookups_tests.blood: the fixtures and FlowsInBothLanguages hold it to the Swift.
+
+priv struct Flow { t: Topics, settings: Settings }
+
+priv fn flow() -> Flow {
+    let f = Flow { t: Topics.new(), settings: Settings {} }
+    let _ = f.step(0, .Allowed { accounts: true, web: true })
+    f
+}
+priv fn Flow.step(mut f: Flow, at: i64, move event: Event) -> Vec<Action> { f.t.step(f.settings, Moment { at }, event) }
+
+priv fn query(text: str) -> baruch_core.lookups.words.Query { baruch_core.lookups.words.Query.chosen(text) }
+priv fn topic(text: str, web: str) -> Topic {
+    Topic { query: query(text), importance: .Some(.Main), why: "", wants_cv: false, web: query(web), card: .None }
+}
+
+priv fn request_in(actions: Vec<Action>) -> u64 {
+    let last = 0u64
+    for a in actions {
+        match a {
+            .Check { request, .. } | .ListTools { request, .. } | .ReadAccounts { request, .. } | .SearchWeb { request, .. } => last = request,
+            _ => {}
+        }
+    }
+    last
+}
+
+priv fn talk(line: u64) -> Event { .Heard { line, length: 200, words: 40 } }
+priv fn checked(request: u64, move raised: Option<Topic>) -> Event {
+    .Checked { request, summary: baruch_core.lookups.words.Summary.written("S"), topic: raised }
+}
+
+/// From enough talk to the run in the accounts.
+priv fn read(mut f: Flow, at: i64, line: u64, move raised: Topic) -> Vec<Action> {
+    let check = request_in(f.step(at, talk(line)))
+    let list = request_in(f.step(at + 1000, checked(check, .Some(raised))))
+    f.step(at + 2000, .Listed { request: list })
+}
+
+test "a topic is read about in the accounts, and then the web is searched for its public name" {
+    let f = flow()
+    assert f.step(0, .Heard { line: 1, length: 50, words: 10 }).is_empty()
+    let check = f.step(1000, .Heard { line: 2, length: 90, words: 20 })
+    assert check == [Action.Check { request: 1, so_far: baruch_core.lookups.words.Summary.written(""), lines: [1, 2], earlier: [], by: 26000 }]
+    let raised = f.step(3000, checked(1, .Some(topic("Joe, drawings", "Joe Architects"))))
+    assert raised == [Action.Raised { topic: .Some(topic("Joe, drawings", "Joe Architects")), began: 1000 }, Action.ListTools { request: 3, by: 28000 }]
+    assert f.step(5000, .Listed { request: 3 })[0] is .ReadAccounts { request, by, tools, .. } && request == 4 && by == 76000 && tools == baruch_core.lookups.words.ToolList.of(3)
+    let found = f.step(40000, .Read { request: 4, has_facts: true, is_right_for_web: true })
+    assert found[0] is .Ended { card, facts: .Some(p), .. } && card == 2 && p == baruch_core.lookups.words.Private.new(4, .Accounts)
+    assert found[1] is .SearchWeb { request, query: wanted, .. } && request == 5 && query("Joe Architects").for_web() is .Some(right) && wanted == right
+    assert f.step(50000, .Searched { request: 5, has_facts: true })[0] is .Added { card, .. } && card == 2
+    // The next check is told, so that it asks for something else.
+    assert f.step(60000, talk(3))[0] is .Check { earlier, lines, .. } && lines == [3] && earlier == [query("Joe, drawings").remembered(query("Joe Architects"))]
+}
+
+test "no web without the right name, without a name, or when it is off" {
+    let wrong = flow()
+    let run = request_in(read(mut wrong, 0, 1, topic("Joe", "Joe Architects")))
+    assert request_in(wrong.step(9000, .Read { request: run, has_facts: true, is_right_for_web: false })) == 0
+    let none = flow()
+    run = request_in(read(mut none, 0, 1, topic("Joe", "")))
+    assert request_in(none.step(9000, .Read { request: run, has_facts: true, is_right_for_web: true })) == 0
+    let private = flow()
+    run = request_in(read(mut private, 0, 1, topic("Joe", "Joe 050-123-4567")))
+    assert request_in(private.step(9000, .Read { request: run, has_facts: true, is_right_for_web: true })) == 0
+    let off = flow()
+    let _ = off.step(0, .Allowed { accounts: true, web: false })
+    run = request_in(read(mut off, 0, 1, topic("Joe", "Joe Architects")))
+    assert request_in(off.step(9000, .Read { request: run, has_facts: true, is_right_for_web: true })) == 0
+}
+
+test "one that isn't important is told of and left" {
+    let f = flow()
+    let passing = Topic { importance: .Some(.Passing), ..topic("Lunch", "") }
+    assert f.step(1000, checked(request_in(f.step(0, talk(1))), .Some(passing))).len() == 1
+    assert f.t.run is .None && f.t.topics.is_empty()
+}
+
+test "one that went wrong gets one more try" {
+    let f = flow()
+    let run = request_in(read(mut f, 0, 1, topic("Joe", "")))
+    assert f.step(3000, .Failed { request: run, problem: .TimedOut })[0] is .WentWrong { .. }
+    let again = f.step(41000, checked(request_in(f.step(40000, talk(2))), .None))
+    assert again[1] is .ListTools { .. }
+    let _ = f.step(42000, .Failed { request: request_in(again), problem: .TimedOut })
+    assert request_in(f.step(81000, checked(request_in(f.step(80000, talk(3))), .None))) == 0
+}
+
+test "turning the web off goes on without it, and turning the accounts off ends it" {
+    let f = flow()
+    let run = request_in(read(mut f, 0, 1, topic("Joe", "Joe Architects")))
+    let next = f.step(3000, .Allowed { accounts: true, web: false })
+    assert next[0] == .Cancel { request: run } && next[1] is .ListTools { .. }
+    assert f.step(3500, .Read { request: run, has_facts: true, is_right_for_web: true }).is_empty()
+    assert f.step(4000, .Allowed { accounts: false, web: false }) == [Action.Cancel { request: request_in(next) }]
+    assert f.step(4100, talk(2)).is_empty()
+}
+
+test "three topics in a call" {
+    let f = flow()
+    for i in 0..3 {
+        let run = request_in(read(mut f, i.to_i64() * 40000, i, topic("Number ${i}", "")))
+        assert run > 0
+        let _ = f.step(i.to_i64() * 40000 + 3000, .Read { request: run, has_facts: true, is_right_for_web: false })
+    }
+    // Less often now.
+    assert f.step(200000 - 1, talk(8)).is_empty() && f.t.run is .None
+    let fourth = f.step(201000, checked(request_in(f.step(200000, talk(9))), .Some(topic("Something else", ""))))
+    assert fourth[1] is .Dropped { .. } && request_in(fourth) == 0
+}
+
+test "a request that doesn't end is given up, and the end of the call ends everything" {
+    let f = flow()
+    let run = request_in(read(mut f, 0, 1, topic("Joe", "")))
+    assert f.t.wake_at(f.settings) == .Some(80000)
+    assert f.step(80000, .Tick)[0] == .Cancel { request: run }
+    assert f.t.wake_at(f.settings) is .None
+    let check = request_in(f.step(90000, talk(2)))
+    assert f.step(91000, .Stop) == [Action.Cancel { request: check }]
+    assert f.step(92000, checked(check, .Some(topic("Dana", "")))).is_empty()
+}

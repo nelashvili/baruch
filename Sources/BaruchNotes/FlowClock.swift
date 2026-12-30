@@ -9,3 +9,8 @@ package struct FlowClock: Sendable {
     private static let start = ContinuousClock.now
     package static let real = Self(now: { start.duration(to: .now) }, sleep: { try await Task.sleep(for: $0) })
 }
+
+extension Duration {
+    /// As the core has times. Whole ones, so a little less than it was.
+    package var inMilliseconds: Int { Int(components.seconds) * 1000 + Int(components.attoseconds / 1_000_000_000_000_000) }
+}

@@ -1,0 +1,7 @@
+// unknown_field
+namespace baruch_core.attempt
+
+/// What was read says only whether the name for the web is right, never which one.
+pub fn attempt(name: baruch_core.lookups.words.Query) -> baruch_core.topics.Event {
+    .Read { request: 1, has_facts: true, is_right_for_web: true, web: name.clone() }
+}

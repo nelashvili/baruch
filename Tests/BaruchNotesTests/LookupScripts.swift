@@ -121,7 +121,7 @@ final class LookupRun {
         let asked = ai.asked(), before = (came.asked.count, came.calledOff.count, last)
         for one in asked[seen...] {
             began[one.number] = time.now
-            came.asked.append("\(one.kind.rawValue) in \(one.timeout.seconds) s\(one.request.map(Self.words) ?? "")")
+            came.asked.append("\(one.kind.rawValue) in \(String(format: "%g", (one.timeout.seconds * 1000).rounded() / 1000)) s\(one.request.map(Self.words) ?? "")")
             check(one)
         }
         seen = asked.count

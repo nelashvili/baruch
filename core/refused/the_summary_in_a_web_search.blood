@@ -1,0 +1,4 @@
+// type_mismatch
+namespace baruch_core.attempt
+
+pub fn attempt(summary: baruch_core.lookups.words.Summary) -> baruch_core.topics.Action { .SearchWeb { request: 1, query: summary.clone(), by: 0 } }

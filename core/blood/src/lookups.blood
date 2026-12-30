@@ -1,12 +1,11 @@
 namespace baruch_core.lookups
 
-// One lookup for something that was said, from the line that calls for it to what came of it: the port of what `CallLookups.perform` and
-// what leads to it decide. Events and the time go in, and what to ask, cancel or show comes out. The requests, their prompts and the cards
-// stay with the host, and so does what the call is about (`checkMatter`).
+// One lookup for something that was said, from the line that calls for it to what came of it: what `CallLookups` decides. Events and the time
+// go in, and what to ask, cancel or show comes out. The host sends the requests, writes their prompts and keeps what they bring, and it keeps
+// the state too: each step gets it whole and gives it back, so a trap loses nothing. What the call is about is in topics.blood.
 //
-// `lists_early` lists the account tools while the choice is still being made. It is off, as today: listing starts Claude Code with the
-// user's own settings, which connects to every connector and server they have, and runs their own hooks at the start of a session. Today
-// that happens only once the choice has picked the accounts. Early, it would for every line that calls for a choice.
+// The tools of the user's accounts are listed only once the choice has picked the accounts. Doing it during the choice would save time, but it
+// would start every connector and hook they have for each line that calls for a choice.
 
 @derive(Copy, Eq, Show, bind.Pack)
 pub enum Kind { Files, Accounts, Web }
@@ -16,18 +15,18 @@ pub enum Problem {
     /// It wasn't sent, because the AI is left alone (`AssistantPaused`). It doesn't count as tried.
     Paused
     TimedOut
-    /// Any other, by the host's own number.
-    Other { code: i64 }
+    /// Any other. The host knows which.
+    Other
 }
 
 /// Why a line calls for a lookup.
 @derive(Copy, Eq, Show, bind.Pack)
 pub enum Reason { Words, File }
 
+/// Times are in milliseconds, here and everywhere.
 @derive(Copy, Eq, Show, bind.Pack)
 pub struct Settings {
-    pub lists_early: bool = false
-    /// All in milliseconds. A question often goes on in the next line.
+    /// A question often goes on in the next line.
     pub settling: i64 = 1000
     /// For the whole, from the choice on.
     pub limit: i64 = 25000
@@ -39,59 +38,67 @@ pub struct Settings {
     pub touch_interval: i64 = 20000
     /// By themselves, in one call.
     pub most: u64 = 12
+    /// A request ends itself when its time is over, which also tells whether the AI has to be left alone. One that doesn't is given up this
+    /// much later, so that it holds up nothing.
+    pub grace: i64 = 5000
+}
+
+/// `at` is from any clock that doesn't go back. The rest is what is left alone right now, for what nobody asked for.
+@derive(Copy, Eq, Show, bind.Pack)
+pub struct Moment {
+    pub at: i64
+    pub is_choice_paused: bool = false
+    pub are_accounts_paused: bool = false
 }
 
 @derive(Eq, Show, bind.Pack)
 pub enum Event {
-    /// A line that calls for a lookup, in time. `line` is the host's number for it.
-    Heard { line: u64, reason: Reason }
+    /// A finished line, by the host's number for it, and why it may call for a lookup. One that comes late never does.
+    Heard { line: u64, reason: Option<Reason>, is_late: bool }
     /// The user asks for one.
     Ask
     /// The choice, with the last line it saw. No kind if there is nothing to look up.
-    Chosen { request: u64, kind: Option<Kind>, query: baruch_core.lookups.words.Query, last_line: u64 }
-    /// `tools` is the host's number for the list.
-    Listed { request: u64, tools: u64 }
-    /// What a search brought, or none.
-    Found { request: u64, facts: Option<u64> }
+    Chosen { request: u64, kind: Option<Kind>, query: baruch_core.lookups.words.Query, last_line: Option<u64> }
+    Listed { request: u64 }
+    Found { request: u64, has_facts: bool }
     Failed { request: u64, problem: Problem }
     /// Where it may look besides the files: within what the user allows and the AI can do.
     Allowed { accounts: bool, web: bool }
     /// The files for this call changed. `lost_any` if one was taken away.
     Files { has_any: bool, lost_any: bool }
-    /// All that these facts had was in a file that was taken away.
-    FactsGone { facts: u64 }
+    /// All that this request had found was in a file that was taken away.
+    FactsGone { request: u64 }
     /// Nothing by itself.
     Quiet { is_on: bool }
-    /// Whether the user has lifted the lock.
-    Lock { is_lifted: bool }
-    /// What is left alone for now.
-    Paused { choice: bool, accounts: bool }
     Tick
     /// The call is over. For good.
     Stop
 }
 
-/// `by` is when the request has to be done. The flow gives up then too, so a request that never ends holds up nothing.
+/// `by` is when the request has to be done.
 @derive(Eq, Show, bind.Pack)
 pub enum Action {
-    /// A choice is about to be asked for: have a program ready. `ready.Event.Need`.
-    GetChoiceReady
-    /// None will be for now. `ready.Event.Forget`.
-    LetChoiceGo
-    /// Ask the small model. It gets the talk from the line in `cued`, but not up to the one in `dealt_with`: see `new_count`.
+    /// A line called for one. Only to be told.
+    Noticed { line: u64 }
+    /// A choice will be asked for: at once if the user asked, and then it also shows from now on, or else when the talk has settled.
+    Began { lookup: u64, is_by_hand: bool }
+    /// Ask the small model. `cued` is the line that called for it, and what led to `dealt_with` is done: see `new_count`.
     Choose { request: u64, earlier: Vec<baruch_core.lookups.words.Query>, cued: Option<u64>, dealt_with: Option<u64>, is_by_hand: bool, by: i64 }
+    /// What came of it. Only to be told.
+    Decided { kind: Option<Kind>, query: baruch_core.lookups.words.Query }
+    /// It was looked up before. Only to be told.
+    Dropped { query: baruch_core.lookups.words.Query }
     ListTools { request: u64, by: i64 }
     SearchFiles { request: u64, query: baruch_core.lookups.words.Query, is_by_hand: bool, by: i64 }
     SearchAccounts { request: u64, query: baruch_core.lookups.words.Query, tools: baruch_core.lookups.words.ToolList, is_by_hand: bool, by: i64 }
     SearchWeb { request: u64, query: baruch_core.lookups.words.WebQuery, is_by_hand: bool, by: i64 }
     /// Its reply isn't waited for any more.
     Cancel { request: u64 }
-    /// The user asked, so it shows from the start.
-    Looking { lookup: u64 }
+    /// It is called off, and leaves the screen.
     Withdraw { lookup: u64 }
-    Ended { lookup: u64, is_by_hand: bool, kind: Option<Kind>, query: Option<baruch_core.lookups.words.Query>, result: Outcome }
+    Ended { lookup: u64, kind: Option<Kind>, query: baruch_core.lookups.words.Query, result: Outcome }
     /// Asked for again: these facts come back at once, in place of the card they are on.
-    ShowAgain { lookup: u64, facts: baruch_core.lookups.words.Private }
+    ShowAgain { lookup: u64, kind: Kind, query: baruch_core.lookups.words.Query, facts: baruch_core.lookups.words.Private }
 }
 
 @derive(Copy, Eq, Show, bind.Pack)
@@ -101,124 +108,102 @@ pub enum Outcome {
     Failed { problem: Problem }
 }
 
-@derive(bind.Pack)
+@derive(Eq, Show, bind.Pack)
 priv struct Run {
     lookup: u64
     is_by_hand: bool
     /// Of the whole, once the choice was asked for.
     end: i64
     stage: Stage
-    listing: Listing
 }
 
-@derive(bind.Pack)
+@derive(Eq, Show, bind.Pack)
 priv enum Stage {
     Settling { until: i64 }
+    /// `by` is when it has to be done.
     Choosing { request: u64, by: i64 }
-    /// The accounts were chosen, and their tools aren't there yet.
-    AwaitingTools { query: baruch_core.lookups.words.Query }
-    Searching { request: u64, kind: Kind, query: baruch_core.lookups.words.Query }
+    Listing { request: u64, by: i64, query: baruch_core.lookups.words.Query }
+    Searching { request: u64, by: i64, kind: Kind, query: baruch_core.lookups.words.Query }
 }
 
-@derive(Copy, bind.Pack)
-priv enum Listing {
-    Not
-    Running { request: u64, by: i64, is_lifted: bool }
-    Done { tools: baruch_core.lookups.words.ToolList }
-    Failed { problem: Problem }
-}
-
-@derive(bind.Pack)
+@derive(Eq, Show, bind.Pack)
 priv struct Tried {
     kind: Kind
     query: baruch_core.lookups.words.Query
     facts: Option<baruch_core.lookups.words.Private>
 }
 
-@derive(bind.Pack)
+/// The whole state. It has the queries in it, so it stays in memory, but nothing that was found.
+@derive(Eq, Show, bind.Pack)
 pub struct Lookups {
-    priv settings: Settings
-    priv accounts: bool
-    priv web: bool
-    priv has_files: bool
-    priv is_quiet: bool
-    priv is_lifted: bool
-    priv is_over: bool
-    priv choice_paused: bool
-    priv accounts_paused: bool
-    priv run: Option<Run>
+    priv accounts: bool = false
+    priv web: bool = false
+    priv has_files: bool = false
+    priv is_quiet: bool = false
+    priv is_over: bool = false
+    priv run: Option<Run> = .None
     /// When a line that came during a lookup was heard. Only the latest counts.
-    priv waiting: Option<i64>
+    priv waiting: Option<i64> = .None
     /// The first line that called for a lookup since the last choice.
-    priv cued: Option<u64>
-    /// The last line there was when something was found.
-    priv dealt_with: Option<u64>
+    priv cued: Option<u64> = .None
+    /// The last line there was when something was found. What came to nothing or was called off isn't dealt with: the user may never have
+    /// seen that it was tried, and ask for just that.
+    priv dealt_with: Option<u64> = .None
     /// The last line that the choice under way saw.
-    priv last_line: u64
-    priv touched: Option<i64>
-    priv count: u64
-    priv tried: Vec<Tried>
-    priv next_id: u64
+    priv last_line: Option<u64> = .None
+    priv touched: Option<i64> = .None
+    /// How many ran by themselves.
+    priv count: u64 = 0
+    priv tried: Vec<Tried> = []
+    priv next_id: u64 = 1
 }
 
-pub fn Lookups.new(settings: Settings) -> Lookups {
-    Lookups {
-        settings, accounts: false, web: false, has_files: false, is_quiet: false, is_lifted: false, is_over: false, choice_paused: false,
-        accounts_paused: false, run: .None, waiting: .None, cued: .None, dealt_with: .None, last_line: 0, touched: .None, count: 0, tried: [], next_id: 1,
-    }
-}
-
-/// How many ran by themselves.
-pub fn Lookups.automatic_count(l: Lookups) -> u64 { l.count }
-pub fn Lookups.is_busy(l: Lookups) -> bool { l.run is .Some(_) }
-
-/// `now` is in milliseconds, from any clock that doesn't go back.
-pub fn Lookups.step(mut l: Lookups, now: i64, move event: Event) -> Vec<Action> {
+pub fn Lookups.step(mut l: Lookups, settings: Settings, now: Moment, move event: Event) -> Vec<Action> {
     let out: Vec<Action> = []
     if l.is_over { return out }
-    // First what the time brings, so that a reply that came too late counts as late. But no choice is asked for only to be called off.
+    // First what the time brings. But no choice is asked for only to be called off.
     let calls_off = event is .Stop | .Ask || event == .Quiet { is_on: true }
-    if !calls_off || !(l.run is .Some(run) && run.stage is .Settling { .. }) { l.pass(now, mut out) }
+    if !calls_off || !(l.run is .Some(run) && run.stage is .Settling { .. }) { l.pass(settings, now, mut out) }
     match move event {
-        .Heard { line, reason } => l.heard(now, line, reason, mut out),
+        .Heard { line, reason, is_late } => if reason is .Some(why) && !is_late { l.heard(settings, now, line, why, mut out) },
         .Ask => {
             if l.has_no_place() || l.is_looking() { return out }
             l.cancel(mut out)
             l.waiting = .None
             l.cued = .None
-            l.begin(now, true, mut out)
+            l.begin(settings, now, true, mut out)
         }
-        .Chosen { request, kind, query, last_line } => l.chosen(now, request, kind, move query, last_line, mut out),
-        .Listed { request, tools } => l.listed(now, request, tools, mut out),
-        .Found { request, facts } => l.found(now, request, facts, mut out),
-        .Failed { request, problem } => l.failed(now, request, problem, mut out),
-        .Allowed { accounts, web } => l.allow(accounts, web, mut out),
+        .Chosen { request, kind, query, last_line } => l.chosen(settings, now, request, kind, move query, last_line, mut out),
+        .Listed { request } => l.listed(settings, now, request, mut out),
+        .Found { request, has_facts } => l.found(settings, now, request, has_facts, mut out),
+        .Failed { request, problem } => if l.request() == .Some(request) { l.give_up(settings, now, problem, mut out) },
+        .Allowed { accounts, web } => {
+            let loses = (l.accounts && !accounts) || (l.web && !web)
+            l.accounts = accounts
+            l.web = web
+            if !loses { return out }
+            // One that is still choosing goes on, and can only choose what is left.
+            let goes_on = if l.kind_now() is .Some(kind) { l.allows(kind) } else { !l.has_no_place() }
+            if !goes_on { l.cancel(mut out) }
+        }
         .Files { has_any, lost_any } => {
             l.has_files = has_any
             if lost_any && (l.kind_now() == .Some(.Files) || l.has_no_place()) { l.cancel(mut out) }
             // What wasn't found may be in the new one.
             l.tried.retain { t => t.kind != .Files || t.facts is .Some(_) }
-            if l.has_no_place() { out.push(.LetChoiceGo) }
         }
-        .FactsGone { facts } => l.tried.retain { t => if t.facts is .Some(f) { f.key() != facts } else { true } },
+        .FactsGone { request } => l.tried.retain { t => if t.facts is .Some(f) { f.key() != request } else { true } },
         .Quiet { is_on } => {
             if is_on && !l.is_quiet {
                 if !l.is_looking() { l.cancel(mut out) }
                 l.waiting = .None
                 l.cued = .None
-                out.push(.LetChoiceGo)
             }
             l.is_quiet = is_on
-        }
-        .Lock { is_lifted } => l.set_lock(now, is_lifted, mut out),
-        .Paused { choice, accounts } => {
-            l.choice_paused = choice
-            l.accounts_paused = accounts
         }
         .Tick => {}
         .Stop => {
             l.cancel(mut out)
-            out.push(.LetChoiceGo)
             l.is_over = true
         }
     }
@@ -226,21 +211,19 @@ pub fn Lookups.step(mut l: Lookups, now: i64, move event: Event) -> Vec<Action> 
 }
 
 /// When to send the next `Tick`, if nothing else happens before.
-pub fn Lookups.wake_at(l: Lookups) -> Option<i64> {
+pub fn Lookups.wake_at(l: Lookups, settings: Settings) -> Option<i64> {
     let .Some(run) = l.run else { return .None }
-    let first = match run.stage {
-        .Settling { until } => until,
-        .Choosing { by, .. } => by,
-        .AwaitingTools { .. } | .Searching { .. } => run.end,
+    match run.stage {
+        .Settling { until } => .Some(until),
+        .Choosing { by, .. } | .Listing { by, .. } | .Searching { by, .. } => .Some(by + settings.grace),
     }
-    if run.listing is .Running { by, .. } && by < first { return .Some(by) }
-    .Some(first)
 }
 
-/// How many of the last lines to look something up for. The port of `CallLookups.newCount`: from the line that called for it, or the last few
-/// when the user asks, but never what led to an earlier lookup.
+/// How many of the last lines to look something up for: from the one that called for it, or the last few when the user asks, but never what
+/// led to an earlier lookup.
 pub fn new_count(lines: [u64], cued: Option<u64>, dealt_with: Option<u64>, is_by_hand: bool) -> u64 {
     let said = if is_by_hand { 3 } else { std.num.min(count_from(lines, cued) ?? 3, 6) }
+    // With nothing new since, the user asks about the same lines again.
     if count_from(lines, dealt_with) is .Some(n) && n > 1 { return std.num.min(said, n - 1) }
     std.num.min(said, lines.len())
 }
@@ -262,8 +245,17 @@ priv fn Lookups.kind_now(l: Lookups) -> Option<Kind> {
     let .Some(run) = l.run else { return .None }
     match run.stage {
         .Settling { .. } | .Choosing { .. } => .None,
-        .AwaitingTools { .. } => .Some(.Accounts),
+        .Listing { .. } => .Some(.Accounts),
         .Searching { kind, .. } => .Some(kind),
+    }
+}
+
+/// The one request that is waited for. Whatever comes for another is dropped.
+priv fn Lookups.request(l: Lookups) -> Option<u64> {
+    let .Some(run) = l.run else { return .None }
+    match run.stage {
+        .Settling { .. } => .None,
+        .Choosing { request, .. } | .Listing { request, .. } | .Searching { request, .. } => .Some(request),
     }
 }
 
@@ -273,285 +265,187 @@ priv fn Lookups.new_id(mut l: Lookups) -> u64 {
     id
 }
 
-priv fn Lookups.heard(mut l: Lookups, now: i64, line: u64, reason: Reason, mut out: Vec<Action>) {
-    if l.is_quiet || l.has_no_place() || l.count >= l.settings.most || l.choice_paused { return }
+priv fn Lookups.heard(mut l: Lookups, settings: Settings, now: Moment, line: u64, reason: Reason, mut out: Vec<Action>) {
+    if l.is_quiet || l.has_no_place() || l.count >= settings.most || now.is_choice_paused { return }
     if reason == .File {
-        if l.touched is .Some(at) && now - at < l.settings.touch_interval { return }
-        l.touched = .Some(now)
+        // Talk about a file isn't always a question, so it counts, but not on every line.
+        if l.touched is .Some(at) && now.at - at < settings.touch_interval { return }
+        l.touched = .Some(now.at)
     }
-    l.waiting = .Some(now)
+    out.push(.Noticed { line })
+    l.waiting = .Some(now.at)
     if l.cued is .None { l.cued = .Some(line) }
-    l.start_waiting(now, mut out)
+    l.start_waiting(settings, now, mut out)
 }
 
-priv fn Lookups.start_waiting(mut l: Lookups, now: i64, mut out: Vec<Action>) {
+priv fn Lookups.start_waiting(mut l: Lookups, settings: Settings, now: Moment, mut out: Vec<Action>) {
     if l.run is .Some(_) { return }
     let .Some(heard) = l.waiting else { return }
     l.waiting = .None
     // Otherwise the talk has moved on.
-    if now - heard < l.settings.fresh { l.begin(now, false, mut out) } else { l.cued = .None }
+    if now.at - heard < settings.fresh { l.begin(settings, now, false, mut out) } else { l.cued = .None }
 }
 
-priv fn Lookups.begin(mut l: Lookups, now: i64, is_by_hand: bool, mut out: Vec<Action>) {
+priv fn Lookups.begin(mut l: Lookups, settings: Settings, now: Moment, is_by_hand: bool, mut out: Vec<Action>) {
     let lookup = l.new_id()
-    let until = if is_by_hand { now } else { now + l.settings.settling }
-    l.run = .Some(Run { lookup, is_by_hand, end: 0, stage: .Settling { until }, listing: .Not })
-    if is_by_hand {
-        out.push(.Looking { lookup })
-        l.ask(now, mut out)
-    } else if !l.choice_paused {
-        out.push(.GetChoiceReady)
-    }
+    out.push(.Began { lookup, is_by_hand })
+    l.run = .Some(Run { lookup, is_by_hand, end: 0, stage: .Settling { until: now.at + settings.settling } })
+    if is_by_hand { l.ask(settings, now, mut out) }
 }
 
-priv fn Lookups.ask(mut l: Lookups, now: i64, mut out: Vec<Action>) {
+priv fn Lookups.ask(mut l: Lookups, settings: Settings, now: Moment, mut out: Vec<Action>) {
     let is_by_hand = l.is_looking()
     let cued = l.cued
     l.cued = .None
-    if l.choice_paused && !is_by_hand { return l.finish(now, mut out) }
+    let end = now.at + settings.limit
+    if end <= now.at { return l.give_up(settings, now, .TimedOut, mut out) }
     let request = l.new_id()
-    let end = now + l.settings.limit
-    let by = std.num.min(now + l.settings.choice_limit, end)
+    let by = std.num.min(now.at + settings.choice_limit, end)
     // Asked for again, it should come back, not be left out.
     let earlier: Vec<baruch_core.lookups.words.Query> = if is_by_hand { [] } else { [t.query.clone() for t in l.tried] }
     out.push(.Choose { request, earlier, cued, dealt_with: l.dealt_with, is_by_hand, by })
-    l.set_end(end)
-    l.set_stage(.Choosing { request, by })
-    if l.settings.lists_early && l.accounts && (is_by_hand || !l.accounts_paused) { l.list(now, mut out) }
+    if std.mem.replace(mut l.run, .None) is .Some(run) { l.run = .Some(Run { end, stage: .Choosing { request, by }, ..run }) }
 }
 
-priv fn Lookups.list(mut l: Lookups, now: i64, mut out: Vec<Action>) {
-    let request = l.new_id()
-    let is_lifted = l.is_lifted
-    let .Some(run) = l.run else { return }
-    let by = std.num.min(now + l.settings.listing_limit, run.end)
-    l.set_listing(.Running { request, by, is_lifted })
-    out.push(.ListTools { request, by })
-}
-
-priv fn Lookups.set_end(mut l: Lookups, end: i64) {
-    let .Some(run) = std.mem.replace(mut l.run, .None) else { return }
-    run.end = end
-    l.run = .Some(run)
-}
 priv fn Lookups.set_stage(mut l: Lookups, move stage: Stage) {
-    let .Some(run) = std.mem.replace(mut l.run, .None) else { return }
-    run.stage = move stage
-    l.run = .Some(run)
-}
-priv fn Lookups.set_listing(mut l: Lookups, listing: Listing) {
-    let .Some(run) = std.mem.replace(mut l.run, .None) else { return }
-    run.listing = listing
-    l.run = .Some(run)
-}
-
-/// Lets go of the listing, wherever it is.
-priv fn Lookups.drop_listing(mut l: Lookups, mut out: Vec<Action>) {
-    if l.run is .Some(run) && run.listing is .Running { request, .. } { out.push(.Cancel { request }) }
-    l.set_listing(.Not)
+    if std.mem.replace(mut l.run, .None) is .Some(run) { l.run = .Some(Run { stage, ..run }) }
 }
 
 /// Stops the lookup under way, if there is one.
 priv fn Lookups.cancel(mut l: Lookups, mut out: Vec<Action>) {
-    l.drop_listing(mut out)
-    let .Some(run) = std.mem.replace(mut l.run, .None) else { return }
-    match run.stage {
-        .Choosing { request, .. } | .Searching { request, .. } => out.push(.Cancel { request }),
-        .Settling { .. } | .AwaitingTools { .. } => {}
-    }
-    if run.is_by_hand { out.push(.Withdraw { lookup: run.lookup }) }
+    if l.request() is .Some(request) { out.push(.Cancel { request }) }
+    if l.run is .Some(run) && run.is_by_hand { out.push(.Withdraw { lookup: run.lookup }) }
+    l.run = .None
 }
 
 /// The lookup under way is over, and one that waited may begin.
-priv fn Lookups.finish(mut l: Lookups, now: i64, mut out: Vec<Action>) {
-    l.drop_listing(mut out)
+priv fn Lookups.finish(mut l: Lookups, settings: Settings, now: Moment, mut out: Vec<Action>) {
     l.run = .None
-    l.start_waiting(now, mut out)
+    l.start_waiting(settings, now, mut out)
 }
 
-priv fn Lookups.end(mut l: Lookups, now: i64, kind: Option<Kind>, query: Option<baruch_core.lookups.words.Query>, result: Outcome, mut out: Vec<Action>) {
-    if l.run is .Some(run) { out.push(.Ended { lookup: run.lookup, is_by_hand: run.is_by_hand, kind, query: query.clone(), result }) }
-    if kind is .Some(k) && query is .Some(q) {
-        // Also one that failed: trying it again each time it comes up would use up the limit.
-        l.tried.push(Tried { kind: k, query: q.clone(), facts: if result is .Found { facts } { .Some(facts) } else { .None } })
-    }
-    l.finish(now, mut out)
+priv fn Lookups.end(mut l: Lookups, settings: Settings, now: Moment, kind: Option<Kind>, move query: baruch_core.lookups.words.Query, result: Outcome, mut out: Vec<Action>) {
+    if l.run is .Some(run) { out.push(.Ended { lookup: run.lookup, kind, query: query.clone(), result }) }
+    // Also one that failed: trying it again each time it comes up would use up the limit.
+    if kind is .Some(k) { l.tried.push(Tried { kind: k, query, facts: if result is .Found { facts } { .Some(facts) } else { .None } }) }
+    l.finish(settings, now, mut out)
 }
 
-priv fn Lookups.chosen(mut l: Lookups, now: i64, request: u64, kind: Option<Kind>, move query: baruch_core.lookups.words.Query, last_line: u64, mut out: Vec<Action>) {
+priv fn Lookups.chosen(mut l: Lookups, settings: Settings, now: Moment, request: u64, kind: Option<Kind>, move query: baruch_core.lookups.words.Query, last_line: Option<u64>, mut out: Vec<Action>) {
     let .Some(run) = l.run else { return }
     if !(run.stage is .Choosing { request: asked, .. } && asked == request) { return }
     let is_by_hand = run.is_by_hand
     let lookup = run.lookup
     // It can only pick from what is allowed; this makes sure.
     let picked: Option<Kind> = if kind is .Some(k) && l.allows(k) { .Some(k) } else { .None }
-    let .Some(place) = picked else { return l.end(now, .None, .None, .Nothing, mut out) }
+    out.push(.Decided { kind: picked, query: query.clone() })
+    let .Some(place) = picked else { return l.end(settings, now, .None, baruch_core.lookups.words.Query.chosen(""), .Nothing, mut out) }
+    // The last one counts.
     let before: Option<Option<baruch_core.lookups.words.Private>> = .None
     for t in l.tried { if t.kind == place && t.query.is_same(query) { before = .Some(t.facts) } }
     if before is .Some(facts) {
-        if facts is .Some(_) { l.dealt_with = .Some(last_line) }
-        if !is_by_hand { return l.finish(now, mut out) }
+        if facts is .Some(_) { l.dealt_with = last_line }
+        if !is_by_hand {
+            out.push(.Dropped { query })
+            return l.finish(settings, now, mut out)
+        }
         // A fact comes back at once, and what wasn't found is worth another try.
         if facts is .Some(known) {
-            out.push(.ShowAgain { lookup, facts: known })
-            return l.finish(now, mut out)
+            out.push(.ShowAgain { lookup, kind: place, query, facts: known })
+            return l.finish(settings, now, mut out)
         }
     }
     if !is_by_hand {
-        if l.count >= l.settings.most { return l.finish(now, mut out) }
+        if l.count >= settings.most { return l.finish(settings, now, mut out) }
         l.count += 1
     }
     l.last_line = last_line
-    l.set_stage(.AwaitingTools { query: query.clone() })
-    if place == .Accounts { return l.go_on_with_tools(now, mut out) }
-    l.drop_listing(mut out)
-    l.search(place, move query, .None, mut out)
+    if place != .Accounts { return l.search(settings, now, place, move query, .None, mut out) }
+    l.set_stage(.Listing { request: 0, by: now.at, query })
+    if now.are_accounts_paused && !is_by_hand { return l.give_up(settings, now, .Paused, mut out) }
+    l.ask_for_tools(settings, now, mut out)
 }
 
-/// The accounts were chosen: search them if their tools are listed, or see to that.
-priv fn Lookups.go_on_with_tools(mut l: Lookups, now: i64, mut out: Vec<Action>) {
+/// Listed anew for each run: a tool that appeared since the last time could be allowed by the user's own settings.
+priv fn Lookups.ask_for_tools(mut l: Lookups, settings: Settings, now: Moment, mut out: Vec<Action>) {
     let .Some(run) = l.run else { return }
-    if l.accounts_paused && !run.is_by_hand { return l.give_up(now, .Paused, mut out) }
-    let .AwaitingTools { query } = run.stage else { return }
+    let .Listing { query, .. } = run.stage else { return }
     let wanted = query.clone()
-    match run.listing {
-        // What was listed with another lock is never used.
-        .Done { tools } if tools.is_lifted() == l.is_lifted => l.search(.Accounts, move wanted, .Some(tools), mut out),
-        .Running { is_lifted, .. } if is_lifted == l.is_lifted => {}
-        .Failed { problem } => l.give_up(now, problem, mut out),
-        .Not | .Done { .. } | .Running { .. } => {
-            l.drop_listing(mut out)
-            l.list(now, mut out)
-        }
-    }
+    let by = std.num.min(now.at + settings.listing_limit, run.end)
+    if by <= now.at { return l.give_up(settings, now, .TimedOut, mut out) }
+    let request = l.new_id()
+    out.push(.ListTools { request, by })
+    l.set_stage(.Listing { request, by, query: wanted })
 }
 
-priv fn Lookups.search(mut l: Lookups, kind: Kind, move query: baruch_core.lookups.words.Query, tools: Option<baruch_core.lookups.words.ToolList>, mut out: Vec<Action>) {
-    let request = l.new_id()
+priv fn Lookups.listed(mut l: Lookups, settings: Settings, now: Moment, request: u64, mut out: Vec<Action>) {
+    let .Some(run) = l.run else { return }
+    let .Listing { request: asked, query, .. } = run.stage else { return }
+    if asked != request { return }
+    let wanted = query.clone()
+    l.search(settings, now, .Accounts, wanted, .Some(baruch_core.lookups.words.ToolList.of(request)), mut out)
+}
+
+priv fn Lookups.search(mut l: Lookups, settings: Settings, now: Moment, kind: Kind, move query: baruch_core.lookups.words.Query, tools: Option<baruch_core.lookups.words.ToolList>, mut out: Vec<Action>) {
     let .Some(run) = l.run else { return }
     let by = run.end
     let is_by_hand = run.is_by_hand
+    l.set_stage(.Searching { request: 0, by, kind, query: query.clone() })
+    if by <= now.at { return l.give_up(settings, now, .TimedOut, mut out) }
+    let request = l.new_id()
     match kind {
         .Files => out.push(.SearchFiles { request, query: query.clone(), is_by_hand, by }),
-        .Web => out.push(.SearchWeb { request, query: query.for_web(), is_by_hand, by }),
+        .Web => {
+            let .Some(safe) = query.for_web() else { return l.end(settings, now, .Some(.Web), query, .Nothing, mut out) }
+            out.push(.SearchWeb { request, query: safe, is_by_hand, by })
+        }
         .Accounts => {
             let .Some(list) = tools else { return }
             out.push(.SearchAccounts { request, query: query.clone(), tools: list, is_by_hand, by })
         }
     }
-    l.set_stage(.Searching { request, kind, query })
+    l.set_stage(.Searching { request, by, kind, query })
 }
 
-priv fn Lookups.listed(mut l: Lookups, now: i64, request: u64, key: u64, mut out: Vec<Action>) {
+priv fn Lookups.found(mut l: Lookups, settings: Settings, now: Moment, request: u64, has_facts: bool, mut out: Vec<Action>) {
     let .Some(run) = l.run else { return }
-    let .Running { request: asked, is_lifted, .. } = run.listing else { return }
-    if asked != request { return }
-    let is_awaited = run.stage is .AwaitingTools { .. }
-    l.set_listing(.Done { tools: baruch_core.lookups.words.ToolList.new(key, is_lifted) })
-    if is_awaited { l.go_on_with_tools(now, mut out) }
-}
-
-priv fn Lookups.found(mut l: Lookups, now: i64, request: u64, facts: Option<u64>, mut out: Vec<Action>) {
-    let .Some(run) = l.run else { return }
-    let .Searching { request: asked, kind, query } = run.stage else { return }
+    let .Searching { request: asked, kind, query, .. } = run.stage else { return }
     if asked != request { return }
     let wanted = query.clone()
     let place = kind
-    let .Some(key) = facts else { return l.end(now, .Some(place), .Some(wanted), .Nothing, mut out) }
-    l.dealt_with = .Some(l.last_line)
+    if !has_facts { return l.end(settings, now, .Some(place), wanted, .Nothing, mut out) }
+    l.dealt_with = l.last_line
     let source: baruch_core.lookups.words.Source = match place { .Files => .Files, .Accounts => .Accounts, .Web => .Web }
-    l.end(now, .Some(place), .Some(wanted), .Found { facts: baruch_core.lookups.words.Private.new(key, source) }, mut out)
+    l.end(settings, now, .Some(place), wanted, .Found { facts: baruch_core.lookups.words.Private.new(request, source) }, mut out)
 }
 
-priv fn Lookups.failed(mut l: Lookups, now: i64, request: u64, problem: Problem, mut out: Vec<Action>) {
-    let .Some(run) = l.run else { return }
-    if run.listing is .Running { request: asked, .. } && asked == request {
-        // It matters only if the accounts are chosen.
-        let is_awaited = run.stage is .AwaitingTools { .. }
-        l.set_listing(.Failed { problem })
-        if is_awaited { l.give_up(now, problem, mut out) }
-        return
-    }
-    let is_current = match run.stage {
-        .Choosing { request: asked, .. } | .Searching { request: asked, .. } => asked == request,
-        .Settling { .. } | .AwaitingTools { .. } => false,
-    }
-    if is_current { l.give_up(now, problem, mut out) }
-}
-
-priv fn Lookups.give_up(mut l: Lookups, now: i64, problem: Problem, mut out: Vec<Action>) {
+priv fn Lookups.give_up(mut l: Lookups, settings: Settings, now: Moment, problem: Problem, mut out: Vec<Action>) {
     let .Some(run) = l.run else { return }
     let is_by_hand = run.is_by_hand
-    let lookup = run.lookup
-    let query: Option<baruch_core.lookups.words.Query> = match run.stage {
-        .AwaitingTools { query } | .Searching { query, .. } => .Some(query.clone()),
-        .Settling { .. } | .Choosing { .. } => .None,
+    let query = match run.stage {
+        .Listing { query, .. } | .Searching { query, .. } => query.clone(),
+        .Settling { .. } | .Choosing { .. } => baruch_core.lookups.words.Query.chosen(""),
     }
     let kind = l.kind_now()
     if problem == .Paused {
         // Nothing was sent, so it doesn't count.
         if !is_by_hand && kind is .Some(_) { l.count -= 1 }
-        if is_by_hand { out.push(.Withdraw { lookup }) }
-        return l.finish(now, mut out)
+        if is_by_hand { out.push(.Withdraw { lookup: run.lookup }) }
+        return l.finish(settings, now, mut out)
     }
-    // A choice that failed counts too, or it could fail all call long.
+    // A choice that failed counts too, or it could fail all call long. Finding nothing to look up doesn't.
     if !is_by_hand && kind is .None { l.count += 1 }
-    l.end(now, kind, query, .Failed { problem }, mut out)
-}
-
-priv fn Lookups.allow(mut l: Lookups, accounts: bool, web: bool, mut out: Vec<Action>) {
-    let loses = (l.accounts && !accounts) || (l.web && !web)
-    l.accounts = accounts
-    l.web = web
-    if !loses { return }
-    if l.has_no_place() { out.push(.LetChoiceGo) }
-    // One that is still choosing goes on, and can only choose what is left.
-    let goes_on = if l.kind_now() is .Some(kind) { l.allows(kind) } else { !l.has_no_place() }
-    if !goes_on { return l.cancel(mut out) }
-    if !accounts { l.drop_listing(mut out) }
-}
-
-priv fn Lookups.set_lock(mut l: Lookups, now: i64, is_lifted: bool, mut out: Vec<Action>) {
-    if l.is_lifted == is_lifted { return }
-    l.is_lifted = is_lifted
-    let .Some(run) = l.run else { return }
-    match run.stage {
-        // What was started without the lock ends now.
-        .Searching { kind, .. } => if kind == .Accounts && !is_lifted { l.cancel(mut out) },
-        .AwaitingTools { .. } => if is_lifted { l.go_on_with_tools(now, mut out) } else { l.cancel(mut out) },
-        .Choosing { .. } => l.drop_listing(mut out),
-        .Settling { .. } => {}
-    }
+    l.end(settings, now, kind, query, .Failed { problem }, mut out)
 }
 
 /// What is due by now.
-priv fn Lookups.pass(mut l: Lookups, now: i64, mut out: Vec<Action>) {
-    if l.run is .Some(listing) && listing.listing is .Running { request, by, .. } && now >= by {
-        let is_awaited = listing.stage is .AwaitingTools { .. }
-        out.push(.Cancel { request })
-        l.set_listing(.Failed { problem: .TimedOut })
-        if is_awaited { return l.give_up(now, .TimedOut, mut out) }
-    }
+priv fn Lookups.pass(mut l: Lookups, settings: Settings, now: Moment, mut out: Vec<Action>) {
     let .Some(run) = l.run else { return }
     match run.stage {
-        .Settling { until } => if now >= until { l.ask(now, mut out) },
-        .Choosing { request, by } => if now >= by {
+        .Settling { until } => if now.at >= until { l.ask(settings, now, mut out) },
+        .Choosing { request, by } | .Listing { request, by, .. } | .Searching { request, by, .. } => if now.at - settings.grace >= by {
             out.push(.Cancel { request })
-            l.give_up(now, .TimedOut, mut out)
-        },
-        .AwaitingTools { .. } => if now >= run.end { l.give_up(now, .TimedOut, mut out) },
-        .Searching { request, .. } => if now >= run.end {
-            out.push(.Cancel { request })
-            l.give_up(now, .TimedOut, mut out)
+            l.give_up(settings, now, .TimedOut, mut out)
         },
     }
 }
-
-priv const MAGIC: [u8; 4] = [0x42, 0x4c, 0x55, 0x50]
-priv const VERSION: u8 = 1
-
-/// The whole state. Keep the last one: after a trap, `Lookups.load` goes on from it, as if the event that trapped had never come. If that was
-/// a reply, its lookup ends at its time limit. It has the queries in it, so it stays in memory, but nothing that was found.
-pub fn Lookups.save(l: Lookups) -> Vec<u8> { baruch_core.snapshot.save(MAGIC, VERSION, l) }
-
-pub fn Lookups.load(bytes: [u8]) -> Option<Lookups> { baruch_core.snapshot.load<Lookups>(MAGIC, VERSION, bytes) }
