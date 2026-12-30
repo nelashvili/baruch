@@ -29,6 +29,7 @@ Write them again only when the behavior was meant to change, and read the differ
 | `saved-calls.jsonl` | 271 | `RecordedCalls` | Saved calls: every older version of the file, writing, names, search, sharing, `EarlierCall`, `CallLibrary` |
 | `lookup-flows.jsonl` | 207 | `RecordedLookupFlows` | Made-up calls for `CallLookups`, in a format of its own |
 | `translations.jsonl` | 300 | `RecordedTranslations` | Made-up calls for `LineTranslator`, in the same format |
+| `phone-calls.jsonl` | 21 | `record.sh`, see below | Whole calls on the phone, everything that goes in and out of the bridge |
 | `question-detector.jsonl` | 3,594 | `RecordedQuestions` | `QuestionDetector`, in a format of its own |
 | `voice-groups.jsonl` | 105 | `RecordedVoices` | `VoiceGroups`, in a format of its own |
 
@@ -46,6 +47,8 @@ One case on each line: `{"call":"wordCount","in":…,"out":…}`. `call` is what
 Compare bytes, not strings: in Swift é is equal to e + ◌́.
 
 `lookup-flows.jsonl` has a `script` on each line, whose `steps` are what is said, how much time goes by and what the AI replies, and in `came` what was new after each step: the requests with what is in their prompts, those called off, what happened behind them, and last what is on screen. The scripts called "random" were made up by chance, by what was waiting for an answer. `FLOWS=5000` with `RECORD_FIXTURES=1` makes more of them. They are from before the decisions moved to Blood, but for "found in the accounts, then asked for again twice": the same fact was on two cards then. `translations.jsonl` is alike, all made up by chance, and each line of the call is just its number. When it was recorded, languages were asked about in the order in which they came up, where before it was any order.
+
+`phone-calls.jsonl` is written by `Android/shared/record/record.sh`: the phone's Swift bridge on the Mac, in a time of its own, with an AI that is made up. Each line is a call, or a few, from its script or made up by chance. `log` has what went in (`perform`, `reply`) and what came out, each with the half second it was at: `ask` and `cancel` for the AI, the news for the screen (of `live`, `lines`, `calls` and `report` only the fields that changed), and each `file` as it was written. `texts` has the instructions and schemas, which `ask` names by their place. Ids that the bridge made up are numbered. It is reproducible to the byte.
 
 The two older files have an object with its own fields on each line, with `null` written out: `question-detector.jsonl` has `text`, `language`, `userName` and the `question` found, `voice-groups.jsonl` has `settings`, `clips` with the `voice` each got, and then all `voices` and what each number stands for now (`current`).
 
