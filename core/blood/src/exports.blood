@@ -80,9 +80,3 @@ pub fn voices_get(handle: u64, index: u64, mut id: i64, mut seconds: f64, mut di
 
 @export("baruch_voices_free")
 pub fn voices_free(handle: u64) -> bool { std.hot.try_box_drop<baruch_core.voices.Groups>(handle) }
-
-/// For tests of the host: stops with a trap, in the middle of using the voices.
-@export("baruch_test_trap")
-pub fn test_trap(handle: u64) -> i64 {
-    std.hot.try_with_box_mut<baruch_core.voices.Groups, i64>(handle) { mut g => g.voices[1000000].id } ?? -1
-}

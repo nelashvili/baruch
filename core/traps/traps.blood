@@ -1,0 +1,14 @@
+namespace baruch_core.c
+
+// Stops with a trap in the middle of using a handle, for core-check. Not in the core that ships: `core/build.sh check`
+// builds one of its own with this file in it.
+
+@export("baruch_test_trap")
+pub fn test_trap(handle: u64) -> i64 {
+    std.hot.try_with_box_mut<baruch_core.voices.Groups, i64>(handle) { mut g => g.voices[1000000].id } ?? -1
+}
+
+@export("baruch_lookups_test_trap")
+pub fn lookups_test_trap(handle: u64) -> i64 {
+    std.hot.try_with_box_mut<LookupsBox, i64>(handle) { mut b => b.earlier[1000000].text().len().to_i64() } ?? -1
+}

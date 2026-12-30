@@ -1,7 +1,7 @@
 #!/bin/bash
 # Times the Blood core next to the Swift it is ported from, on this Mac, and writes core/bench/blood-mac.json.
 #   core/swift/bench.sh <folder with the recorded cases> [runs]
-# About a minute in all. Run core/build.sh mac first.
+# About a minute in all.
 set -euo pipefail
 
 swift=$(cd "$(dirname "$0")" && pwd)
@@ -11,7 +11,7 @@ runs=${2:-3}
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-swift build -c release --package-path "$swift" >&2
+"$swift/../build.sh" check trap >&2  # Builds it.
 check=$swift/.build/release/core-check
 for ((i = 0; i < runs; i++)); do
     "$check" bench "$cases" >> "$work/runs"

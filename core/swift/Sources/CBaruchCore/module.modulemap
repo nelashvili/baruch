@@ -1,5 +1,5 @@
 module CBaruchCore {
-    header "../../../build/mac/baruch_core.h"
+    header "core.h"
     link "baruch_core"
     export *
 }

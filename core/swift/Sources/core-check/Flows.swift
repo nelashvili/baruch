@@ -1,5 +1,6 @@
 import BaruchBlood
 import CBaruchCore
+import CTraps
 
 /// Saves both flows after each event, forces a trap, and goes on from what was saved.
 func checkFlows() throws -> Bool {

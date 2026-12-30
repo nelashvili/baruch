@@ -1,5 +1,6 @@
 import BaruchBlood
 import CBaruchCore
+import CTraps
 
 func checkTrap() throws -> Bool {
     var isRight = true

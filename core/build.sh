@@ -5,6 +5,7 @@
 #   core/build.sh            the Mac library, the Android library and the headers, in core/build
 #   core/build.sh mac        only the Mac one (android: only the Android one)
 #   core/build.sh test       the core's own tests
+#   core/build.sh check ...  core-check from core/swift, which holds the core to the Swift it is ported from (no words: all but random, which takes minutes)
 #   core/build.sh blood ...  any other command of the pinned compiler
 set -euo pipefail
 
@@ -37,10 +38,20 @@ caches=$HOME/Library/Caches/baruch-core
 export BLOOD_CACHE_DIR=$caches/store BLOOD_PKG_CACHE=$caches/packages BLOOD_CACHE_MAX_GB=2 BLOOD_TOOLCHAIN_AUTO=0
 blood=$home/blood
 
+# mac [folder in core/build]
 mac() {
-    mkdir -p "$out/mac"
+    local folder=$out/${1:-mac}
+    mkdir -p "$folder/new"
     "$blood" build baruch_core --release --emit staticlib --rt-prefix baruch_core \
-        --emit-header "$out/mac/baruch_core.h" -o "$out/mac/libbaruch_core.a"
+        --emit-header "$folder/new/baruch_core.h" -o "$folder/new/libbaruch_core.a"
+    # Swift only links again when the header is newer, and shouldn't when nothing changed.
+    if ! cmp -s "$folder/new/libbaruch_core.a" "$folder/libbaruch_core.a" || ! cmp -s "$folder/new/baruch_core.h" "$folder/baruch_core.h"; then
+        mv "$folder/new/libbaruch_core.a" "$folder/new/baruch_core.h" "$folder/"
+    fi
+    rm -r "$folder/new"
+    # For the app that it goes into.
+    mkdir -p "$folder/licenses"
+    cp "$home/LICENSE" "$home/THIRD-PARTY-NOTICES.md" "$home/UNICODE-LICENSE.txt" "$folder/licenses/"
 }
 
 android() {
@@ -50,15 +61,31 @@ android() {
         --emit-header "$out/android/baruch_core.h" -o "$out/android/libbaruch_core.so"
 }
 
-# Mix-ups that must not compile. The first line of each file in core/refused says what the compiler has to call it.
-refused() {
-    local file want said failed=0
+# A copy of the package without its tests in $part, to add a file to.
+copy() {
     part=$(mktemp -d)  # Not local: the trap runs after this is over.
     trap 'rm -rf "$part"' EXIT
     mkdir "$part/src"
     cp package.blood package.lock "$part"
     cp src/*.blood "$part/src"
     rm "$part"/src/*_tests.blood
+}
+
+check() {
+    local what
+    copy
+    cp "$core/traps/traps.blood" "$part/src"
+    (cd "$part" && mac mac-traps)
+    export BARUCH_CORE=mac-traps
+    swift build -c release --package-path "$core/swift" >&2
+    if [ $# -gt 0 ]; then "$core/swift/.build/release/core-check" "$@"; return; fi
+    for what in "fixtures $core/fixtures" clips live trap flows; do "$core/swift/.build/release/core-check" $what; done
+}
+
+# Mix-ups that must not compile. The first line of each file in core/refused says what the compiler has to call it.
+refused() {
+    local file want said failed=0
+    copy
     for file in "$core"/refused/*.blood; do
         cp "$file" "$part/src/attempt.blood"
         want=$(sed -n '1s#^// ##p' "$file")
@@ -74,6 +101,7 @@ case ${1:-all} in
     mac) mac ;;
     android) android ;;
     test) shift; "$blood" test "$@"; [ $# -gt 0 ] || refused ;;
+    check) shift; check "$@" ;;
     blood) shift; "$blood" "$@" ;;
-    *) sed -n '2,9p' "$0" >&2; exit 2 ;;
+    *) sed -n '2,10p' "$core/build.sh" >&2; exit 2 ;;
 esac

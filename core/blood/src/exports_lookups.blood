@@ -236,9 +236,3 @@ pub fn lookups_load(bytes: [u8]) -> u64 {
     let .Some(lookups) = baruch_core.lookups.Lookups.load(bytes) else { return 0 }
     lookups_box(move lookups)
 }
-
-/// For tests of the host: stops with a trap, in the middle of using the lookups.
-@export("baruch_lookups_test_trap")
-pub fn lookups_test_trap(handle: u64) -> i64 {
-    std.hot.try_with_box_mut<LookupsBox, i64>(handle) { mut b => b.earlier[1000000].text().len().to_i64() } ?? -1
-}
