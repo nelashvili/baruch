@@ -50,6 +50,22 @@ struct UpdateTests {
         #expect(!may(call: true) && !may(call: true, untouched: true, window: true))
     }
 
+    @Test @MainActor func aVersionThatTheUserHeldUpIsTriedAgain() throws {
+        let name = "test-\(UUID())", defaults = try #require(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        for earlier in [nil, "0.4"] {
+            defaults.set(earlier, forKey: Updater.triedKey)
+            nonisolated(unsafe) var tried: String?, isOpen = false
+            nonisolated(unsafe) let settings = defaults
+            Updater.end(for: version("0.5"), in: defaults, terminate: { tried = settings.string(forKey: Updater.triedKey) }, stayedOpen: { isOpen = true })
+            // Known before Baruch ends, or a version that fails would end it again and again.
+            #expect(defaults.string(forKey: Updater.triedKey) == "0.5")
+            for _ in 0..<100 where !isOpen { RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.02)) }
+            #expect(isOpen && tried == "0.5")
+            #expect(defaults.string(forKey: Updater.triedKey) == earlier)
+        }
+    }
+
     // MARK: When to look
 
     private func minutes(_ count: Int) -> Duration { .seconds(60 * count) }
