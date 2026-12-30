@@ -3,6 +3,7 @@
 # usage: core/bench/run.sh [--runs 3]
 set -euo pipefail
 cd "$(dirname "$0")"
+../build.sh mac >&2
 swift build -c release
 .build/release/core-bench ../fixtures "$@" \
     machine="$(sysctl -n machdep.cpu.brand_string), $(($(sysctl -n hw.memsize) >> 30)) GB" \

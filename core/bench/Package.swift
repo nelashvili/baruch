@@ -6,11 +6,14 @@ import PackageDescription
 let package = Package(
     name: "CoreBench",
     platforms: [.macOS("26.0")],
+    dependencies: [.package(path: "../swift")],  // Built by core/build.sh.
     targets: [
         .target(name: "SwiftCore"),
-        .target(name: "BaruchNotes"),
+        .target(name: "BaruchNotes", dependencies: [.product(name: "BaruchBlood", package: "swift")]),
+        .target(name: "BaruchVoices", dependencies: [.product(name: "BaruchBlood", package: "swift")]),
         .target(name: "BenchKit"),
         .executableTarget(name: "core-bench", dependencies: ["SwiftCore", "BenchKit"]),
         .executableTarget(name: "notes-bench", dependencies: ["BaruchNotes", "BenchKit"]),
+        .executableTarget(name: "phone-check", dependencies: ["BaruchNotes", "BaruchVoices", "BenchKit"]),
     ]
 )
