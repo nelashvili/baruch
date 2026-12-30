@@ -141,8 +141,9 @@ class CallService : LifecycleService() {
         main.post {
             after.writing += id
             hadProblem = problem != null
-            if (!isWhole) Usage.problem(UsageArea.SAVING, UsageCode.RECORDING_NOT_SAVED)
-            if (!baruch.recordings.settle(id, isWhole)) tell("The recording couldn't be saved. The phone may be full.")
+            if (!isWhole || recorder.hasFailed) Usage.problem(UsageArea.SAVING, UsageCode.RECORDING_NOT_SAVED)
+            val isWanted = baruch.recordings.keepsNext
+            AfterCall.lostSound(isWanted, isThere = baruch.recordings.settle(id, isWhole), hasFailed = recorder.hasFailed)?.let(::tell)
             update("Writing the notes", canStop = false)
             baruch.end(ending)
             // In case no answer ever comes. Names and notes together give up sooner than this.

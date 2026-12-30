@@ -30,6 +30,14 @@ class AfterCall {
     companion object {
         const val LONGEST = 60 * 60_000L
 
+        /** What to say about the recording of a call that is over, or null if all of it is there or the user didn't ask to keep it. */
+        fun lostSound(isWanted: Boolean, isThere: Boolean, hasFailed: Boolean): String? = when {
+            !isWanted -> null
+            !isThere -> "The recording couldn't be saved. The phone may be full."
+            hasFailed -> "The recording ends before the call did. The phone may be full."
+            else -> null
+        }
+
         /** The title and the text of the notification for a call that is over. `recording` says when its sound goes. */
         fun told(isWritten: Boolean, isUnsaved: Boolean, hasKey: Boolean, recording: String?): Pair<String, String?> = Pair(
             if (isWritten) "Your notes are ready" else if (isUnsaved) "The transcript isn't saved yet" else "The transcript is saved",

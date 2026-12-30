@@ -31,6 +31,14 @@ class AfterCallTest {
         assertTrue("being saved" in beforeSummary(hasKey = false, isProactive = true, isUnsaved = false))
         for (hasKey in listOf(true, false)) for (isProactive in listOf(true, false)) assertFalse("saved" in beforeSummary(hasKey, isProactive, isUnsaved = true))
     }
+    @Test fun aRecordingThatStoppedInTheMiddleIsToldOf() {
+        assertEquals(null, AfterCall.lostSound(isWanted = true, isThere = true, hasFailed = false))
+        assertTrue("ends before" in AfterCall.lostSound(isWanted = true, isThere = true, hasFailed = true)!!)
+        for (hasFailed in listOf(true, false)) {
+            assertTrue("couldn't be saved" in AfterCall.lostSound(isWanted = true, isThere = false, hasFailed)!!)
+            assertEquals("It would be deleted anyway", null, AfterCall.lostSound(isWanted = false, isThere = true, hasFailed))
+        }
+    }
     @Test fun itNeverSaysSavedOfWhatIsNot() {
         fun told(isWritten: Boolean, isUnsaved: Boolean, hasKey: Boolean = true) = AfterCall.told(isWritten, isUnsaved, hasKey, "The recording goes.")
         assertEquals("Your notes are ready" to "The recording goes.", told(true, false))
