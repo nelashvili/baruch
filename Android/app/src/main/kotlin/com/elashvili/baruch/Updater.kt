@@ -180,11 +180,21 @@ class Updater(private val context: Context) {
     private fun mayInstallQuietly(): Boolean {
         val baruch = context.app.baruch
         return obstacle() == null && mayInstallQuietly(isAutomatic = baruch.choices.updatesAutomatically && isAllowed, isInFront = baruch.isInFront, hasDraft = baruch.hasDraft,
-            isOnCall = context.getSystemService(AudioManager::class.java).mode != AudioManager.MODE_NORMAL, wasAsked = baruch.choices.askedAboutUpdate == ready)
+            isUnsaved = baruch.unsaved.isNotEmpty(), isOnCall = context.getSystemService(AudioManager::class.java).mode != AudioManager.MODE_NORMAL, wasAsked = baruch.choices.askedAboutUpdate == ready)
     }
 
-    /** For the button. On the main thread. */
-    fun installNow() { obstacle()?.let { context.app.baruch.notice = it } ?: thread { install { obstacle() == null } } }
+    /** The user wants the update, but it would lose a call that can't be saved. */
+    var asksAboutLoss by mutableStateOf(false)
+
+    /** For the button. On the main thread. A call that isn't saved is tried once more, and then it is up to the user. */
+    fun installNow() {
+        val baruch = context.app.baruch
+        if (obstacle() != null || baruch.unsaved.isEmpty()) return installAnyway()
+        baruch.saveAgain()
+        // How that went is in the news a moment later.
+        main.postDelayed({ if (baruch.unsaved.isEmpty()) installAnyway() else asksAboutLoss = true }, 500)
+    }
+    fun installAnyway() { asksAboutLoss = false; obstacle()?.let { context.app.baruch.notice = it } ?: thread { install { obstacle() == null } } }
     /** Waits. */
     fun installQuietly() { if (onMain(::mayInstallQuietly)) install(::mayInstallQuietly) }
 
@@ -292,8 +302,8 @@ class Updater(private val context: Context) {
             else -> null
         }
 
-        /** `isOnCall` is a call Baruch isn't in: the user may be about to ask for notes. */
-        fun mayInstallQuietly(isAutomatic: Boolean, isInFront: Boolean, hasDraft: Boolean, isOnCall: Boolean, wasAsked: Boolean) =
-            isAutomatic && !isInFront && !hasDraft && !isOnCall && !wasAsked
+        /** `isOnCall` is a call Baruch isn't in: the user may be about to ask for notes. `isUnsaved` is one that is only in memory. */
+        fun mayInstallQuietly(isAutomatic: Boolean, isInFront: Boolean, hasDraft: Boolean, isUnsaved: Boolean, isOnCall: Boolean, wasAsked: Boolean) =
+            isAutomatic && !isInFront && !hasDraft && !isUnsaved && !isOnCall && !wasAsked
     }
 }
