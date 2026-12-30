@@ -50,7 +50,7 @@ final class Updater {
     /// For trying an update: -test-update-feed <URL of a list like GitHub's>. Ignored in published builds.
     private static let feed = isOfficialRelease ? Release.feed : (UserDefaults.standard.string(forKey: "test-update-feed").flatMap(URL.init) ?? Release.feed)
     /// The version Baruch last ended for. If it's still newer than this one, that failed, and ending again would go on forever.
-    private static let triedKey = "updateTried"
+    static let triedKey = "updateTried"
 
     private init() {
         // Only a published build. One built here has a low version, and would be replaced with the release.
@@ -279,11 +279,20 @@ final class Updater {
 
     private func restart(_ how: Reopening) {
         guard let staged else { return }
-        UserDefaults.standard.set(staged.version.description, forKey: Self.triedKey)
         opensAgain = how
+        Self.end(for: staged.version) { Updater.shared.opensAgain = nil }
+    }
+
+    /// If something keeps Baruch open, such as the user when a call isn't saved, the version wasn't tried, and may restart Baruch later.
+    static func end(for version: Version, in defaults: UserDefaults = .standard, terminate: @escaping @MainActor @Sendable () -> Void = { NSApplication.shared.terminate(nil) },
+                    stayedOpen: @escaping @MainActor @Sendable () -> Void) {
+        let earlier = defaults.string(forKey: triedKey)
+        defaults.set(version.description, forKey: triedKey)
+        nonisolated(unsafe) let defaults = defaults  // It can be used from any thread.
         CleanExit.onMain {
-            NSApplication.shared.terminate(nil)
-            Updater.shared.opensAgain = nil  // Only reached if something kept Baruch open.
+            terminate()
+            defaults.set(earlier, forKey: triedKey)
+            stayedOpen()
         }
     }
 

@@ -127,7 +127,7 @@ class Baruch(private val context: Context) {
     private fun settings(): JSONObject = JSONObject().put("userName", choices.userName).put("isProactive", choices.isProactive).put("looksThingsUp", choices.looksThingsUp)
         .put("searchesWeb", choices.searchesWeb).put("writesBriefing", choices.writesBriefing).put("tellsVoicesApart", choices.tellsVoicesApart)
         .put("translatesWithAssistant", choices.translatesCalls).put("monthlyLimit", spending.limit)
-        .put("hasKey", secrets["claude"] != null).put("accountTools", org.json.JSONArray(accounts.tools().map { it.name }))
+        .put("hasKey", secrets["claude"] != null).put("keyNumber", keyNumber).put("accountTools", org.json.JSONArray(accounts.tools().map { it.name }))
 
     /** After any choice changed. */
     fun choicesChanged() { inCall = InCall(choices.isProactive, choices.looksThingsUp, choices.searchesWeb); shared.send("settings", "settings" to settings()) }
@@ -146,7 +146,11 @@ class Baruch(private val context: Context) {
     /** A call that waits because the old limit was reached goes on at once. Its own switches stay. */
     fun setLimit(dollars: Double) { spending.limit = dollars; tellInCall() }
 
+    /** Tells the shared code that the key is another one, without the key. */
+    private var keyNumber = 0
+
     fun setKey(key: String?) {
+        keyNumber++
         secrets["claude"] = key
         hasKey = !key.isNullOrEmpty()
         Usage.changed(UsageSetting.AI_KEY, hasKey)

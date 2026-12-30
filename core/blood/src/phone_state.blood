@@ -15,6 +15,8 @@ pub struct Settings {
     /// Nobody else translates on the phone.
     pub translates_with_assistant: bool = true
     pub has_key: bool = false
+    /// Another number for each new key. The key itself never comes here.
+    pub key_number: i64 = 0
     /// In dollars. The host holds to it; here it only matters that it changed.
     pub monthly_limit: Option<f64> = .None
     /// Read-only tools of the accounts the user connected.
@@ -268,6 +270,8 @@ pub struct CallLine {
     pub voice: Option<i64>
     /// One of the user's waits a little, because it may be an echo of the other side.
     pub held_until: Option<i64> = .None
+    /// To the notes and the translation, as far as there are any.
+    pub is_handed_on: bool = false
     pub name: Option<str> = .None
     /// Before the names that the user gave.
     pub found: Option<str> = .None
@@ -435,6 +439,21 @@ pub struct Session {
     // Timers, by `World.ms`.
     pub keeps_up_at: Option<i64> = .None
     pub first_notes_at: Option<i64> = .None
+
+    // After traps: phone_care.blood.
+    /// Lines that only the transcript has.
+    pub missed: Vec<Missed> = []
+    /// As they were when a change of them trapped.
+    pub settings_before: Option<Settings> = .None
+    pub starts_translating: bool = false
+    /// Starting them always trapped.
+    pub goes_without_notes: bool = false
+    pub catches_up_at: i64 = 0
+    pub catch_up_tries: u64 = 0
+    /// Nothing of the notes, lookups and translation is due before.
+    pub flows_rest_until: i64 = 0
+    /// The call is over, but saving it trapped.
+    pub ends_at: Option<i64> = .None
 
     // Who is speaking: phone_names.blood.
     pub mine: baruch_core.voices.Groups

@@ -56,7 +56,7 @@ pub fn Session.add_file(mut s: Session, mut w: World, name: str, pages: Vec<str>
 }
 
 priv const NO_TEXT: str = "There is no text in this file."
-priv const NOT_OPENED: str = "This file can't be opened."
+pub const NOT_OPENED: str = "This file can't be opened."
 
 /// Without its ending.
 priv fn stem_of(name: str) -> str {

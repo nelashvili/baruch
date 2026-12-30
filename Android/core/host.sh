@@ -22,8 +22,43 @@ if [ "${1:-}" != plain ]; then
     }
     after phone_requests.blood 'priv fn Session.came(' 'if what is .Replied(r) { w.trap_if(r.text) }'
     after phone_notes.blood 'pub fn Session.wrote(' 'w.trap_if(text)'
-    after phone_library.blood '    w.keep(call)' 'for line in call.transcript { if !baruch_core.text.contains(line.text, "TELL") { w.trap_if(line.text) } }'
-    after phone_news.blood 'priv fn Phone.lines(' 'for line in p.sessions[p.sessions.len() - 1].lines { if baruch_core.text.contains(line.text, "TELL") { p.world.trap_if(line.text) } }'
+    after phone_library.blood '    w.keep(call)' 'w.trap_at_save(call)'
+    after phone_news.blood 'priv fn Phone.lines(' 'for line in p.sessions[p.sessions.len() - 1].lines { p.world.trap_at("TELL", line.text) }'
+    after phone_call.blood 'pub fn Session.begin(' 'w.trap_at("BEGIN", start.background)'
+    after phone_call.blood 'pub fn Session.hear(' 'w.trap_at("HEAR", heard.text)'
+    after phone_call.blood 'pub fn Session.release(' 'if s.line(n) is .Some(l) { w.trap_at("RELEASE", l.text) }'
+    after phone_steps.blood 'priv fn Phone.do_command(' 'p.world.trap_at("COMMAND", "${c.text ?? ""} ${c.name ?? ""}")'
+    after phone_steps.blood 'priv fn Phone.reply(' 'p.world.trap_at("REPLY", baruch_core.text.text_of(json))'
+    after phone_library.blood 'pub fn World.load(' 'w.trap_at("READ", baruch_core.text.text_of(file))'
+    # For PhoneRandomTrapTest: <file> <start of a line> <the most tries that stop there>
+    while read -r file most line; do after "$file" "$line" "w.trap_by_chance(\"$line\", $most)"; done <<'END'
+phone_call.blood 2 pub fn Session.begin(
+phone_call.blood 2 pub fn Session.hear(
+phone_call.blood 4 pub fn Session.start_notes(
+phone_call.blood 4 pub fn Session.settings_changed(
+phone_call.blood 4 pub fn Session.stop(
+phone_call.blood 4 pub fn Session.write_final(
+phone_call.blood 4 pub fn Session.keep_up(
+phone_call.blood 4 pub fn Session.save(
+phone_call.blood 4 pub fn Session.release(
+phone_call.blood 4 pub fn Session.hand_on(
+phone_care.blood 4 priv fn Session.take_in(
+phone_library.blood 4 pub fn World.save(
+phone_library.blood 4 pub fn World.final_came(
+phone_library.blood 4 pub fn World.final_failed(
+phone_library.blood 4 pub fn World.keep_translations(
+phone_names.blood 4 pub fn Session.listen_for_names(
+phone_names.blood 4 pub fn Session.named(
+phone_notes.blood 4 pub fn Session.note(
+phone_notes.blood 4 pub fn Session.tell_flow(
+phone_notes.blood 4 priv fn Session.ask_final(
+phone_requests.blood 4 pub fn Session.send(
+phone_requests.blood 4 pub fn Session.failed(
+phone_requests.blood 4 priv fn Session.came(
+phone_steps.blood 4 priv fn Session.of_saved(
+phone_translation.blood 4 pub fn Session.tell_translations(
+phone_translation.blood 4 pub fn Session.finish_translating(
+END
 fi
 BLOOD_PACKAGE=$part "$core/build.sh" package mac-phone
 clang -O1 -Wall -Wextra -Werror -dynamiclib -I"$out" -I"$java/include" -I"$java/include/darwin" -I"$core/build/mac-phone" phone.c "$core/build/mac-phone/libbaruch_core.a" -o "$out/libbaruch-phone.dylib"

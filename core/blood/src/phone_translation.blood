@@ -155,10 +155,12 @@ pub fn Session.is_translation_paused(s: Session, w: World) -> bool { s.translati
 /// Translates this call, with what was said so far, or stops.
 pub fn Session.translate(mut s: Session, mut w: World, into: Option<baruch_core.prompts.Language>) {
     let wanted: Option<u64> = if into is .Some(l) { .Some(number(l)) } else { .None }
-    if s.stage != .Listening || wanted == s.translations.into() { return }
+    if s.stage != .Listening { return }
+    s.starts_translating = false
+    if wanted == s.translations.into() { return }
     s.start_translating(mut w, into)
     s.is_translation_chosen = wanted is .Some(_)
-    let all = [(l.n, l.language) for l in s.lines if l.held_until is .None]
+    let all = [(l.n, l.language) for l in s.lines if l.is_handed_on]
     for (n, language) in all { s.translate_line(mut w, n, language, true) }
     if s.has_notes { s.set_questions(mut w, s.questions_on_screen()) }
 }

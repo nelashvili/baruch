@@ -1,0 +1,210 @@
+namespace baruch_core.phone
+
+// After traps. A step that trapped twice is done again with only what mustn't be lost (phone_steps.blood). What that left out of a call is made
+// good here with the next events, one thing at a time. What still traps then is given up, so that nothing else has to wait for it.
+
+/// A line that is in the transcript and nowhere else.
+pub struct Missed {
+    pub n: u64
+    pub voice: Option<Vec<f32>>
+    pub seconds: f64
+}
+
+/// How often each thing is tried, and how long after a trap.
+priv const MOST_TRIES: u64 = 3
+priv const TRIES_AGAIN: i64 = 2000
+/// How long what is due by itself waits after it trapped.
+priv const RESTS: i64 = 10000
+
+// MARK: Making good
+
+/// Before an event. If it trapped, this may be why, so the next try of the event leaves it for later.
+pub fn Phone.catch_up(mut p: Phone, level: u64) {
+    let last = p.sessions.len() - 1
+    if p.world.ms < p.sessions[last].catches_up_at || !p.sessions[last].is_behind(p.world) { return }
+    if level == 0 { p.sessions[last].catch_up(mut p.world) } else { p.sessions[last].catch_up_later(p.world) }
+}
+
+priv fn Session.is_behind(s: Session, w: World) -> bool {
+    s.settings_before is .Some(_) || (s.stage == .Listening && (s.starts_translating || s.lacks_notes(w) || s.missed.len() > 0))
+}
+
+/// There is a key, and still nobody takes notes.
+priv fn Session.lacks_notes(s: Session, w: World) -> bool { !s.has_notes && !s.goes_without_notes && w.settings.has_key }
+
+priv fn Session.catch_up(mut s: Session, mut w: World) {
+    s.catch_up_tries = 0
+    if std.mem.replace(mut s.settings_before, .None) is .Some(old) { return s.settings_changed(mut w, old) }
+    if s.starts_translating {
+        s.starts_translating = false
+        s.start_translating(mut w, s.picked)
+        let all = [(l.n, l.language) for l in s.lines if l.is_handed_on]
+        for (n, language) in all { s.translate_line(mut w, n, language, true) }
+        return
+    }
+    if s.lacks_notes(w) { return s.start_notes(mut w) }
+    let one = s.missed[0].clone()
+    s.missed = s.missed.slice(1, s.missed.len())
+    s.take_in(mut w, one)
+}
+
+priv fn Session.catch_up_later(mut s: Session, w: World) {
+    s.catches_up_at = w.ms + TRIES_AGAIN
+    s.catch_up_tries += 1
+    if s.catch_up_tries < MOST_TRIES { return }
+    s.catch_up_tries = 0
+    if s.settings_before is .Some(_) { s.settings_before = .None } else if s.starts_translating { s.starts_translating = false } else if s.lacks_notes(w) { s.goes_without_notes = true } else {
+        // The final notes are then written from the saved call.
+        s.missed = s.missed.slice(1, s.missed.len())
+    }
+}
+
+/// What `hear` does with a line, for one that was only put in the transcript.
+priv fn Session.take_in(mut s: Session, mut w: World, one: Missed) {
+    let .Some(line) = s.line(one.n) else { return }
+    if w.settings.tells_voices_apart && one.voice is .Some(voice) {
+        let known = s.voice_of(line.side, voice, one.seconds)
+        for i in 0..s.lines.len() { if s.lines[i].n == one.n { s.lines[i].voice = known } }
+    }
+    if one.n == s.last_line { s.is_spoken(mut w, line.language) }
+    s.lines_changed()
+    // While it waits it isn't handed on. If it has waited, it was.
+    if line.held_until is .Some(_) || line.is_handed_on { return }
+    if line.side == .Me && !s.microphone_only && s.is_echo(line) { return s.lines.retain { l => l.n != one.n } }
+    if line.side == .Them { s.drop_echoes(mut w, line) }
+    s.hand_on(mut w, one.n)
+}
+
+/// Whether the notes got every line of the call as it is saved.
+pub fn Session.has_noted(s: Session, call: SavedCall) -> bool {
+    let noted = [false for _ in 0..s.last_line + 1]
+    for line in s.note_lines { if line.n < noted.len() { noted[line.n] = true } }
+    let known: Vec<str> = [l.id.clone() for l in s.lines if noted[l.n]]
+    let next = 0u64
+    for line in call.transcript {
+        // Both are in the order in which they were said.
+        while next < known.len() && known[next] != line.id { next += 1 }
+        if next == known.len() { return false }
+        next += 1
+    }
+    true
+}
+
+// MARK: With only what mustn't be lost
+
+/// What was turned off is off at once. The rest follows.
+pub fn Session.settings_changed_carefully(mut s: Session, w: World, old: Settings) {
+    if s.settings_before is .None { s.settings_before = .Some(old.clone()) }
+    s.goes_without_notes = false
+    if !w.settings.looks_things_up { s.allows_accounts = false }
+    if !w.settings.looks_things_up || !w.settings.searches_web { s.allows_web = false }
+    if !w.settings.translates_with_assistant { s.translates = false }
+    if !w.settings.is_proactive { s.is_automatic = false }
+}
+
+/// The names of the lines. Notes that are already written keep the old one.
+pub fn Phone.rename_speaker_carefully(mut p: Phone, id: str, was: str, given: str, last: u64) {
+    let .Some(name) = cleaned(given) else { return }
+    if is_reserved(name) { return }
+    if id == p.sessions[last].call {
+        for i in 0..p.sessions[last].lines.len() {
+            let line = p.sessions[last].lines[i].clone()
+            if !is_shown_as(line.name, p.sessions[last].is_me(line), was) { continue }
+            p.sessions[last].lines[i].name = .Some(name.clone())
+            p.sessions[last].lines[i].pinned = .Some(name.clone())
+            p.sessions[last].lines[i].is_other = false
+        }
+        if p.sessions[last].stage != .Idle { return p.sessions[last].save(mut p.world) }
+    }
+    let .Some(call) = p.world.call(id) else { return }
+    for i in 0..call.transcript.len() { if is_shown_as(call.transcript[i].name, call.transcript[i].is_me, was) { call.transcript[i].name = .Some(name.clone()) } }
+    p.world.save(call)
+}
+
+priv fn is_shown_as(name: Option<str>, is_me: bool, was: str) -> bool { if name is .Some(n) { baruch_core.text.same(n, was) } else { !is_me && baruch_core.text.same(was, THEM) } }
+
+/// The end of a call saves it and says that it has no final notes. They can be asked for later. If even that trapped, it is over all the same, and
+/// saved a little later.
+pub fn Session.stop_carefully(mut s: Session, mut w: World) {
+    if s.stage != .Listening { return }
+    s.stage = .Stopping
+    s.has_notes = false
+    s.keeps_up_at = .None
+    s.first_notes_at = .None
+    s.is_briefing = false
+    s.is_naming = false
+    s.is_updating = false
+    s.missed = []
+    s.settings_before = .None
+    s.answers.retain { a => !(a.state is .Writing) }
+    s.shown.retain { c => !(c.state is .Looking) }
+    for i in 0..s.lines.len() { s.lines[i].held_until = .None }
+    let mine = s.key
+    for one in w.open {
+        if one.session != mine { continue }
+        w.call_off(one)
+        if one.folder is .Some(folder) { w.out.push(.RemoveTranscripts { folder: folder.clone() }) }
+    }
+    w.open.retain { one => one.session != mine }
+    w.queue.retain { one => one.session != mine }
+    s.let_go_of_files(mut w)
+    // What is translated is kept, and nothing more is.
+    s.translates_until = .Some(w.ms)
+    if w.level > CAREFUL { s.ends_at = .Some(w.ms + TRIES_AGAIN) } else { s.end(mut w, true) }
+}
+
+/// It isn't told before that the call is over.
+pub fn Session.end(mut s: Session, mut w: World, saves: bool) {
+    if saves { s.save(mut w) }
+    s.stage = .Idle
+    s.ends_at = .None
+    w.done(s.call, w.has_call(s.call), false)
+}
+
+/// What was due when it trapped twice: it must not be due again at once, or nothing after it would ever have its turn.
+pub fn Phone.put_off(mut p: Phone, due: Due, level: u64) {
+    let ms = p.world.ms
+    match due {
+        .Request { place } => {
+            let one = p.world.take(place)
+            p.world.call_off(one)
+            p.forget(one)
+        }
+        .Held { session, line } => p.with(session) { mut s, mut w =>
+            for i in 0..s.lines.len() { if s.lines[i].n == line { s.lines[i].held_until = .None } }
+            s.missed.push(Missed { n: line, voice: .None, seconds: 0.0 })
+        },
+        .FirstNotes { session } => p.with(session) { mut s, mut w => s.first_notes_at = .None },
+        .Notes { session } | .Lookup { session } | .Topic { session } | .Translation { session } => p.with(session) { mut s, mut w => s.flows_rest_until = ms + RESTS },
+        .Names { session } => p.with(session) { mut s, mut w =>
+            // Without a last look the notes can be asked for again.
+            s.last_look = .None
+            s.is_last_look = false
+            s.is_naming = false
+            s.has_notes = false
+            w.names_failed(s.key)
+        },
+        .LastWords => for i in 0..p.sessions.len() {
+            if !(p.sessions[i].translates_until is .Some(until) && until <= ms) { continue }
+            p.sessions[i].translates_until = .None
+            p.sessions[i].has_translator = false
+            p.world.has_translated(p.sessions[i].key)
+        },
+        .End { session } => p.with(session) { mut s, mut w => s.end(mut w, level == CAREFUL) },
+        .KeepUp { .. } | .Unsaved => {}  // Seen to in any case.
+    }
+}
+
+/// A request that is over, as if it had never been asked for: what came of it trapped, and so did that it failed.
+pub fn Phone.forget(mut p: Phone, one: Open) {
+    if one.job == .FinalNotes { return p.world.final_failed(one.session, wrong_format()) }
+    p.with(one.session) { mut s, mut w =>
+        match one.purpose {
+            .Flow { request } => s.forget_run(w, request),
+            .Names => s.is_naming = false,
+            .Briefing => s.is_briefing = false,
+            // Those give up by themselves when their time is over.
+            .Lookup { .. } | .Topic { .. } | .Translation { .. } => {}
+        }
+    }
+}

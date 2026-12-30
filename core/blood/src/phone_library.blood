@@ -68,6 +68,7 @@ pub fn World.save_again_later(mut w: World) {
 
 /// One from disk, as the app starts.
 pub fn World.load(mut w: World, file: [u8]) {
+    if w.is_careful { return w.unreadable += 1 }
     let call = try { SavedCall.read(file)? } catch { _ => {
         w.unreadable += 1
         return
@@ -145,7 +146,7 @@ pub fn World.rename_speaker(mut w: World, id: str, was: str, name: str) {
 
 /// The last translations come after the call was saved.
 pub fn World.keep_translations(mut w: World, s: Session) {
-    for i in 0..w.writings.len() { if w.writings[i].session == s.key || w.writings[i].names_of == s.key { w.writings[i].is_translating = false } }
+    w.has_translated(s.key)
     let .Some(call) = w.call(s.call) else { return }
     let has_changed = false
     for i in 0..call.transcript.len() {
@@ -156,6 +157,10 @@ pub fn World.keep_translations(mut w: World, s: Session) {
         }
     }
     if has_changed { w.save(call) }
+}
+
+pub fn World.has_translated(mut w: World, session: u64) {
+    for i in 0..w.writings.len() { if w.writings[i].session == session || w.writings[i].names_of == session { w.writings[i].is_translating = false } }
 }
 
 /// The names of the call that just ended.
@@ -209,6 +214,12 @@ priv fn World.writing_by(w: World, session: u64) -> Option<u64> {
     .None
 }
 
+/// Whether anything was said in the call whose notes this session writes.
+pub fn World.has_lines(w: World, session: u64) -> bool {
+    let .Some(i) = w.writing_by(session) else { return false }
+    if w.call(w.writings[i].id) is .Some(call) { call.transcript.len() > 0 } else { false }
+}
+
 pub fn World.final_came(mut w: World, session: u64, notes: FinalNotes, title: Option<str>) {
     let .Some(i) = w.writing_by(session) else { return }
     // It may have been renamed or deleted in the meantime.
@@ -233,7 +244,15 @@ pub fn World.final_came(mut w: World, session: u64, notes: FinalNotes, title: Op
 }
 
 pub fn World.final_failed(mut w: World, session: u64, failure: Failure) {
-    let .Some(i) = w.writing_by(session) else { return }
+    if w.writing_by(session) is .Some(i) { w.not_written(i, failure) }
+}
+
+/// After traps: the last look for names never ended.
+pub fn World.names_failed(mut w: World, session: u64) {
+    for i in 0..w.writings.len() { if w.writings[i].names_of == session && w.writings[i].session == 0 && w.writings[i].is_written is .None { return w.not_written(i, wrong_format()) } }
+}
+
+priv fn World.not_written(mut w: World, i: u64, failure: Failure) {
     w.writings[i].is_written = .Some(false)
     let id = w.writings[i].id.clone()
     if !w.has_call(id) { return }

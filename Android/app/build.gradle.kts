@@ -88,6 +88,7 @@ if (!callsInSwift) {
         systemProperty("fixtures", core.resolve("fixtures").path)
         systemProperty("hasTraps", hasTraps)
         findProperty("phoneCalls")?.let { systemProperty("phoneCalls", it) }  // More calls, made with shared/record/record.sh.
+        findProperty("trapCalls")?.let { systemProperty("trapCalls", it) }  // Which ones PhoneRandomTrapTest makes up, such as 1-100.
         maxHeapSize = "2g"
     }
 }

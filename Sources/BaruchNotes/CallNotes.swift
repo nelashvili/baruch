@@ -342,6 +342,9 @@ public final class CallNotes {
         }
     }
 
+    /// Whether the final notes would cover all these lines. If not, they have to be written from the saved call.
+    package func covers(_ ids: some Sequence<UUID>) -> Bool { !flow.hasLostLines && Set(ids).isSubset(of: lines.map(\.id)) }
+
     /// Once the call is over and its last line is in: no more live notes, hints or lookups. An answer on its way still comes, until `finish`.
     public func end() { tell(.ended) }
 
@@ -407,6 +410,7 @@ public final class CallNotes {
             isUpdatingNotes = false
             for waiting in waitingForUpdate { waiting.resume() }
             waitingForUpdate = []
+        case .nothingSaid where !lines.isEmpty: endFinal(.failure(ClaudeError.wrongFormat))  // Notes of nothing aren't those of this call.
         case .finalDone, .nothingSaid: endFinal(.success(summary ?? CallSummary()))
         case .finalFailed(let request): endFinal(.failure(errors[request] ?? ClaudeError.wrongFormat))
         case .over:

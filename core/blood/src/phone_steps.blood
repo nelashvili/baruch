@@ -45,6 +45,7 @@ pub fn Phone.new(up: SetUp, ms: i64, date: f64) -> Phone {
 
 pub fn Phone.step(mut p: Phone, event: Event, level: u64) {
     p.world.is_careful = level >= CAREFUL
+    p.catch_up(level)
     match event {
         .Perform { json } => p.perform(json),
         .Reply { id, json } => p.reply(id, json, level),
@@ -52,7 +53,7 @@ pub fn Phone.step(mut p: Phone, event: Event, level: u64) {
         .Loaded => p.world.loaded(),
         .MyVoice { file } => {
             p.world.has_my_voice = true
-            p.world.my_voice = my_voice_in(file)
+            if level < CAREFUL { p.world.my_voice = my_voice_in(file) }
         }
         .Wrote { place, problem } => p.world.wrote(place, problem),
         .Deleted { place, problem } => {
@@ -68,7 +69,7 @@ pub fn Phone.step(mut p: Phone, event: Event, level: u64) {
 }
 
 /// Does something with one of the sessions, if it is still there.
-priv fn Phone.with(mut p: Phone, key: u64, work: (mut Session, mut World) -> ()) {
+pub fn Phone.with(mut p: Phone, key: u64, work: (mut Session, mut World) -> ()) {
     for i in 0..p.sessions.len() { if p.sessions[i].key == key { return work(mut p.sessions[i], mut p.world) } }
 }
 
@@ -103,7 +104,10 @@ priv fn Phone.begin_final_notes(mut p: Phone) -> bool {
             return true
         }
         let key = one.names_of
-        if !one.is_live {
+        let is_whole = one.is_live && p.has_noted(key, call)
+        if !is_whole {
+            // After a trap they may lack a line, and the saved call has all of them. Whatever still goes on for the notes ends as it does otherwise.
+            if one.is_live { p.with(key) { mut s, mut w => s.tell_flow(mut w, .Stop) } }
             let s = Session.of_saved(mut p.world, call)
             key = s.key
             // The one on screen stays the last.
@@ -116,7 +120,12 @@ priv fn Phone.begin_final_notes(mut p: Phone) -> bool {
     false
 }
 
-/// Only the notes of a call from before.
+priv fn Phone.has_noted(p: Phone, session: u64, call: SavedCall) -> bool {
+    for i in 0..p.sessions.len() { if p.sessions[i].key == session { return p.sessions[i].has_noted(call) } }
+    false
+}
+
+/// Only the notes of a saved call.
 priv fn Session.of_saved(mut w: World, call: SavedCall) -> Session {
     let s = Session.new(mut w, call.id)
     s.has_notes = true
@@ -138,7 +147,7 @@ priv fn Phone.clear_up(mut p: Phone) {
     let left: Vec<Session> = []
     for i in 0..p.sessions.len() {
         let key = p.sessions[i].key
-        let is_busy = i == p.sessions.len() - 1 || p.sessions[i].translates_until is .Some(_) || p.sessions[i].last_look is .Some(_) || p.world.is_needed(key)
+        let is_busy = i == p.sessions.len() - 1 || p.sessions[i].translates_until is .Some(_) || p.sessions[i].last_look is .Some(_) || p.sessions[i].ends_at is .Some(_) || p.world.is_needed(key)
         if is_busy { left.push(p.sessions[i].clone()) } else { p.sessions[i].let_go_of_files(mut p.world) }
     }
     if left.len() < p.sessions.len() { p.sessions = left }
@@ -154,7 +163,7 @@ priv fn World.is_needed(w: World, session: u64) -> bool {
 // MARK: Time
 
 @derive(Copy)
-priv enum Due {
+pub enum Due {
     Request { place: u64 }
     KeepUp { session: u64 }
     Held { session: u64, line: u64 }
@@ -166,6 +175,8 @@ priv enum Due {
     Names { session: u64 }
     /// The last translations of a call that is over. `go_on` sees to it.
     LastWords
+    /// Of a call that couldn't be saved when it ended.
+    End { session: u64 }
     Unsaved
 }
 
@@ -185,17 +196,20 @@ priv fn Phone.next_due(p: Phone) -> Option<(i64, Due)> {
         sooner(mut best, s.first_notes_at, .FirstNotes { session: s.key })
         for line in s.lines { sooner(mut best, line.held_until, .Held { session: s.key, line: line.n }) }
         if s.has_notes {
-            sooner(mut best, s.flow.wake_at(), .Notes { session: s.key })
-            sooner(mut best, s.lookups.wake_at(baruch_core.lookups.Settings {}), .Lookup { session: s.key })
-            sooner(mut best, s.topics.wake_at(baruch_core.topics.Settings {}), .Topic { session: s.key })
+            sooner(mut best, s.rested(s.flow.wake_at()), .Notes { session: s.key })
+            sooner(mut best, s.rested(s.lookups.wake_at(baruch_core.lookups.Settings {})), .Lookup { session: s.key })
+            sooner(mut best, s.rested(s.topics.wake_at(baruch_core.topics.Settings {})), .Topic { session: s.key })
         }
-        sooner(mut best, s.translations.wake_at(), .Translation { session: s.key })
+        sooner(mut best, s.rested(s.translations.wake_at()), .Translation { session: s.key })
         sooner(mut best, if s.last_look is .Some(look) { .Some(look.by) } else { .None }, .Names { session: s.key })
         sooner(mut best, s.translates_until, .LastWords)
+        sooner(mut best, s.ends_at, .End { session: s.key })
     }
     sooner(mut best, p.world.saves_again_at, .Unsaved)
     best
 }
+
+priv fn Session.rested(s: Session, at: Option<i64>) -> Option<i64> { if at is .Some(time) { .Some(std.num.max(time, s.flows_rest_until)) } else { .None } }
 
 /// When to send the next `Tick` or to ask for news, at the latest.
 pub fn Phone.wake_at(p: Phone) -> Option<i64> {
@@ -208,6 +222,7 @@ priv fn Phone.pass_time(mut p: Phone, level: u64) {
         // Whatever trapped would be due again at once.
         p.rests_until = p.world.ms + 2000
         p.news_at = .Some(p.world.ms + 2000)
+        if p.next_due() is .Some((time, due)) && time <= p.world.ms { p.put_off(due, level) }
         for i in 0..p.sessions.len() { if p.sessions[i].keeps_up_at is .Some(_) { p.sessions[i].keep_up(mut p.world) } }
         if p.world.saves_again_at is .Some(at) && at <= p.world.ms {
             p.world.saves_again_at = .None
@@ -236,9 +251,12 @@ priv fn Phone.pass_time(mut p: Phone, level: u64) {
             .Translation { session } => p.with(session) { mut s, mut w => s.tell_translations(mut w, .Tick) },
             .Names { session } => p.with(session) { mut s, mut w => s.give_up_last_look(mut w) },
             .LastWords => {}
+            .End { session } => p.with(session) { mut s, mut w => s.end(mut w, true) },
             .Unsaved => p.world.save_again(.None),
         }
         p.go_on()
+        // After a trap one at a time, so that it is known which of them it was.
+        if level > 0 { return }
     }
 }
 
@@ -251,7 +269,7 @@ priv fn Phone.reply(mut p: Phone, id: i64, json: Vec<u8>, level: u64) {
         // Even a failure trapped, so nobody waits for it any more.
         let .Some(i) = place else { return }
         let one = p.world.take(i)
-        p.world.final_failed(one.session, wrong_format())
+        p.forget(one)
         return p.world.settle()
     }
     try {
@@ -292,7 +310,7 @@ pub fn Json.settings(j: Json, at: u64) -> Settings fails { Unreadable } {
     Settings {
         user_name: j.text(at, "userName")?, is_proactive: j.flag(at, "isProactive")?, looks_things_up: j.flag(at, "looksThingsUp")?, searches_web: j.flag(at, "searchesWeb")?,
         writes_briefing: j.flag(at, "writesBriefing")?, tells_voices_apart: j.flag(at, "tellsVoicesApart")?, translates_with_assistant: j.flag(at, "translatesWithAssistant")?,
-        has_key: j.flag(at, "hasKey")?, monthly_limit: j.maybe_number(at, "monthlyLimit")?, account_tools: j.texts(at, "accountTools")?,
+        has_key: j.flag(at, "hasKey")?, key_number: if j.find(at, "keyNumber") is .Some(_) { j.whole(at, "keyNumber")? } else { 0 }, monthly_limit: j.maybe_number(at, "monthlyLimit")?, account_tools: j.texts(at, "accountTools")?,
     }
 }
 
@@ -388,10 +406,14 @@ priv fn Phone.do_command(mut p: Phone, c: Command) {
         let old = p.world.settings.clone()
         if new == old { return }
         p.world.settings = new.clone()
-        if !is_careful { p.sessions[last].settings_changed(mut p.world, old) }
+        if is_careful { p.sessions[last].settings_changed_carefully(p.world, old) } else { p.sessions[last].settings_changed(mut p.world, old) }
     } else if c.kind == "start" {
         let .Some(start) = c.start else { return }
-        if p.sessions[last].stage != .Idle { return }
+        if p.sessions[last].stage == .Listening {
+            if start.id == p.sessions[last].call { return }
+            // Its end trapped at every try, or the app wouldn't begin another.
+            if is_careful { p.sessions[last].stop_carefully(mut p.world) } else { p.sessions[last].stop(mut p.world, "problem") }
+        }
         // A last look for the names of the call before goes on, but no other.
         if !is_careful && !p.sessions[last].is_last_look { p.sessions[last].leave_naming(mut p.world) }
         let s = Session.new(mut p.world, start.id)
@@ -427,6 +449,19 @@ priv fn Phone.do_command(mut p: Phone, c: Command) {
         p.world.my_voice = .None
         p.world.has_my_voice = false
         p.sessions[last].my_voice = .None
+    } else if c.kind == "renameSpeaker" {
+        if c.id is .Some(id) && c.was is .Some(was) && c.name is .Some(name) {
+            if is_careful { p.rename_speaker_carefully(id, was, name, last) } else { p.rename_speaker(id, was, name, last) }
+        }
+    } else if c.kind == "renameCall" {
+        if c.id is .Some(id) && c.name is .Some(name) { p.world.rename(id, name) }
+    } else if c.kind == "removeFile" {
+        if c.id is .Some(id) { p.sessions[last].remove_file(mut p.world, id) }
+    } else if c.kind == "addFile" {
+        if c.name is .Some(name) && c.pages is .Some(pages) {
+            let why: Option<str> = if is_careful { .Some(NOT_OPENED.clone()) } else { p.sessions[last].add_file(mut p.world, name, pages, c.is_paged, c.is_markdown) }
+            if why is .Some(problem) { p.world.file_problem(name, problem) }
+        }
     } else if !is_careful {
         p.do_more(c, last)
     }
@@ -444,10 +479,6 @@ priv fn Phone.do_more(mut p: Phone, c: Command, last: u64) {
         if has_notes { p.sessions[last].look_up_now(mut p.world) }
     } else if c.kind == "translate" {
         p.sessions[last].translate(mut p.world, if c.text is .Some(code) { language_called(code) } else { .None })
-    } else if c.kind == "renameSpeaker" {
-        if c.id is .Some(id) && c.was is .Some(was) && c.name is .Some(name) { p.rename_speaker(id, was, name, last) }
-    } else if c.kind == "renameCall" {
-        if c.id is .Some(id) && c.name is .Some(name) { p.world.rename(id, name) }
     } else if c.kind == "writeNotes" {
         let .Some(id) = c.id else { return }
         if !p.world.has_call(id) { return }
@@ -456,20 +487,16 @@ priv fn Phone.do_more(mut p: Phone, c: Command, last: u64) {
         if p.world.call(id) is .Some(call) && call.final_notes is .None { p.world.start_writing(id, 0, false) }
     } else if c.kind == "share" {
         if c.id is .Some(id) && p.world.call(id) is .Some(call) { p.world.share(call, c.text ?? "") }
-    } else if c.kind == "addFile" {
-        let .Some(name) = c.name else { return }
-        let .Some(pages) = c.pages else { return }
-        if p.sessions[last].add_file(mut p.world, name, pages, c.is_paged, c.is_markdown) is .Some(why) {
-            let told = Writer.new()
-            told.open()
-            told.put_text("name", name)
-            told.put_text("why", why)
-            told.close()
-            p.world.tell("fileProblem", told.text())
-        }
-    } else if c.kind == "removeFile" {
-        if c.id is .Some(id) { p.sessions[last].remove_file(mut p.world, id) }
     }
+}
+
+priv fn World.file_problem(mut w: World, name: str, why: str) {
+    let told = Writer.new()
+    told.open()
+    told.put_text("name", name)
+    told.put_text("why", why)
+    told.close()
+    w.tell("fileProblem", told.text())
 }
 
 /// Everyone shown as `was`, in the call going on or a saved one.

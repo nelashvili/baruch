@@ -21,7 +21,7 @@ What was checked, for each: the code and the tests as they were on 29 December 2
 - **Hints.** End on `[done]`, or after 3 failures in a row.
 - **Quiet.** Nothing starts by itself. An automatic update and hidden answers are called off; an answer on screen is finished.
 - **The end.** `end`, once the last line is in: no more live notes, hints or lookups, also while the final notes wait for the last names or never come. Answers on their way are finished.
-- **Final notes.** `finish` first cancels all else. One more try after 5 s if the failure `mayPass`. They count as asked by hand, so a pause doesn't hold them up. Can be called again after a failure.
+- **Final notes.** `finish` first cancels all else. One more try after 5 s if the failure `mayPass`. They count as asked by hand, so a pause doesn't hold them up. Can be called again after a failure. If they would lack a line of the saved call (`covers`), they are written from that instead.
 
 **Must hold**
 - A cancelled run touches nothing, though the new one has the same id.

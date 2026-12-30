@@ -40,7 +40,7 @@ pub fn Session.begin(mut s: Session, mut w: World, start: Start) {
     s.language = start.language ?? .English
     s.translates = w.settings.translates_with_assistant
     s.keeps_up_at = .Some(w.ms + 2000)
-    if w.is_careful { return }
+    if w.is_careful { return s.starts_translating = true }
     s.start_translating(mut w, start.language)
     s.start_notes(mut w)
 }
@@ -58,7 +58,7 @@ priv fn Session.main_language(s: Session) -> baruch_core.prompts.Language {
 }
 
 /// Can be called again when the user has given a key meanwhile.
-priv fn Session.start_notes(mut s: Session, mut w: World) {
+pub fn Session.start_notes(mut s: Session, mut w: World) {
     s.needs_key = !w.settings.has_key
     if s.needs_key { return }
     s.has_notes = true
@@ -77,7 +77,7 @@ priv fn Session.start_notes(mut s: Session, mut w: World) {
     s.quiet(mut w, !w.settings.is_proactive)
     s.use_translator(true)
     s.tell_translations(mut w, .Recheck)
-    let all = [l.n for l in s.lines if l.held_until is .None]
+    let all = [l.n for l in s.lines if l.is_handed_on]
     for n in all { s.note_said(mut w, n) }
     s.tell_flow(mut w, .Start)
     if w.settings.writes_briefing && w.settings.looks_things_up && w.settings.is_proactive && s.account_tools.len() > 0 {
@@ -119,8 +119,9 @@ pub fn Session.settings_changed(mut s: Session, mut w: World, old: Settings) {
     let new = w.settings.clone()
     if !(new.writes_briefing && new.looks_things_up && new.is_proactive) { s.stop_briefing(mut w) }
     s.translates = new.translates_with_assistant
-    if s.has_notes && (new.has_key != old.has_key || new.monthly_limit != old.monthly_limit) { s.start_over() }
-    if new.has_key != old.has_key { s.use_translator(new.has_key && s.has_notes) }  // A new key is tried at once.
+    let is_other_key = new.has_key != old.has_key || new.key_number != old.key_number
+    if s.has_notes && (is_other_key || new.monthly_limit != old.monthly_limit) { s.start_over() }
+    if is_other_key { s.use_translator(new.has_key && s.has_notes) }  // A new key is tried at once.
     s.tell_translations(mut w, .Recheck)
     if s.has_notes {
         s.answers_by_itself(mut w, new.is_proactive)
@@ -155,25 +156,6 @@ pub fn Session.stop(mut s: Session, mut w: World, ending: str) {
     if !is_kept { return w.done(s.call, false, false) }  // Nobody spoke, so nothing is kept.
     if !w.settings.has_key { return w.done(s.call, true, false) }
     s.write_final(mut w, true)
-}
-
-/// Only what mustn't be lost: the rest had stopped with a trap. The final notes can be asked for later.
-pub fn Session.stop_carefully(mut s: Session, mut w: World) {
-    if s.stage != .Listening { return }
-    s.stage = .Stopping
-    s.has_notes = false
-    s.keeps_up_at = .None
-    s.first_notes_at = .None
-    s.is_briefing = false
-    s.is_naming = false
-    let mine = s.key
-    for one in w.open { if one.session == mine { w.call_off(one) } }
-    w.open.retain { one => one.session != mine }
-    w.queue.retain { one => one.session != mine }
-    s.save(mut w)
-    s.let_go_of_files(mut w)
-    s.stage = .Idle
-    w.done(s.call, w.has_call(s.call), false)
 }
 
 /// Tries again. The last call may still lack names, if there was no connection when it ended.
@@ -257,35 +239,44 @@ pub fn Session.hear(mut s: Session, mut w: World, heard: Heard) {
     let line = CallLine {
         n: s.last_line, id: w.new_id(), side, time: heard.began - EPOCH, words: baruch_core.text.pieces(text, .White).len().to_i64(), text, language: heard.language, voice: .None,
     }
-    if w.is_careful {
-        s.put_in(line)
-        return
-    }
-    if w.settings.tells_voices_apart && heard.voice is .Some(voice) { line.voice = s.voice_of(side, voice, heard.ended - heard.began) }
-    if heard.language != s.language {
-        s.language = heard.language
-        if s.has_notes {
-            s.notes_language = s.language_of_notes()
-            s.speaks(mut w, s.language)
-        }
-    }
     // The microphone can hear the other side from the speaker, a moment before or after their own line comes, so the user's lines wait a
     // little: an echo must not look like the user answering.
     let waits = side == .Me && !s.microphone_only
-    if waits && s.is_echo(line) { return }
     if waits { line.held_until = .Some(w.ms + 3000) }
+    if w.is_careful {
+        s.put_in(line)
+        s.missed.push(Missed { n: line.n, voice: heard.voice.clone(), seconds: heard.ended - heard.began })
+        return
+    }
+    if w.settings.tells_voices_apart && heard.voice is .Some(voice) { line.voice = s.voice_of(side, voice, heard.ended - heard.began) }
+    s.is_spoken(mut w, heard.language)
+    if waits && s.is_echo(line) { return }
     s.put_in(line)
+    s.lines_changed()
+    if side == .Them { s.drop_echoes(mut w, line) }
+    if !waits { s.hand_on(mut w, line.n) }
+}
+
+pub fn Session.is_spoken(mut s: Session, mut w: World, language: baruch_core.prompts.Language) {
+    if language == s.language { return }
+    s.language = language
+    if !s.has_notes { return }
+    s.notes_language = s.language_of_notes()
+    s.speaks(mut w, language)
+}
+
+pub fn Session.lines_changed(mut s: Session) {
     if s.has_notes { s.notes_language = s.language_of_notes() }
     s.follow_voices()
     s.update_names()
-    if side == .Them {
-        let echoes = [l.n for l in s.lines if l.side == .Me && line.time - l.time < 30.0 && repeats(l.text, line.text)]
-        if echoes.len() > 0 {
-            s.lines.retain { l => !echoes.contains(l.n) }
-            s.tell_translations(mut w, .Gone { lines: echoes })
-        }
-    }
-    if !waits { s.hand_on(mut w, line.n) }
+}
+
+/// The user's lines that turned out to be this one of the other side.
+pub fn Session.drop_echoes(mut s: Session, mut w: World, line: CallLine) {
+    let echoes = [l.n for l in s.lines if l.side == .Me && line.time - l.time < 30.0 && repeats(l.text, line.text)]
+    if echoes.len() == 0 { return }
+    s.lines.retain { l => !echoes.contains(l.n) }
+    s.tell_translations(mut w, .Gone { lines: echoes })
 }
 
 priv fn Session.put_in(mut s: Session, line: CallLine) {
@@ -294,7 +285,7 @@ priv fn Session.put_in(mut s: Session, line: CallLine) {
     let _ = try s.lines.insert(place, line.clone())
 }
 
-priv fn Session.line(s: Session, n: u64) -> Option<CallLine> {
+pub fn Session.line(s: Session, n: u64) -> Option<CallLine> {
     for line in s.lines { if line.n == n { return .Some(line.clone()) } }
     .None
 }
@@ -304,12 +295,12 @@ pub fn Session.release(mut s: Session, mut w: World, n: u64) {
     let .Some(line) = s.line(n) else { return }
     if line.held_until is .None { return }
     for i in 0..s.lines.len() { if s.lines[i].n == n { s.lines[i].held_until = .None } }
-    if w.is_careful { return }
     if s.is_echo(line) { s.lines.retain { l => l.n != n } } else { s.hand_on(mut w, n) }
 }
 
 /// Once it is sure to stay.
-priv fn Session.hand_on(mut s: Session, mut w: World, n: u64) {
+pub fn Session.hand_on(mut s: Session, mut w: World, n: u64) {
+    for i in 0..s.lines.len() { if s.lines[i].n == n { s.lines[i].is_handed_on = true } }
     s.note_said(mut w, n)
     if s.line(n) is .Some(line) { s.translate_line(mut w, n, line.language, false) }
 }
@@ -326,7 +317,7 @@ priv fn Session.note_said(mut s: Session, mut w: World, n: u64) {
     s.note(mut w, NoteLine { n, is_me, time: line.time, name: line.name.clone(), text: line.text.clone(), characters: baruch_core.text.count(line.text) }, may_be_user)
 }
 
-priv fn Session.is_echo(s: Session, line: CallLine) -> bool {
+pub fn Session.is_echo(s: Session, line: CallLine) -> bool {
     for other in s.lines {
         let apart = other.time - line.time
         if other.side == .Them && apart < 15.0 && apart > -15.0 && repeats(line.text, other.text) { return true }

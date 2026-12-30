@@ -41,10 +41,26 @@ PhoneCore tries an event up to four times, each time with more care:
 - **0 and 1**: all of it.
 - **2**: only what mustn't be lost. A line is added to the transcript, a tick saves and rests for two seconds, and the end of a call saves it and
   says that it has no final notes, which the user can ask for later. A reply counts as one in the wrong format, a saved call as one that can't
-  be read, and news waits for the next change.
-- **3**: as 2, and if a reply traps even so, the final notes that waited for it have failed.
+  be read, and news waits for the next change. What the user turned off is off, and names the user gave are on the lines. What was due when it
+  trapped is put off, so that the rest has its turn.
+- **3**: as 2, but nobody waits any more for a reply that traps even so, and a call that can't even be saved is over all the same. That is tried
+  once more two seconds later.
 
 After that the event is skipped. What a trapped step had allocated is lost until the app ends.
+
+What a careful step left out is made good with the next events, one thing at a time and up to three times each (phone_care.blood): settings, the
+translation, the notes if there is a key, and lines that only the transcript has. **The final notes cover every saved line:** if the notes lack one
+when the final ones begin, those are written from the saved call, as for one from before, without the briefing. Notes of nothing, when something was
+said, count as not written. A start of another call ends one whose end was skipped.
+
+What isn't made good, because the user sees it and can do it again, or because it is little:
+
+- An answer, a lookup, an update of the notes, a translation, sharing or the writing of final notes that was asked for in a step that trapped.
+- A new name in notes that were already written, or were just being written.
+- The names and final notes of a call whose end trapped, until the user asks for the notes, what its translation still lacked, what it taught of the user's voice, and
+  its line in the usage.
+- The final notes on their way for a call that is deleted: the AI finishes them, and nobody gets them.
+- An event that trapped all four times. For a line that is the line, for a start the call, and for a time zone the right times until it changes again.
 
 ## Compared with Swift
 
