@@ -5,3 +5,4 @@ build/
 Tests/bench/data/
 __pycache__/
 .env
+/CLAUDE.md
