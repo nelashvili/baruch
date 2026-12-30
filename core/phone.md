@@ -50,9 +50,11 @@ After that the event is skipped. What a trapped step had allocated is lost until
 
 `Android/shared/record` runs the Swift bridge on a Mac with a made-up AI and clock, and records whole calls: `core/fixtures/phone-calls.jsonl`,
 or as many as you like made up by chance. `PhoneCallsTest` does them again with the real core and compares everything that comes out. Of 900 more made
-up by chance, 870 came out the same. What differs:
+up by chance, about 855 came out the same. A few of the others are different ones each time Swift is recorded, because its order within an instant is
+chance. What differs:
 
 - The order of things that are due in the same millisecond, and what follows from it.
+- Whether the recorder still found the transcript that an `ask` names, before Swift deleted it.
 - When the next call begins or the time is up, Swift sometimes asked for names and called that off at once. Blood doesn't ask.
 - The phone's own time zone counts. What a problem in the log or a failed write says is worded differently.
 
