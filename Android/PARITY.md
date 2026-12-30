@@ -47,5 +47,5 @@ with a stand-in app that plays made-up speech as the other side of an internet c
 - Bluetooth headsets, and how much battery an hour takes.
 - Whether the connection to the phone survives developer options being turned off.
 - Calls in Blood on a real phone. In the emulator, whole made-up calls work (`Android/whole-calls.sh`), calls saved by the Swift version open, and a call goes on being there when the app is killed in the middle of it. The lines were put in as text, so without sound.
-- A full phone: that Baruch goes on running after a call that can't be saved, and that an update waits or asks, is only in unit tests and not seen on a screen.
+- A full phone, on a real one. In the emulator, with made-up lines in place of the speech models, Baruch said so during the call and after it, went on running until there was room, saved the call and said that too, and "Update now" asked first.
 - Any phone other than this one.
