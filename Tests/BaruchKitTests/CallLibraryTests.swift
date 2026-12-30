@@ -187,7 +187,7 @@ final class CallLibraryTests {
     }
 
     @Test func everyLanguageHasTheWordsForAFile() {
-        #expect(CallWords.table.count == 12 && CallWords.table.values.allSatisfy { $0.count == 14 && !$0.contains("") })
+        #expect(CallWordsInSwift.table.count == 12 && CallWordsInSwift.table.values.allSatisfy { $0.count == 14 && !$0.contains("") })
         var call = call()
         #expect(call.markdown.contains("## Transcript"))
         call.language = .french

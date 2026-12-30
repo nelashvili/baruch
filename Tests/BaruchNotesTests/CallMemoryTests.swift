@@ -173,7 +173,7 @@ struct CallMemoryTests {
         var memory = CallMemory()
         for i in 0..<20 {
             memory.update(with: (0..<100).map { "fact \(i)-\($0) " + String(repeating: "x", count: 500) }, isWhole: false)
-            #expect(memory.length <= CallMemory.most)
+            #expect(memory.length <= CallMemoryInSwift.most)
         }
         #expect(memory.isFull && memory.facts.last?.hasPrefix("fact 19-") == true)
 

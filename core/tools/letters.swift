@@ -40,3 +40,8 @@ table("FOLDS", "Scalars that change when case, accents and width don't count, ea
 table("FOLDED", "What becomes of those that become several.", parts)
 let a = fold("a")
 table("MARKS", "Ranges of the marks that then go after a Latin, Greek or Cyrillic letter.", ranges { $0.value != 0 && fold(text(0x61, $0.value)) == a })
+let raised = scalars.filter { $0.properties.uppercaseMapping.unicodeScalars.count > 1 }.flatMap { scalar in
+    let capitals = scalar.properties.uppercaseMapping.unicodeScalars.map(\.value)
+    return [scalar.value] + capitals + Array(repeating: 0, count: 3 - capitals.count)
+}
+table("RAISED", "Scalars whose capital is several, each with those, filled up to three with zeros.", raised)

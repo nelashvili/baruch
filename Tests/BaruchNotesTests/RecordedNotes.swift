@@ -6,7 +6,7 @@ import Testing
 @MainActor
 struct RecordedNotes {
     @Test func recordedNotesStillHold() async {
-        await #expect(processExitsWith: .success) { @MainActor in try await RecordedNotes.all().check("notes.jsonl", atLeast: 100) }
+        await #expect(processExitsWith: .success) { @MainActor in try await RecordedNotes.all().check("notes.jsonl", atLeast: 100, ported: ["wordCount", "memory", "findJSON", "hints", "correct"]) }
     }
 
     struct Label: Codable { var speaker: TranscriptLine.Speaker, name: String? = nil }
@@ -50,9 +50,10 @@ struct RecordedNotes {
             guard let summary = try? JSONDecoder().decode(CallSummary.self, from: Data(json.utf8)) else { return Summary(isWrong: true) }
             return Summary(summary: summary)
         }
+        recorded.on("findJSON", replies) { JSONFinder.object(in: $0).map { String(decoding: $0, as: UTF8.self) } }
         recorded.on("hints", hints) { Hint.parse($0).map { Point(text: $0.text, isCovered: $0.isCovered) } }
         recorded.on("correct", fixes) {
-            Fixed(text: Correction(heard: $0.heard, meant: $0.meant).applied(to: $0.text), isFound: Correction.range(of: $0.heard, in: $0.text) != nil)
+            Fixed(text: Correction(heard: $0.heard, meant: $0.meant).applied(to: $0.text), isFound: Correction.isHeard($0.heard, in: $0.text))
         }
         recorded.on("summaryMarkdown", documents) { given in
             Recorded.setZone(given.zone)
@@ -103,6 +104,21 @@ struct RecordedNotes {
         #"{"title":null,"summary":"","decisions":[],"actionItems":[{"task":"Send","owner":null,"due":null}],"corrections":null}"#, #"{"summary":"","decisions":[],"actionItems":[{"task":"Send"}]}"#,
         #"{"summary":"","decisions":[]}"#, #"{"summary":"","decisions":[],"actionItems":[{"owner":"Maya"}]}"#, #"{"title":5,"summary":"","decisions":[],"actionItems":[]}"#, #"{"summary":"","decisions":[],"actionItems":[],"corrections":[{"heard":"a"}]}"#,
     ]
+
+    private static let replies: [String] = {
+        // What is an object and what isn't, each alone and then with a word before it.
+        let values = ["1", "-0", "1.5e+3", "0.0", "1e-999", "12345678901234567890", "true", "null", "[1,2,]", "[]", "[ {} ]", "{ }", #""""#, #""\u05e9\ud83d\udc4d\/\b\f\n\r\t\"\\\u0000""#, "\"\u{7F}\u{2028} é\"",
+                      "", "01", "-", "+1", "1.", ".5", "1e", "1e999", "0x1", "- 1", "True", "nul", "nullx", "NaN", "'x'", "[1,,2]", "[,]", "[1 2]", "[1,2", #""\x""#, #""\u12""#, #""\u12G4""#, #""\ud83d""#, #""\udc4d""#, #""\ud83dx""#, #""\ud83d\u0041""#, "\"a\nb\"", "\"a\tb\"", "/*x*/1", "\u{A0}1", "\u{0B}1", "\u{FEFF}1"]
+        func deep(_ count: Int, _ open: String, _ middle: String, _ close: String) -> String { String(repeating: open, count: count) + middle + String(repeating: close, count: count) }
+        return [
+            "", "No JSON here.", "{", "}", "{}", "}{}{", "[1,2]", #"[{"a":1}]"#, "{not: json}", #"{"a":"cut off"#, #"{"a":{"b":1}"#, "```json\n{\"a\":\"x\"}\n```", #"Here you go {really}: {"a":"x"} Hope that helps {}."#, #"An open { brace, then {"a":"x"}"#,
+            #"Sure! {"summary":"He said \"use } and {\" שלום","more":{"b":[1,{"c":2}]}} Done."#, #"{"a":1} and {"b":2}"#, #"{"a":1} and {"bc":2}"#, #"{"bc":1} and {"a":2}"#, #"{"a":{"b":1},"c":oops}"#, #"{"a":{"b":1},"c":"{\"d\":\"longer than that\"}",x}"#,
+            #""{" {"a":1}"#, #"say "hi" {"a":1}"#, #"\{"a":1}"#, #"{"a":1}}"#, #"{{"a":1}}"#, #"{"a":1,}"#, #"{"a":1,,}"#, "{,}", "{ , }", #"{"a"}"#, #"{"a":}"#, #"{"a" 1}"#, #"{"a":1 "b":2}"#, #"{"a":1;"b":2}"#, #"{"a":1:2}"#, #"{"a":1,"a":2}"#, #"{"":1}"#, "{1:2}", "{a:1}", "{'a':1}",
+            "{\r\n\t\"a\" : [ 1 , 2 , ] , }", "{\"a\":1}\0", "{\"e\u{301}\":\"é\"}\u{301}", #"{"a\":1}"#, #"{"\ud83d":1}"#, "{\"a\":1//x\n}",
+            // As deep as it may go, and one more.
+            deep(512, #"{"a":"#, "1", "}"), deep(513, #"{"a":"#, "1", "}"), #"{"a":"# + deep(512, "[", "", "]") + "}", #"{"a":"# + deep(513, "[", "", "]") + "}",
+        ] + values.map { #"{"a":\#($0)}"# }
+    }()
 
     private static let hints = [
         "", "Yes, by Friday.", "- One\n- Two", "+ One\n- Two\n+ Three", "  - One  \n\n\t+ Two\t", "Here:\n- One", "- One\nand more\n- Two", "-One", "- ", "-", "+", "- One\r\n- Two\u{2028}- Three", "• One\n• Two", "- - One", "-\u{00A0}One", "– One", "+ ", "- One\n+", "* One",

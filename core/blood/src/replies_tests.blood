@@ -1,0 +1,27 @@
+namespace baruch_core.replies
+
+// The recorded cases go through Swift: `swift test --filter Recorded`. These say what matters most.
+
+test "only a list has hints" {
+    assert hints("- One\n+ Two\nmore\n- ").len() == 2
+    assert hints("- One\n+ Two")[1].is_covered
+    assert hints("Yes.\n- One").len() == 0
+}
+
+priv fn fixed(heard: str, meant: str, text: str) -> str { corrected(Correction { heard: heard.clone(), meant: meant.clone(), text: text.clone() }) }
+
+test "whole words are corrected, and capitals stay" {
+    assert fixed("bat", "bet", "Bat, battery, bat") == "Bet, battery, bet"
+    assert fixed("a", "a a", "a b a") == "a a b a a"
+    assert fixed("ab", "ßa", "Ab") == "SSa"
+    assert fixed("", "x", "text") == "text"
+    // What was put in stands before the next one.
+    assert fixed("-", "x", "--") == "x-"
+}
+
+test "a translation loses what was put around it" {
+    assert translation(Translated { reply: "<line>“Hello \n there”</line>", original: "Hi" }) == "Hello there"
+    assert translation(Translated { reply: "\"Hello\"", original: "\"Hi\"" }) == "\"Hello\""
+    assert says_more(Translated { reply: "One\n\nTwo", original: "One" })
+    assert !says_more(Translated { reply: "One two", original: "One" })
+}

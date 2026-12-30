@@ -85,3 +85,20 @@ extension CoreFunction {
     public static let renameGiven = CoreFunction("given names", baruch_given_rename)
     public static let applyGiven = CoreFunction("given names", baruch_given_apply)
 }
+
+// Prompts and replies: exports_words.blood.
+extension CoreFunction {
+    public static let prompt = CoreFunction("prompts", baruch_prompt)
+    public static let callWords = CoreFunction("prompts", baruch_call_words)
+    public static let memoryLength = CoreFunction("memory", baruch_memory_length)
+    public static let updateMemory = CoreFunction("memory", baruch_memory_update)
+    public static let wordCount = CoreFunction("replies", baruch_word_count)
+    public static let hints = CoreFunction("replies", baruch_hints)
+    public static let correct = CoreFunction("replies", baruch_correct)
+    public static let isHeard = CoreFunction("replies", baruch_is_heard)
+    public static let translation = CoreFunction("replies", baruch_translation)
+    public static let translationSaysMore = CoreFunction("replies", baruch_translation_says_more)
+    public static let withBriefing = CoreFunction("replies", baruch_with_briefing)
+    public static let briefing = CoreFunction("replies", baruch_briefing)
+    public static let findJSON = CoreFunction("replies", baruch_find_json)
+}

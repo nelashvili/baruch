@@ -9,7 +9,7 @@ import Testing
 @MainActor
 struct RecordedCalls {
     @Test func recordedCallsStillHold() async {
-        await #expect(processExitsWith: .success) { @MainActor in try await RecordedCalls.all().check("saved-calls.jsonl", atLeast: 180) }
+        await #expect(processExitsWith: .success) { @MainActor in try await RecordedCalls.all().check("saved-calls.jsonl", atLeast: 180, ported: ["words"]) }
     }
 
     struct Zoned: Codable {

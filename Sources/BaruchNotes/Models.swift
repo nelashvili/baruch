@@ -1,3 +1,4 @@
+import BaruchBlood
 import Foundation
 
 public enum NotesLanguage: String, Sendable, Codable {
@@ -46,8 +47,7 @@ public struct TranscriptLine: Identifiable, Equatable, Sendable, Codable {
 
     /// About how many words it has. Japanese and Chinese have no spaces between them, and take about two characters a word.
     var wordCount: Int {
-        let dense = text.unicodeScalars.count { (0x3040...0x30FF).contains($0.value) || (0x3400...0x9FFF).contains($0.value) }
-        return text.split(whereSeparator: \.isWhitespace).count + dense / 2
+        CoreFunction.wordCount.ask { $0.put(text) } read: { try $0.count() } orSwift: { RepliesInSwift.wordCount(of: text) }
     }
 
     /// Reads a transcript saved as "[19:50:12] Them: text" lines, skipping anything else.
@@ -94,29 +94,26 @@ struct CallMemory: Equatable, Sendable {
     /// Oldest first. Only new ones are written each time, which is much shorter than writing all of it again.
     private(set) var facts: [String] = []
 
-    /// In characters. A full one is written again, shorter; whatever the model does, it never gets longer than `most`.
-    static let full = 4_000, most = 6_000, mostAdded = 3_000
+    /// In characters. A full one is written again, shorter.
+    static let full = 4_000
 
-    var text: String { facts.map { "- \($0)" }.joined(separator: "\n") }
-    var length: Int { facts.reduce(0) { $0 + $1.count + 3 } }
+    var length: Int {
+        CoreFunction.memoryLength.ask { $0.put(facts) } read: { try $0.count() } orSwift: { CallMemoryInSwift(facts: facts).length }
+    }
     var isEmpty: Bool { facts.isEmpty }
     var isFull: Bool { length > Self.full }
 
-    /// `isWhole` if the model was asked to write all of it again.
+    /// `isWhole` if the model was asked to write all of it again. How much of it is kept is in memory.blood.
     mutating func update(with new: [String], isWhole: Bool) {
-        let new = new.flatMap { $0.split(whereSeparator: \.isNewline) }.compactMap { line in
-            let fact = line.trimmingCharacters(in: .whitespaces)
-            let text = fact.hasPrefix("- ") ? String(fact.dropFirst(2)) : fact
-            return text.isEmpty ? nil : String(text.prefix(300))
+        facts = CoreFunction.updateMemory.ask(room: 32_000) {
+            $0.put(facts)
+            $0.put(new)
+            $0.put(isWhole)
+        } read: { try $0.texts() } orSwift: {
+            var memory = CallMemoryInSwift(facts: facts)
+            memory.update(with: new, isWhole: isWhole)
+            return memory.facts
         }
-        // Far too short means that only the new ones came back, and the rest must not go.
-        if isWhole, new.reduce(0, { $0 + $1.count }) > length / 5 {
-            facts = new
-        } else {
-            var length = 0
-            facts += new.filter { !facts.contains($0) }.prefix { length += $0.count + 3; return length <= Self.mostAdded }
-        }
-        while length > Self.most { facts.removeFirst() }
     }
 
     func renamed(_ renaming: Renaming) -> CallMemory {
@@ -168,12 +165,8 @@ public struct Hint: Equatable, Sendable {
 
     /// Lines starting with "- " are still to come and "+ " are covered. Anything else is a short answer, not hints.
     static func parse(_ text: String) -> [Hint] {
-        let lines = text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-        guard let first = lines.first, first.hasPrefix("- ") || first.hasPrefix("+ ") else { return [] }
-        return lines.compactMap { line in
-            guard line.hasPrefix("- ") || line.hasPrefix("+ ") else { return nil }
-            return Hint(text: String(line.dropFirst(2)), isCovered: line.hasPrefix("+"))
-        }
+        CoreFunction.hints.ask(room: text.utf8.count + 256) { $0.put(text) } read: { try $0.list { Hint(text: try $0.text(), isCovered: try $0.bool()) } }
+            orSwift: { RepliesInSwift.hints(in: text) }
     }
 }
 
@@ -192,29 +185,19 @@ public struct Correction: Equatable, Sendable, Codable {
     public init(heard: String, meant: String) { (self.heard, self.meant) = (heard, meant) }
 
     public func applied(to text: String) -> String {
-        var text = text, from = text.startIndex
-        while let range = Self.range(of: heard, in: text, from: from) {
-            // A capital at the start of a sentence stays one.
-            let isCapital = text[range.lowerBound].isUppercase && heard.first?.isLowercase == true
-            let new = isCapital ? meant.prefix(1).uppercased() + meant.dropFirst() : meant
-            let start = text.distance(from: text.startIndex, to: range.lowerBound)
-            text.replaceSubrange(range, with: new)
-            from = text.index(text.startIndex, offsetBy: start + new.count)
-        }
-        return text
+        CoreFunction.correct.ask(room: 2 * text.utf8.count + 64) {
+            $0.put(heard)
+            $0.put(meant)
+            $0.put(text)
+        } read: { try $0.text() } orSwift: { CorrectionInSwift(heard: heard, meant: meant).applied(to: text) }
     }
 
-    /// Whole words only, so "bat" isn't found in "battery".
-    static func range(of words: String, in text: String, from: String.Index? = nil) -> Range<String.Index>? {
-        guard !words.isEmpty else { return nil }
-        var start = from ?? text.startIndex
-        while let range = text.range(of: words, options: .caseInsensitive, range: start..<text.endIndex) {
-            let before = range.lowerBound > text.startIndex ? text[text.index(before: range.lowerBound)] : " "
-            let after = range.upperBound < text.endIndex ? text[range.upperBound] : " "
-            if !before.isLetter, !before.isNumber, !after.isLetter, !after.isNumber { return range }
-            start = range.upperBound
-        }
-        return nil
+    /// Whether the words are there. Whole words only, so "bat" isn't found in "battery".
+    static func isHeard(_ words: String, in text: String) -> Bool {
+        CoreFunction.isHeard.ask {
+            $0.put(words)
+            $0.put(text)
+        } read: { try $0.bool() } orSwift: { CorrectionInSwift.range(of: words, in: text) != nil }
     }
 }
 

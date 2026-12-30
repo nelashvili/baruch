@@ -16,7 +16,7 @@ Write them again only when the behavior was meant to change, and read the differ
 | File | Lines | Written by | What |
 | --- | --- | --- | --- |
 | `prompts.jsonl` | 363 | `RecordedPrompts` | Every prompt and every fixed instruction, over all languages and options |
-| `notes.jsonl` | 126 | `RecordedNotes` | Transcript lines, the memory, the replies with notes and hints, corrections, the notes as Markdown |
+| `notes.jsonl` | 222 | `RecordedNotes` | Transcript lines, the memory, the JSON in a reply, the replies with notes and hints, corrections, the notes as Markdown |
 | `speaker-names.jsonl` | 465 | `RecordedNames` | `SpeakerNamer`: folding, likeness and checking of names. `Renaming` |
 | `speaker-labels.jsonl` | 381 | `RecordedLabels` | `SpeakerLabels`, `GivenNames`, `SpokenNames`, `MyVoice.learned` |
 | `lookups.jsonl` | 701 | `RecordedLookups` | Facts, decisions, topics, cues, private queries, the briefing, translated lines |
@@ -47,7 +47,7 @@ The two older files have an object with its own fields on each line, with `null`
 - Whatever waits for an AI: `core/async-parts.md`.
 - **What the Mac does and the port would get as input:** the language of a file (`language` in the cases), the text of a PDF or Word file, other encodings than UTF-8, a file's permissions.
 - Texts that say when a limit ends, which are told from now, such as "It resets in 2 hours".
-- The reader that finds the JSON in a reply (`JSONFinder`): not recorded yet.
+- Numbers that no reply has, such as `1e+0000000001`, which Foundation refuses in JSON and the port reads.
 - What came out differently from one run to the next: see "Order".
 
 ## Traps

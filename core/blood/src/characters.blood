@@ -72,6 +72,15 @@ pub fn find(text: [u8], words: [u8], from: u64) -> Option<(u64, u64)> {
 
 pub fn contains(text: [u8], words: [u8]) -> bool { find(text, words, 0) is .Some(_) }
 
+/// Whether a text ends with one character.
+pub fn ends_with(text: [u8], character: [u8]) -> bool { text.len() > 0 && same(text[character_before(text, text.len())..], character) }
+
+/// What comes after `words` at the start.
+pub fn after(text: [u8], words: [u8]) -> Option<[u8]> {
+    if text.len() == 0 { return .None }
+    match starts(text, 0, words, split_up(words)) { .Some(end) => .Some(text[end..]), .None => .None }
+}
+
 pub fn has_prefix(text: [u8], words: [u8]) -> bool { words.len() == 0 || (text.len() > 0 && starts(text, 0, words, split_up(words)) is .Some(_)) }
 
 /// The end of `words` if they are at `at`. `key` is what they split up into.
@@ -96,6 +105,65 @@ priv fn starts(text: [u8], at: u64, words: [u8], key: [u32]) -> Option<u64> {
         place = end
     }
     .Some(place)
+}
+
+/// The same as `find` where case doesn't count, and ß is ss. `key` is the words from `without_case`.
+pub fn find_any_case(text: [u8], key: [u32], from: u64) -> Option<(u64, u64)> {
+    if key.len() == 0 { return .None }
+    let first = key[0]
+    let at = from
+    while at < text.len() {
+        // Nearly always decided here.
+        let b = text[at]
+        if (b >= 128 || first >= 128 || (if b >= 'A' && b <= 'Z' { b + 32 } else { b }).to_u32() == first) && starts_any_case(text, at, key) is .Some(end) {
+            return .Some((at, end))
+        }
+        at = character_end(text, at)
+    }
+    .None
+}
+
+priv fn starts_any_case(text: [u8], at: u64, key: [u32]) -> Option<u64> {
+    let place = at
+    let done = 0u64
+    while done < key.len() {
+        if place >= text.len() { return .None }
+        let end = character_end(text, place)
+        for c in without_case(text[place..end]) {
+            if done >= key.len() || key[done] != c { return .None }
+            done += 1
+        }
+        place = end
+    }
+    .Some(place)
+}
+
+/// The code points without case, with accents apart and in order.
+pub fn without_case(text: [u8]) -> Vec<u32> {
+    let result: Vec<u32> = Vec.with_capacity(text.len())
+    let at = 0u64
+    while at < text.len() {
+        let (c, size) = decode(text, at)
+        at += size
+        if c < 128 {
+            result.push(if c >= 'A' && c <= 'Z' { c + 32 } else { c })
+        } else if c == 0x130 {
+            result.push('i')
+            result.push(0x307)
+        } else if c == 0xdf || c == 0x1e9e {
+            result.push('s')
+            result.push('s')
+        } else if c >= 0xfb00 && c <= 0xfb17 && fold_place(c) is .Some(i) {
+            let to = FOLDS[i * 2 + 1]
+            let from = (to >> 3 & 0xfffffff).to_u64()
+            for k in from..from + (to & 7).to_u64() { result.push(FOLDED[k]) }
+        } else {
+            let folded: u32 = std.text.fold_char(std.text.Char(c))
+            push_split(mut result, folded)
+        }
+    }
+    sort_accents(mut result)
+    result
 }
 
 // What a character is goes by its first code point.
@@ -129,6 +197,29 @@ pub fn is_capital(character: [u8]) -> bool {
         at += size
     }
     has_case
+}
+
+/// Whether a whole character is a small letter.
+pub fn is_small(character: [u8]) -> bool { is_equal(lower(character), character) && !is_equal(upper(character), character) }
+
+/// In capitals. ß becomes SS.
+pub fn upper(text: [u8]) -> Vec<u8> {
+    let result: Vec<u8> = Vec.with_capacity(text.len())
+    let at = 0u64
+    while at < text.len() {
+        let (c, size) = decode(text, at)
+        at += size
+        let several = false
+        if c >= 128 {
+            for i in 0..RAISED.len() / 4 {
+                if RAISED[i * 4] != c { continue }
+                for k in 1..4 { if RAISED[i * 4 + k] != 0 { push_scalar(mut result, RAISED[i * 4 + k]) } }
+                several = true
+            }
+        }
+        if !several { push_scalar(mut result, std.text.upper_char(std.text.Char(c))) }
+    }
+    result
 }
 
 priv fn lower_of(c: u32) -> u32 { std.text.lower_char(std.text.Char(c)) }
@@ -207,6 +298,18 @@ pub fn pieces(text: [u8], at: At) -> Vec<(u64, u64)> {
     result
 }
 
+/// About how many words there are. Japanese and Chinese have no spaces between them, and take about two characters a word.
+pub fn word_count(text: [u8]) -> u64 {
+    let dense = 0u64
+    let at = 0u64
+    while at < text.len() {
+        let (c, size) = decode(text, at)
+        if (c >= 0x3040 && c <= 0x30ff) || (c >= 0x3400 && c <= 0x9fff) { dense += 1 }
+        at += size
+    }
+    pieces(text, .White).len() + dense / 2
+}
+
 /// The pieces with one `between` them.
 pub fn joined(text: [u8], pieces: [(u64, u64)], between: str) -> Vec<u8> {
     let result: Vec<u8> = Vec.with_capacity(text.len())
@@ -217,6 +320,11 @@ pub fn joined(text: [u8], pieces: [(u64, u64)], between: str) -> Vec<u8> {
     }
     result
 }
+
+/// The bytes of a text.
+pub fn bytes(text: [u8]) -> [u8] { text }
+
+priv fn is_equal(a: [u8], b: [u8]) -> bool { a == b }
 
 /// What was well-formed text, as text again.
 pub fn text_of(bytes: [u8]) -> str { std.text.from_utf8_lossy(bytes) }

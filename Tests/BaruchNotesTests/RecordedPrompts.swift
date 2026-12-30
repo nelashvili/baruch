@@ -6,7 +6,7 @@ import Testing
 @MainActor
 struct RecordedPrompts {
     @Test func recordedPromptsStillHold() async {
-        await #expect(processExitsWith: .success) { @MainActor in try await RecordedPrompts.all().check("prompts.jsonl", atLeast: 250) }
+        await #expect(processExitsWith: .success) { @MainActor in try await RecordedPrompts.all().check("prompts.jsonl", atLeast: 250, isAllPorted: true) }
     }
 
     struct Said: Codable {

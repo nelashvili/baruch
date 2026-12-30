@@ -39,7 +39,8 @@ struct Recorded {
     }
 
     /// Checks Swift, and for `ported` calls the core too, and what comes of them when the core fails.
-    func check(_ name: String, atLeast count: Int, ported: Set<String> = []) async throws {
+    func check(_ name: String, atLeast count: Int, ported: Set<String> = [], isAllPorted: Bool = false) async throws {
+        let ported = isAllPorted ? Set(replays.keys) : ported
         let file = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../core/fixtures/\(name)").standardized
         if ProcessInfo.processInfo.environment["RECORD_FIXTURES"] != nil {
             var seen: Set<Data> = [], lines = Data()

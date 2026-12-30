@@ -1,0 +1,353 @@
+namespace baruch_core.prompts
+
+// What is sent to the AI with each request: the port of Sources/BaruchNotes/Prompts.swift and of the reading of its replies that is only
+// about their words. Times come in as text, because they go by the time zone and the calendar of the host.
+
+@derive(Copy, Eq, bind.Pack)
+pub enum Kind { Files, Accounts, Web }
+
+@derive(Copy, Eq, bind.Pack)
+pub enum Speaker { Me, Them }
+
+/// One finished line of the transcript.
+@derive(bind.Pack)
+pub struct Line {
+    pub time: str
+    pub speaker: Speaker
+    /// Who said it, when that is known.
+    pub name: Option<str>
+    pub text: str
+}
+
+@derive(bind.Pack)
+pub struct Notes {
+    pub summary: str
+    pub decisions: Vec<str>
+    pub follow_ups: Vec<str>
+}
+
+/// Something looked up, or an excerpt of a file.
+@derive(bind.Pack)
+pub struct Fact {
+    pub text: str
+    pub source: str
+}
+
+/// Who is on the call and what was written about it.
+@derive(bind.Pack)
+pub struct Setting {
+    pub user_name: str
+    pub participants: Vec<str>
+    pub background: str
+}
+
+/// The talk so far, for an answer or for hints.
+@derive(bind.Pack)
+pub struct Talk {
+    pub setting: Setting
+    pub files: Vec<Fact>
+    pub found: Vec<Fact>
+    pub notes: Notes
+    pub memory: Vec<str>
+    pub recent: Vec<Line>
+    pub slide: str
+    pub question: Option<str>
+}
+
+@derive(bind.Pack)
+pub enum Request {
+    // Fixed text. `someone` is what a voice that wasn't recognized is called.
+    NotesInstructions { language: Language, spoken: Language, microphone_only: bool, someone: str }
+    AnswerInstructions { language: Language, microphone_only: bool, someone: str }
+    HintsInstructions { language: Language, microphone_only: bool, someone: str }
+    SummaryInstructions { language: Language, microphone_only: bool, someone: str }
+    BriefingInstructions { language: Language }
+    LookupInstructions { kinds: Vec<Kind>, microphone_only: bool, someone: str }
+    MatterInstructions { searches_web: bool, microphone_only: bool, someone: str }
+    SideAgentInstructions { language: Language }
+    FilesInstructions { language: Language }
+    AccountsInstructions { language: Language }
+    WebInstructions { language: Language, today: str }
+    SpeakerInstructions
+    TranslationInstructions { from: Language, to: Language }
+    NotesSchema
+    SummarySchema
+    SpeakerSchema
+    // What goes with them.
+    Notes { setting: Setting, previous: Notes, memory: Vec<str>, context: Vec<Line>, new: Vec<Line>, slide: str }
+    Answer { talk: Talk, detected: bool }
+    Hints { talk: Talk, hints: str }
+    Summary { setting: Setting, lines: Vec<Line>, slides: Vec<str> }
+    Briefing { now: str, setting: Setting, app: str, title: str }
+    Lookup { now: str, setting: Setting, files: str, earlier: Vec<str>, before: Vec<Line>, just_said: Vec<Line>, is_requested: bool }
+    Matter { now: str, setting: Setting, earlier: Vec<str>, so_far: str, new: Vec<Line> }
+    SideAgent { now: str, user_name: str, participants: Vec<str>, past_calls: Vec<str>, shown: Vec<str>, query: str, wants_cv: bool, web: str }
+    Files { query: str, excerpts: Vec<Fact> }
+    Accounts { now: str, user_name: str, participants: Vec<str>, query: str }
+    Web { query: str }
+    Speakers { user_name: str, participants: Vec<str>, lines: Vec<baruch_core.names.Line> }
+    Translation { text: str, to: Language }
+}
+
+pub fn write(r: Request) -> str {
+    match r {
+        .NotesInstructions { language, spoken, microphone_only, someone } => notes_instructions(language, spoken, microphone_only, someone),
+        .AnswerInstructions { language, microphone_only, someone } => answer_instructions(language, microphone_only, someone),
+        .HintsInstructions { language, microphone_only, someone } => hints_instructions(language, microphone_only, someone),
+        .SummaryInstructions { language, microphone_only, someone } => summary_instructions(language, microphone_only, someone),
+        .BriefingInstructions { language } => briefing_instructions(language),
+        .LookupInstructions { kinds, microphone_only, someone } => lookup_instructions(kinds, microphone_only, someone),
+        .MatterInstructions { searches_web, microphone_only, someone } => matter_instructions(searches_web, microphone_only, someone),
+        .SideAgentInstructions { language } => side_agent_instructions(language),
+        .FilesInstructions { language } => files_instructions(language),
+        .AccountsInstructions { language } => accounts_instructions(language),
+        .WebInstructions { language, today } => web_instructions(language, today),
+        .SpeakerInstructions => SPEAKER_INSTRUCTIONS.clone(),
+        .TranslationInstructions { from, to } => translation_instructions(from, to),
+        .NotesSchema => NOTES_SCHEMA.clone(),
+        .SummarySchema => SUMMARY_SCHEMA.clone(),
+        .SpeakerSchema => SPEAKER_SCHEMA.clone(),
+        .Notes { setting, previous, memory, context, new, slide } => {
+            let p = Parts.new()
+            p.section("background", setting.background)
+            p.people(setting.user_name, setting.participants)
+            p.section("notes_so_far", described(previous))
+            p.section("memory", listed(memory))
+            p.section("already_in_notes", transcript(context))
+            p.section("new_transcript", transcript(new))
+            p.section("slide", slide)
+            p.add(if baruch_core.memory.is_full(memory) { WHOLE_MEMORY } else { "Update the notes." })
+            p.text
+        }
+        .Answer { talk, detected } => {
+            let p = Parts.new()
+            p.talk(talk)
+            p.section("question", talk.question ?? "")
+            p.add(if detected {
+                detected_task()
+            } else if talk.question is .Some(_) {
+                "The user asked for help with <question>. Give them something to say."
+            } else {
+                OPEN_TASK.clone()
+            })
+            p.text
+        }
+        .Hints { talk, hints } => {
+            let p = Parts.new()
+            p.talk(talk)
+            p.section("question", talk.question ?? "The latest open question in the transcript.")
+            p.section("hints", hints)
+            p.add("Update the hints.")
+            p.text
+        }
+        .Summary { setting, lines, slides } => {
+            let p = Parts.new()
+            p.setting(setting)
+            p.section("transcript", transcript(lines))
+            p.section("slides", std.text.join(slides, "\n---\n"))
+            p.add("Write the final notes.")
+            p.text
+        }
+        .Briefing { now, setting, app, title } => {
+            let p = Parts.new()
+            p.section("time_now", now)
+            p.people(setting.user_name, setting.participants)
+            p.section("meeting_app", app)
+            p.section("meeting_title", title)
+            p.section("background", setting.background)
+            p.add("Look up what helps for this call and write the briefing.")
+            p.text
+        }
+        .Lookup { now, setting, files, earlier, before, just_said, is_requested } => {
+            let p = Parts.new()
+            p.section("time_now", now)
+            p.setting(setting)
+            p.section("files", files)
+            p.section("already_looked_up", lines_of(earlier))
+            p.section("transcript", transcript(before))
+            p.section("just_said", transcript(just_said))
+            p.add(if is_requested {
+                "The user asks for a lookup of what was just said. Pick the one thing they most likely want to know; none only if there is nothing to find."
+            } else {
+                "Is there something to look up now for just_said?"
+            })
+            p.text
+        }
+        .Matter { now, setting, earlier, so_far, new } => {
+            let p = Parts.new()
+            p.section("time_now", now)
+            p.setting(setting)
+            p.section("already_looked_up", lines_of(earlier))
+            p.section("so_far", so_far)
+            p.section("new", transcript(new))
+            p.add("Is there something from before this call to look up now?")
+            p.text
+        }
+        .SideAgent { now, user_name, participants, past_calls, shown, query, wants_cv, web } => {
+            let p = Parts.new()
+            p.section("time_now", now)
+            p.people(user_name, participants)
+            p.section("past_calls", std.text.join(past_calls, "\n\n"))
+            p.section("already_shown", lines_of(shown))
+            p.section("topic", query)
+            if wants_cv { p.section("cv_wanted", "yes") }
+            p.section("online", web)
+            p.text
+        }
+        .Files { query, excerpts } => {
+            let p = Parts.new()
+            p.excerpts(excerpts, "\n\n")
+            p.section("query", query)
+            p.text
+        }
+        .Accounts { now, user_name, participants, query } => {
+            let p = Parts.new()
+            p.section("time_now", now)
+            p.people(user_name, participants)
+            p.section("query", query)
+            p.text
+        }
+        .Web { query } => {
+            let p = Parts.new()
+            p.section("query", query)
+            p.text
+        }
+        .Speakers { user_name, participants, lines } => {
+            let p = Parts.new()
+            p.people(user_name, participants)
+            let numbered = ""
+            for i in 0..lines.len() {
+                if i > 0 { numbered.push("\n") }
+                numbered.push("[$i] ${lines[i].speaker}: ${in_one_line(lines[i].text)}")
+            }
+            p.section("transcript", numbered)
+            p.add("Name the labels you can.")
+            p.text
+        }
+        .Translation { text, to } => "Translate into ${to.name()} what was said on the call:\n<line>${without_line_tags(text)}</line>",
+    }
+}
+
+// MARK: Data
+
+/// A prompt that is being put together, with an empty line between its parts.
+priv struct Parts { text: str }
+
+priv fn Parts.new() -> Parts { Parts { text: "" } }
+
+priv fn Parts.add(mut p: Parts, part: str) { p.add_after("\n\n", part) }
+
+priv fn Parts.add_after(mut p: Parts, between: str, part: str) {
+    if p.text.len() > 0 { p.text.push(between) }
+    p.text.push(part)
+}
+
+priv fn Parts.section(mut p: Parts, name: str, text: str) { p.section_after("\n\n", name, text) }
+
+/// Wraps data in a tag. Angle brackets inside are swapped so the data can't close the tag and pose as instructions.
+priv fn Parts.section_after(mut p: Parts, between: str, name: str, text: str) {
+    let bytes = baruch_core.text.trimmed(text)
+    if bytes.len() == 0 { return }
+    let safe: Vec<u8> = Vec.with_capacity(bytes.len() + 16)
+    for b in bytes {
+        if b == '<' { safe.push_bytes("‹") } else if b == '>' { safe.push_bytes("›") } else { safe.push(b) }
+    }
+    p.add_after(between, "<$name>\n${baruch_core.text.text_of(safe)}\n</$name>")
+}
+
+priv fn Parts.people(mut p: Parts, user_name: str, participants: Vec<str>) {
+    p.section("user_name", user_name)
+    p.section("participants", lines_of(participants))
+}
+
+priv fn Parts.setting(mut p: Parts, s: Setting) {
+    p.people(s.user_name, s.participants)
+    p.section("background", s.background)
+}
+
+priv fn Parts.talk(mut p: Parts, t: Talk) {
+    p.setting(t.setting)
+    if t.files.len() > 0 {
+        // One after the other, and then what they are.
+        p.excerpts(t.files, "\n")
+        p.add(ABOUT_EXCERPTS)
+    }
+    let facts = ""
+    for i in 0..t.found.len() {
+        if i > 0 { facts.push("\n") }
+        facts.push("- ${t.found[i].text} [${t.found[i].source}]")
+    }
+    if baruch_core.text.trimmed(facts).len() > 0 {
+        p.section("looked_up", facts)
+        p.add(ABOUT_FACTS)
+    }
+    p.section("notes_so_far", described(t.notes))
+    p.section("memory", listed(t.memory))
+    p.section("transcript", transcript(t.recent))
+    p.section("slide", t.slide)
+}
+
+/// Each in a tag of its own, which its text can't close.
+priv fn Parts.excerpts(mut p: Parts, excerpts: Vec<Fact>, between: str) {
+    for i in 0..excerpts.len() {
+        p.section_after(if i == 0 { "\n\n" } else { between }, "excerpt_${i + 1}", "From ${excerpts[i].source}:\n${excerpts[i].text}")
+    }
+}
+
+priv fn lines_of(texts: Vec<str>) -> str { std.text.join(texts, "\n") }
+
+pub fn listed(texts: Vec<str>) -> str {
+    let result = ""
+    for i in 0..texts.len() {
+        if i > 0 { result.push("\n") }
+        result.push("- ${texts[i]}")
+    }
+    result
+}
+
+priv fn in_one_line(text: str) -> str {
+    baruch_core.text.text_of(baruch_core.text.joined(text, baruch_core.text.pieces(text, .Newline), " "))
+}
+
+/// "Me", "Them", "Them (Dana)", or "In the room (Dana)" for someone with the user.
+priv fn label(line: Line) -> str {
+    match line.name {
+        .None => if line.speaker == .Me { "Me" } else { "Them" },
+        .Some(name) => if line.speaker == .Me { "In the room ($name)" } else { "Them ($name)" },
+    }
+}
+
+/// One line each, so a line can't contain a made-up "Me:" line.
+priv fn transcript(lines: Vec<Line>) -> str {
+    let result = ""
+    for i in 0..lines.len() {
+        if i > 0 { result.push("\n") }
+        result.push("[${lines[i].time}] ${label(lines[i]).replace(":", " ")}: ${in_one_line(lines[i].text)}")
+    }
+    result
+}
+
+priv fn described(n: Notes) -> str {
+    if n.summary.len() == 0 && n.decisions.len() == 0 && n.follow_ups.len() == 0 { return "" }
+    "Summary: ${n.summary}\nDecisions:\n${or_none(n.decisions)}\nFollow-ups:\n${or_none(n.follow_ups)}"
+}
+
+priv fn or_none(items: Vec<str>) -> str { if items.len() == 0 { "(none)" } else { listed(items) } }
+
+/// Without the tags that a line to translate goes between.
+pub fn without_line_tags(text: [u8]) -> str {
+    let result: Vec<u8> = Vec.with_capacity(text.len())
+    let at = 0u64
+    while at < text.len() {
+        let size = if text[at] != '<' { 0u64 } else if starts_with(text, at, "<line>") { 6u64 } else if starts_with(text, at, "</line>") { 7u64 } else { 0u64 }
+        if size == 0 { result.push(text[at]) }
+        at += if size == 0 { 1u64 } else { size }
+    }
+    baruch_core.text.text_of(result)
+}
+
+priv fn starts_with(text: [u8], at: u64, tag: [u8]) -> bool {
+    let end = at + tag.len()
+    // An accent on the last bracket makes it another character.
+    end <= text.len() && text[at..end] == tag && baruch_core.text.end_of(text[end - 1..], 1) == 1
+}

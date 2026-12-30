@@ -1,0 +1,161 @@
+namespace baruch_core.json
+
+// Finds the JSON in what an AI wrote, for one that can't be held to a schema.
+
+/// Where the longest JSON object in the text is, whatever is written around it.
+pub fn object_in(text: [u8]) -> Option<(u64, u64)> {
+    let best: Option<(u64, u64)> = .None
+    let longest = 0u64
+    let start = 0u64
+    while start < text.len() {
+        match skip_object(text, start, 1) {
+            .Some(end) => {
+                if end - start > longest {
+                    longest = end - start
+                    best = .Some((start, end))
+                }
+                start = end
+            }
+            .None => { start += 1 }
+        }
+    }
+    best
+}
+
+// Each of these returns where the value that starts at `at` ends, or nothing if it isn't well formed. They take what Foundation's reader does,
+// which lets a comma stand before the closing bracket.
+
+priv const DEEPEST: u64 = 512
+
+priv fn skip_value(text: [u8], at: u64, depth: u64) -> Option<u64> {
+    if at >= text.len() { return .None }
+    match text[at] {
+        '{' => skip_object(text, at, depth),
+        '[' => skip_list(text, at, depth),
+        '"' => skip_string(text, at),
+        't' => skip_word(text, at, b"true"),
+        'f' => skip_word(text, at, b"false"),
+        'n' => skip_word(text, at, b"null"),
+        _ => skip_number(text, at),
+    }
+}
+
+priv fn skip_object(text: [u8], from: u64, depth: u64) -> Option<u64> {
+    if !is_at(text, from, '{') { return .None }
+    let at = skip_space(text, from + 1)
+    if is_at(text, at, '}') { return .Some(at + 1) }
+    if depth > DEEPEST { return .None }
+    while true {
+        let .Some(name_end) = skip_string(text, at) else { return .None }
+        at = skip_space(text, name_end)
+        if !is_at(text, at, ':') { return .None }
+        let .Some(end) = skip_value(text, skip_space(text, at + 1), depth + 1) else { return .None }
+        at = skip_space(text, end)
+        if is_at(text, at, ',') {
+            at = skip_space(text, at + 1)
+            if is_at(text, at, '}') { return .Some(at + 1) }
+        } else {
+            return if is_at(text, at, '}') { .Some(at + 1) } else { .None }
+        }
+    }
+    .None
+}
+
+priv fn skip_list(text: [u8], from: u64, depth: u64) -> Option<u64> {
+    let at = skip_space(text, from + 1)
+    if is_at(text, at, ']') { return .Some(at + 1) }
+    if depth > DEEPEST { return .None }
+    while true {
+        let .Some(end) = skip_value(text, at, depth + 1) else { return .None }
+        at = skip_space(text, end)
+        if is_at(text, at, ',') {
+            at = skip_space(text, at + 1)
+            if is_at(text, at, ']') { return .Some(at + 1) }
+        } else {
+            return if is_at(text, at, ']') { .Some(at + 1) } else { .None }
+        }
+    }
+    .None
+}
+
+priv fn skip_string(text: [u8], from: u64) -> Option<u64> {
+    if !is_at(text, from, '"') { return .None }
+    let at = from + 1
+    while at < text.len() {
+        let b = text[at]
+        if b == '"' { return .Some(at + 1) }
+        if b < ' ' { return .None }
+        if b != '\\' {
+            at += 1
+            continue
+        }
+        if at + 1 >= text.len() { return .None }
+        match text[at + 1] {
+            '"' | '\\' | '/' | 'b' | 'f' | 'n' | 'r' | 't' => { at += 2 }
+            'u' => {
+                let .Some(first) = code_at(text, at + 2) else { return .None }
+                at += 6
+                // Half of a pair needs the other half.
+                if first >= 0xdc00 && first <= 0xdfff { return .None }
+                if first >= 0xd800 && first <= 0xdbff {
+                    if !is_at(text, at, '\\') || !is_at(text, at + 1, 'u') { return .None }
+                    let .Some(second) = code_at(text, at + 2) else { return .None }
+                    if second < 0xdc00 || second > 0xdfff { return .None }
+                    at += 6
+                }
+            }
+            _ => { return .None }
+        }
+    }
+    .None
+}
+
+priv fn code_at(text: [u8], at: u64) -> Option<u32> {
+    if at + 4 > text.len() { return .None }
+    let code = 0u32
+    for b in text[at..at + 4] {
+        let digit = if b >= '0' && b <= '9' { b - '0' } else if (b | 32) >= 'a' && (b | 32) <= 'f' { (b | 32) - 'a' + 10 } else { return .None }
+        code = code * 16 + digit.to_u32()
+    }
+    .Some(code)
+}
+
+priv fn skip_number(text: [u8], from: u64) -> Option<u64> {
+    let at = if is_at(text, from, '-') { from + 1 } else { from }
+    let whole = skip_digits(text, at)
+    if whole == at || (text[at] == '0' && whole > at + 1) { return .None }
+    at = whole
+    if is_at(text, at, '.') {
+        let end = skip_digits(text, at + 1)
+        if end == at + 1 { return .None }
+        at = end
+    }
+    if is_at(text, at, 'e') || is_at(text, at, 'E') {
+        let digits = if is_at(text, at + 1, '+') || is_at(text, at + 1, '-') { at + 2 } else { at + 1 }
+        let end = skip_digits(text, digits)
+        if end == digits { return .None }
+        at = end
+    }
+    // One that is too large for a Double isn't taken either. One that is too small is.
+    let is_finite = try { std.num.parse_f64_bytes(text[from..at])? <= 1.7976931348623157e308 } catch { _ => false }
+    if is_finite { .Some(at) } else { .None }
+}
+
+priv fn skip_digits(text: [u8], from: u64) -> u64 {
+    let at = from
+    while at < text.len() && text[at] >= '0' && text[at] <= '9' { at += 1 }
+    at
+}
+
+priv fn skip_word(text: [u8], at: u64, word: [u8]) -> Option<u64> {
+    let end = at + word.len()
+    if end <= text.len() && text[at..end] == word { .Some(end) } else { .None }
+}
+
+priv fn skip_space(text: [u8], from: u64) -> u64 {
+    let at = from
+    while at < text.len() && (text[at] == ' ' || (text[at] >= 9 && text[at] <= 10) || text[at] == 13) { at += 1 }
+    at
+}
+
+priv fn is_at(text: [u8], at: u64, b: u8) -> bool { at < text.len() && text[at] == b }

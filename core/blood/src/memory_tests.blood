@@ -1,0 +1,25 @@
+namespace baruch_core.memory
+
+priv fn facts(count: i64, size: i64) -> Vec<str> {
+    let result: Vec<str> = []
+    for i in 0..count {
+        let fact = "$i "
+        while fact.len() < size.to_u64() { fact.push("x") }
+        result.push(fact)
+    }
+    result
+}
+
+test "a memory never gets longer than it may" {
+    let memory: Vec<str> = []
+    for i in 0i64..20 {
+        memory = updated(Update { facts: memory, new: facts(5 + i, 250), is_whole: i % 3 == 0 })
+        assert length(memory) <= MOST
+    }
+}
+
+test "far too little in place of all of it is only added" {
+    let old = facts(4, 100)
+    assert updated(Update { facts: old.clone(), new: ["- one"], is_whole: true }).len() == 5
+    assert updated(Update { facts: old, new: facts(1, 200), is_whole: true }).len() == 1
+}
