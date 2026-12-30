@@ -5,6 +5,8 @@ import Synchronization
 public enum ClaudeError: LocalizedError, Equatable, Sendable {
     case notInstalled
     case notLoggedIn
+    /// Only on the phone, where Claude needs a key: there is one, but Anthropic doesn't accept it.
+    case keyRefused
     case usageLimit(resetsAt: Date?, UsageLimit? = nil)
     case timedOut
     /// The AI doesn't help during calls. The reason is a whole sentence for the user.
@@ -42,6 +44,7 @@ public enum ClaudeError: LocalizedError, Equatable, Sendable {
             String(localized: "The claude command wasn't found. Install Claude Code from claude.com/claude-code, then try again.")
         case .notLoggedIn:
             String(localized: "Claude isn't logged in. Run \"claude auth login\" in Terminal, then try again.")
+        case .keyRefused: String(localized: "Anthropic doesn't accept your key. Change it in Settings, then try again.")
         case .usageLimit(let reset, let limit): Self.sentence(limit, reset, for: "Claude")
         case .timedOut:
             String(localized: "The assistant took too long to reply. Check your internet connection.")
@@ -90,7 +93,7 @@ public enum ClaudeError: LocalizedError, Equatable, Sendable {
             case .noAnswer, .noConnection, .overloaded, .serverError, .other: true
             case .wrongFormat, .notStarted, .loginNotRead, .toolsNotLimited, .hooksOff, .toolsNotListed, .notKeptApart, .requestRefused, .tooLong, .noModel: false
             }
-        case .notInstalled, .notLoggedIn, .usageLimit, .unavailable: false
+        case .notInstalled, .notLoggedIn, .keyRefused, .usageLimit, .unavailable: false
         }
     }
 }

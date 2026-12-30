@@ -116,6 +116,7 @@ struct AgyTests {
         #expect(ClaudeError.notLoggedIn.message(for: .codex).contains("codex login"))
         #expect(ClaudeError.usageLimit(resetsAt: nil).message(for: .agy) == "Your Antigravity usage limit is reached.")
         #expect(!ClaudeError.notLoggedIn.message(for: nil).contains("Claude"))
+        #expect(ClaudeError.keyRefused.message(for: nil) == "Anthropic doesn't accept your key. Change it in Settings, then try again.")
         #expect(ClaudeError.notLoggedIn.message(for: .copilot).contains("copilot login"))
         #expect(ClaudeError.notLoggedIn.message(for: .claude) == ClaudeError.notLoggedIn.localizedDescription)
     }

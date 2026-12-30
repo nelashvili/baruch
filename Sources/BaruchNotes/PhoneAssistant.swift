@@ -30,7 +30,7 @@ public struct PhoneAssistant: Assistant {
         public var inputTokens, outputTokens: Int?
         public var usd: Double?
         public var toolsUsed, webQueries: [String]?
-        /// Why there is no answer: "key", "limit" or a sentence.
+        /// Why there is no answer: "key" for no key, "keyRefused", "limit" or a sentence.
         public var error: String?
     }
 
@@ -83,6 +83,7 @@ public struct PhoneAssistant: Assistant {
                     if let error = reply.error {
                         let failure: ClaudeError = switch error {
                         case "key": .notLoggedIn
+                        case "keyRefused": .keyRefused
                         case "limit": .usageLimit(resetsAt: nil)
                         default: .failed(error, .init(in: error))
                         }

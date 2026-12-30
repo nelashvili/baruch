@@ -126,7 +126,7 @@ pub fn Session.translation_came(mut s: Session, mut w: World, request: u64, what
     }
     if failure != .Paused {
         if s.translation_failures.len() < 10 { s.translation_failures.push(failure.clone()) }
-        let problem: baruch_core.rests.Problem = match failure { .UsageLimit => .UsageLimit, .NotLoggedIn => .NotLoggedIn, _ => .Other }
+        let problem: baruch_core.rests.Problem = match failure { .UsageLimit => .UsageLimit, .NotLoggedIn | .KeyRefused => .NotLoggedIn, _ => .Other }
         s.rests = baruch_core.rests.failed(baruch_core.rests.Failed { before: s.rests, problem, pause: REST, now: w.ms })
     }
     s.tell_translations(mut w, .Translated { request, has_text: false })

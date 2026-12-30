@@ -4,7 +4,10 @@ namespace baruch_core.phone
 
 @derive(Eq, Show)
 pub enum Failure {
+    /// There is no key.
     NotLoggedIn
+    /// There is one, but Anthropic doesn't accept it.
+    KeyRefused
     UsageLimit
     TimedOut
     Failed { message: str, reason: Reason }
@@ -28,9 +31,10 @@ priv fn Reason.in_limits(r: Reason) -> baruch_core.limits.Reason {
 pub fn wrong_format() -> Failure { .Failed { message: "its answer had the wrong format.", reason: .WrongFormat } }
 pub fn no_answer() -> Failure { .Failed { message: "it stopped without an answer.", reason: .NoAnswer } }
 
-/// `error` of a reply: "key", "limit" or a sentence.
+/// `error` of a reply: "key" for none, "keyRefused", "limit" or a sentence.
 pub fn failure_in(error: str) -> Failure {
     if error == "key" { return .NotLoggedIn }
+    if error == "keyRefused" { return .KeyRefused }
     if error == "limit" { return .UsageLimit }
     let reason: Reason = match baruch_core.limits.reason_in(baruch_core.limits.Detail { text: error.clone(), status: .None }) {
         .Some(r) => match r {
@@ -54,6 +58,7 @@ pub fn Failure.may_pass(f: Failure) -> bool {
 pub fn Failure.message(f: Failure) -> str {
     match f {
         .NotLoggedIn => "No AI is set up for notes and answers. Set one up, then try again.",
+        .KeyRefused => "Anthropic doesn't accept your key. Change it in Settings, then try again.",
         .UsageLimit => "The assistant's usage limit is reached.",
         .TimedOut => "The assistant took too long to reply. Check your internet connection.",
         .Failed { message, .. } => "The assistant couldn't reply: $message",
@@ -66,7 +71,7 @@ pub fn Failure.in_pauses(f: Failure) -> Option<baruch_core.pauses.Problem> {
     match f {
         .UsageLimit => .Some(.Limit { resets_at: .None, is_of_model: false, model: .None }),
         .Failed { reason, .. } => .Some(.Failed { reason: reason.in_limits() }),
-        .NotLoggedIn | .TimedOut => .Some(.Other),
+        .NotLoggedIn | .KeyRefused | .TimedOut => .Some(.Other),
         .Cancelled | .Paused => .None,
     }
 }
@@ -77,7 +82,7 @@ pub fn Failure.in_pauses(f: Failure) -> Option<baruch_core.pauses.Problem> {
 @derive(Copy, Eq, Show)
 pub enum Code {
     NotSignedIn, UsageLimit, TimedOut, WrongFormat, NoAnswer, NoConnection, Overloaded, ServerError, RequestRefused, TooLong, NoModel, Other, TooBig, NoText,
-    Scanned, TooMany, CallNotSaved, CallsNotRead, CallNotDeleted,
+    Scanned, TooMany, CallNotSaved, CallsNotRead, CallNotDeleted, KeyRefused,
 }
 
 pub fn Code.name(c: Code) -> str {
@@ -85,7 +90,7 @@ pub fn Code.name(c: Code) -> str {
         .NotSignedIn => "not_signed_in", .UsageLimit => "usage_limit", .TimedOut => "timed_out", .WrongFormat => "wrong_format", .NoAnswer => "no_answer",
         .NoConnection => "no_connection", .Overloaded => "overloaded", .ServerError => "server_error", .RequestRefused => "request_refused", .TooLong => "too_long",
         .NoModel => "no_model", .Other => "other", .TooBig => "too_big", .NoText => "no_text", .Scanned => "scanned", .TooMany => "too_many",
-        .CallNotSaved => "call_not_saved", .CallsNotRead => "calls_not_read", .CallNotDeleted => "call_not_deleted",
+        .CallNotSaved => "call_not_saved", .CallsNotRead => "calls_not_read", .CallNotDeleted => "call_not_deleted", .KeyRefused => "key_refused",
     }
 }
 
@@ -93,13 +98,13 @@ priv fn Code.number(c: Code) -> u64 {
     match c {
         .NotSignedIn => 0, .UsageLimit => 1, .TimedOut => 2, .WrongFormat => 3, .NoAnswer => 4, .NoConnection => 5, .Overloaded => 6, .ServerError => 7,
         .RequestRefused => 8, .TooLong => 9, .NoModel => 10, .Other => 11, .TooBig => 12, .NoText => 13, .Scanned => 14, .TooMany => 15, .CallNotSaved => 16,
-        .CallsNotRead => 17, .CallNotDeleted => 18,
+        .CallsNotRead => 17, .CallNotDeleted => 18, .KeyRefused => 19,
     }
 }
 
 pub fn Failure.code(f: Failure) -> Option<Code> {
     match f {
-        .NotLoggedIn => .Some(.NotSignedIn), .UsageLimit => .Some(.UsageLimit), .TimedOut => .Some(.TimedOut),
+        .NotLoggedIn => .Some(.NotSignedIn), .KeyRefused => .Some(.KeyRefused), .UsageLimit => .Some(.UsageLimit), .TimedOut => .Some(.TimedOut),
         .Failed { reason, .. } => .Some(match reason {
             .WrongFormat => .WrongFormat, .NoAnswer => .NoAnswer, .NoConnection => .NoConnection, .Overloaded => .Overloaded, .ServerError => .ServerError,
             .RequestRefused => .RequestRefused, .TooLong => .TooLong, .NoModel => .NoModel, .Other => .Other,

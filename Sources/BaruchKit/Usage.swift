@@ -141,6 +141,8 @@ package enum UsageCode: String, UsageName {
     /// macOS said so. `system` and `system_code` tell what.
     case system
     case other
+    /// Only on the phone.
+    case keyRefused = "key_refused"
 }
 
 /// An error that knows its code.
@@ -225,6 +227,7 @@ extension ClaudeError: UsageCoded {
         switch self {
         case .notInstalled: .notInstalled
         case .notLoggedIn: .notSignedIn
+        case .keyRefused: .keyRefused
         case .usageLimit: .usageLimit
         case .timedOut: .timedOut
         case .unavailable: .unavailable

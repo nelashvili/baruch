@@ -35,5 +35,12 @@ test "names are listed as the Mac lists them" {
 
 test "a failure is told in the user's words, and no wrong key passes by itself" {
     assert !failure_in("key").may_pass()
+    assert !failure_in("keyRefused").may_pass()
     assert failure_in("Overloaded").may_pass()
+}
+
+test "a key that is refused isn't told as no key" {
+    assert failure_in("key").message().contains("No AI is set up")
+    assert failure_in("keyRefused").message() == "Anthropic doesn't accept your key. Change it in Settings, then try again."
+    assert failure_in("keyRefused").code() == .Some(.KeyRefused)
 }

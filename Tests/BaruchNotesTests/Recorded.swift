@@ -152,6 +152,7 @@ struct RecordedError: Codable, Equatable {
         switch error {
         case .notInstalled: kind = "notInstalled"
         case .notLoggedIn: kind = "notLoggedIn"
+        case .keyRefused: kind = "keyRefused"
         case .timedOut: kind = "timedOut"
         case .unavailable(let words): (kind, self.words) = ("unavailable", words)
         case .failed(let words, let reason): (kind, self.words, self.reason) = ("failed", words, "\(reason)")
@@ -163,6 +164,7 @@ struct RecordedError: Codable, Equatable {
         switch kind {
         case "notInstalled": .notInstalled
         case "notLoggedIn": .notLoggedIn
+        case "keyRefused": .keyRefused
         case "timedOut": .timedOut
         case "unavailable": .unavailable(words ?? "")
         case "usageLimit": .usageLimit(resetsAt: reset, limit?.real)
