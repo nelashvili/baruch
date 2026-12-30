@@ -1,0 +1,220 @@
+namespace baruch_core.clips
+
+/// Cuts a stream of 16 kHz mono sound into clips at pauses, and says early when a clip may be about to end.
+///
+/// The port of Sources/BaruchCore/ClipCutter.swift, which explains the rules, with the same cuts. Sums and comparisons
+/// are in the same order as there, also for numbers that aren't. Only `pow` is not Apple's: one result in 160 differs in
+/// its last bit, and then only a frame exactly as loud as the threshold could count differently. It gives what Kotlin's
+/// does, whose ClipCutter.kt follows the same rules.
+///
+/// New here is the attempt. After `EARLY` of quiet the clip so far is handed out, so that its text can be worked on
+/// while the rest of the pause goes by. If speech goes on, the attempt is worthless and `WentOn` says so. It never moves a cut.
+pub const RATE: u64 = 16000
+/// 20 ms.
+pub const FRAME: u64 = 320
+const SECOND: u64 = 50
+const LONGEST: u64 = 750
+/// Where to look for a cut when nobody pauses.
+const SEARCH_BACK: u64 = 200
+/// Sound kept before speech starts.
+const LEAD_IN: u64 = 20
+/// Seconds of loudness to compare with.
+const HISTORY: u64 = 10
+/// -90 dBFS, close to what 16-bit sound can hold.
+const SILENCE: f32 = 0.00003
+/// Frames of quiet before an attempt: 0.3 s, as much as ends the longest clips. Less would often be a gap inside a word.
+const EARLY: u64 = 15
+
+pub enum Event {
+    /// It may end here. `whole` is how long the clip will be, in samples, if nobody speaks again.
+    MayEnd { start: u64, samples: Vec<f32>, whole: u64 }
+    /// Speech went on: drop the attempt.
+    WentOn
+    /// With `is_tried`, nothing but quiet came after the last attempt, so what was made of that stands.
+    Clip { start: u64, samples: Vec<f32>, is_tried: bool }
+}
+
+@derive(Copy) priv struct Range {
+    low: f32
+    high: f32
+}
+
+pub struct Cutter {
+    /// Not scanned yet, or part of the clip being built. `levels` has one entry per scanned frame.
+    samples: Vec<f32>
+    levels: Vec<f32>
+    start: u64
+    quiet: u64
+    pub has_speech: bool
+    is_trying: bool
+    filter: HighPass
+    recent: Vec<f32>
+    seconds: Vec<Range>
+    current: Range
+    counted: u64
+    /// Waiting to be fetched, the oldest first.
+    pub events: std.VecDeque<Event>
+}
+
+const NOTHING: Range = Range { low: std.f32.INFINITY, high: 0.0 }
+
+pub fn Cutter.new() -> Cutter {
+    Cutter {
+        samples: [], levels: [], start: 0, quiet: 0, has_speech: false, is_trying: false,
+        filter: HighPass { x1: 0.0, x2: 0.0, y1: 0.0, y2: 0.0 },
+        recent: [], seconds: [], current: NOTHING, counted: 0, events: std.VecDeque.new(),
+    }
+}
+
+pub fn Cutter.add(mut c: Cutter, sound: [f32]) {
+    c.samples.append_copy(sound.to_vec())
+    while (c.levels.len() + 1) * FRAME <= c.samples.len() { c.scan_frame() }
+}
+
+/// Ends the sound. The clip still being built comes out if it has any speech.
+pub fn Cutter.finish(mut c: Cutter) {
+    if c.has_speech {
+        let samples = c.samples.clone()
+        c.events.push_back(Event.Clip { start: c.start, samples: move samples, is_tried: c.is_trying })
+    }
+    c.start += c.samples.len()
+    c.samples.clear()
+    c.levels.clear()
+    c.has_speech = false
+    c.is_trying = false
+}
+
+/// Whether to begin on an attempt at once: only when no clip waits, so it never comes before a real one. A request that
+/// is given up keeps whisper-server busy for up to a second (core/bench/hebrew-draft.md), and both sides share it. So
+/// with Whisper the other side mustn't be speaking either: its clip could end meanwhile.
+pub fn may_try(waiting: u64, uses_whisper: bool, other_speaks: bool) -> bool {
+    waiting == 0 && !(uses_whisper && other_speaks)
+}
+
+priv fn Cutter.scan_frame(mut c: Cutter) {
+    let level = c.next_level()
+    c.levels.push(level)
+    if level > c.threshold() {
+        c.has_speech = true
+        c.quiet = 0
+        if c.is_trying {
+            c.is_trying = false
+            c.events.push_back(Event.WentOn)
+        }
+    } else {
+        c.quiet += 1
+    }
+    let count = c.levels.len()
+    if !c.has_speech {
+        if count > LEAD_IN { c.drop(count - LEAD_IN) }
+        return
+    }
+    if c.quiet >= pause(count) { return c.cut(count) }
+    if count >= LONGEST { return c.cut(c.quietest_frame()) }
+    if c.quiet == EARLY {
+        c.is_trying = true
+        let samples = c.samples[0..count * FRAME].to_vec()
+        c.events.push_back(Event.MayEnd { start: c.start, samples: move samples, whole: whole(count, c.quiet) * FRAME })
+    }
+}
+
+/// Frames of quiet that end a clip of so many frames.
+priv fn pause(frames: u64) -> u64 {
+    let seconds = frames / SECOND
+    if seconds < 4 { 40 } else if seconds < 10 { 25 } else { 15 }
+}
+
+/// How many frames the clip will have if it stays quiet.
+priv fn whole(frames: u64, quiet: u64) -> u64 {
+    let more = 0u64
+    while quiet + more < pause(frames + more) { more += 1 }
+    frames + more
+}
+
+/// Above this is speech.
+priv fn Cutter.threshold(c: Cutter) -> f32 {
+    if c.seconds.len() == 0 { return SILENCE * 2.0 }
+    let low = c.current.low
+    let high = c.current.high
+    for second in c.seconds {
+        if second.low < low { low = second.low }
+        if second.high >= high { high = second.high }
+    }
+    if !(low >= SILENCE) { low = SILENCE }
+    if !(high >= low) { high = low }
+    let ratio = std.f32.pow(high / low, 0.35)
+    low * (if ratio >= 1.5 { ratio } else { 1.5 })
+}
+
+/// Loudness of the next frame, averaged with the two before it and without low rumble and hum.
+priv fn Cutter.next_level(mut c: Cutter) -> f32 {
+    let first = c.levels.len() * FRAME
+    let sum = 0.0f32
+    for i in first..first + FRAME {
+        let s = c.filter.next(c.samples[i])
+        sum += s * s
+    }
+    if c.recent.len() == 3 { c.recent.copy_within(0, 1, 2); c.recent.truncate(2) }
+    c.recent.push(sum / FRAME.to_f32())
+    let total = 0.0f32
+    for one in c.recent { total += one }
+    let level = std.f32.sqrt(total / c.recent.len().to_f32())
+
+    if level < c.current.low { c.current.low = level }
+    if level >= c.current.high { c.current.high = level }
+    c.counted += 1
+    if c.counted == SECOND {
+        if c.seconds.len() == HISTORY { c.seconds.copy_within(0, 1, HISTORY - 1); c.seconds.truncate(HISTORY - 1) }
+        c.seconds.push(c.current)
+        c.current = NOTHING
+        c.counted = 0
+    }
+    level
+}
+
+/// The first of them, if several are as quiet.
+priv fn Cutter.quietest_frame(c: Cutter) -> u64 {
+    let best = c.levels.len() - SEARCH_BACK
+    for i in best + 1..c.levels.len() {
+        if c.levels[i] < c.levels[best] { best = i }
+    }
+    best
+}
+
+priv fn Cutter.cut(mut c: Cutter, frames: u64) {
+    let samples = c.samples[0..frames * FRAME].to_vec()
+    c.events.push_back(Event.Clip { start: c.start, samples: move samples, is_tried: c.is_trying })
+    c.drop(frames)
+    // What is left after a forced cut is the middle of someone talking.
+    c.has_speech = c.levels.len() > 0
+    c.quiet = 0
+    c.is_trying = false
+}
+
+priv fn Cutter.drop(mut c: Cutter, frames: u64) {
+    let gone = frames * FRAME
+    let left = c.samples.len() - gone
+    c.samples.copy_within(0, gone, left)
+    c.samples.truncate(left)
+    let kept = c.levels.len() - frames
+    c.levels.copy_within(0, frames, kept)
+    c.levels.truncate(kept)
+    c.start += gone
+}
+
+/// Second-order Butterworth high-pass filter at 200 Hz for 16 kHz sound.
+priv struct HighPass {
+    x1: f32
+    x2: f32
+    y1: f32
+    y2: f32
+}
+
+priv fn HighPass.next(mut f: HighPass, x: f32) -> f32 {
+    let y = 0.945976 * (x - 2.0 * f.x1 + f.x2) + 1.889033 * f.y1 - 0.894874 * f.y2
+    f.x2 = f.x1
+    f.x1 = x
+    f.y2 = f.y1
+    f.y1 = y
+    y
+}
