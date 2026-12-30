@@ -46,5 +46,5 @@ with a stand-in app that plays made-up speech as the other side of an internet c
 - WhatsApp, Zoom and Google Meet calls with this version of the app.
 - Bluetooth headsets, and how much battery an hour takes.
 - Whether the connection to the phone survives developer options being turned off.
-- Calls in Blood on a phone. So far they were only compared with what the Swift did, on a Mac.
+- Calls in Blood on a real phone. In the emulator, whole made-up calls work (`Android/whole-calls.sh`), calls saved by the Swift version open, and a call goes on being there when the app is killed in the middle of it. The lines were put in as text, so without sound.
 - Any phone other than this one.
