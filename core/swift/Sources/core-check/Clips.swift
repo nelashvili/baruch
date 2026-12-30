@@ -61,6 +61,7 @@ private func isSame(_ a: [Float], _ b: [Float]) -> Bool { a.count == b.count && 
 /// Whether a clip is its attempt and then silence, once both have one loudness and 16 bits, as the recognizers get them.
 private func isSameSound(_ clip: [Float], _ attempt: [Float]) -> Bool {
     let peak = clip.reduce(0) { max($0, abs($1)) }
+    if peak == 0 { return true }  // All of it is silence.
     return clip.dropFirst(attempt.count).allSatisfy { ($0 * 0.9 / peak * 32_768).rounded() == 0 }
 }
 
