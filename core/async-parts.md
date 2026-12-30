@@ -20,6 +20,7 @@ What was checked, for each: the code and the tests as they were on 29 December 2
 - **Stepping back.** After the user said more than 3 words and then the others more than 3, unless its hints are followed.
 - **Hints.** End on `[done]`, or after 3 failures in a row.
 - **Quiet.** Nothing starts by itself. An automatic update and hidden answers are called off; an answer on screen is finished.
+- **The end.** `end`, once the last line is in: no more live notes, hints or lookups, also while the final notes wait for the last names or never come. Answers on their way are finished.
 - **Final notes.** `finish` first cancels all else. One more try after 5 s if the failure `mayPass`. They count as asked by hand, so a pause doesn't hold them up. Can be called again after a failure.
 
 **Must hold**

@@ -468,6 +468,7 @@ public final class CallSession {
         saving?.cancel()
         saving = nil
         save()
+        notes?.end()  // The final notes wait for the last names, and never come if the call is deleted before.
         countUp()
         translator.stop()  // Nothing that comes later would be saved.
         notes?.letGoOfFiles()

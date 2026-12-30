@@ -105,6 +105,32 @@ struct CallTests {
         #expect(saved?.final?.summary == "Beta went well." && saved?.final?.decisions == ["Ship it"])
     }
 
+    /// The final notes wait for the last names, up to 20 seconds. Live notes have nothing to say in that time, and nobody would see them.
+    @Test func noLiveNotesOnceTheCallIsOver() async throws {
+        let asked = Mutex<[RequestJob]>([])
+        let assistant = ScriptedAssistant { request in
+            asked.withLock { $0.append(request.job) }
+            if request.job == .notes { try await Task.sleep(for: .seconds(60)) }
+            return AsyncThrowingStream { $0.yield(Self.summary); $0.finish() }
+        }
+        let library = CallLibrary(store: FakeStore()) { assistant }, session = CallSession(library: library)
+        session.answersAutomatically = false
+        session.beginCall()
+        #expect(await eventually { session.notes != nil })
+        let notes = try #require(session.notes)
+        say("We start on Monday.", .them, in: session)
+        Task { await notes.updateNotes() }
+        #expect(await eventually { asked.withLock { $0.contains(.notes) } })
+        var wasUpdating: Bool?
+        session.onEnd = {
+            wasUpdating = notes.isUpdatingNotes
+            Task { await notes.updateNotes() }
+        }
+        await session.stop()
+        #expect(wasUpdating == false)
+        #expect(asked.withLock { $0.count { $0 == .notes } } == 1 && session.finalNotes?.summary == "Beta went well.")
+    }
+
     /// Questions and notes in a language that the form doesn't offer, and what is shown when the notes can't be written.
     @Test func aCallInGermanWhoseNotesFail() async throws {
         let asked = Mutex<[String]>([])

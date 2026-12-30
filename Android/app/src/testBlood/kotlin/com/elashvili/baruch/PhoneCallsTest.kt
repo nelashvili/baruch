@@ -41,9 +41,6 @@ private class Replay(call: JSONObject) {
     private val requests = mutableMapOf<Int, Int>()
     private val shown = mutableMapOf<String, Map<*, *>>()
     private var files = texts()
-    /** Swift's notes went on by themselves after a call that ended without a key, also when another one had begun. */
-    private var endedWithoutKey = false
-    private var hasKey = false
 
     private fun thing(entry: JSONArray): Thing {
         val kind = entry.getString(1)
@@ -70,9 +67,7 @@ private class Replay(call: JSONObject) {
         for (thing in come.sortedBy { if (it.kind == "reply") 2 else if (command(it)["kind"] == "addFile") 1 else 0 }) {
             if (thing.kind == "reply") { phone.reply(requests[thing.id] ?: thing.id, JSONObject(back(thing.body) as Map<*, *>)); continue }
             val command = command(thing)
-            (command["settings"] as? Map<*, *>)?.let { hasKey = it["hasKey"] == true }
             if (command["kind"] == "setUp") continue
-            if (command["kind"] == "stop" && (!hasKey || (step until step + 42).none { at -> log[at].orEmpty().any { it.kind == "ask" && command(it)["effort"] == "high" } })) endedWithoutKey = true
             phone.perform(JSONObject(back(command) as Map<*, *>))
         }
         if (step == 0) phone.load()
@@ -123,13 +118,13 @@ private class Replay(call: JSONObject) {
                 // The order within an instant isn't Swift's to promise either.
                 val left = b.toMutableList()
                 val pairs = a.map { ask -> ask to left.firstOrNull { difference(ask.body, it.body) == null }?.also(left::remove) }
-                for ((ask, mine) in pairs) if (mine != null) requests[ask.id] = mine.id else if (endedWithoutKey) requests[ask.id] = -1
-                a = pairs.filter { it.second == null && !endedWithoutKey }.map { it.first }
+                for ((ask, mine) in pairs) if (mine != null) requests[ask.id] = mine.id
+                a = pairs.filter { it.second == null }.map { it.first }
                 b = left
             }
             if (kind == "cancel") {
                 val ended = come.filter { it.kind == "reply" && ("isEnd" in command(it) || "error" in command(it)) }.map { requests[it.id] ?: it.id }
-                a = a.map { it.copy(id = requests[it.id] ?: it.id) }.filter { it.id != -1 }.sortedBy { it.id }
+                a = a.map { it.copy(id = requests[it.id] ?: it.id) }.sortedBy { it.id }
                 b = b.filter { it.id in a.map(Thing::id) || it.id !in ended }.sortedBy { it.id }
                 if (a.map { it.id } != b.map { it.id }) return "cancelled ${b.map { it.id }}, not ${a.map { it.id }}"
                 continue

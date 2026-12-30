@@ -452,8 +452,6 @@ pub struct Session {
     pub is_automatic: bool = false
     pub is_quiet: bool = false
     pub is_over: bool = false
-    /// Ended without a key. Nothing more is asked for it once another call is on screen.
-    pub is_left: bool = false
     pub notes: baruch_core.prompts.Notes
     pub is_updating: bool = false
     pub notes_error: Option<Failure> = .None

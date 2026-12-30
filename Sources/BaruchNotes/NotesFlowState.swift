@@ -92,6 +92,7 @@ extension NotesFlow.Event: Packable {
         case .finalCame(let request): put(16) { $0.put(request) }
         case .failed(let request, let problem): put(17) { $0.put(request); $0.put(problem) }
         case .tick: put(18)
+        case .ended: put(19)
         }
     }
 
@@ -116,6 +117,7 @@ extension NotesFlow.Event: Packable {
         case 16: .finalCame(request: try unpacker.number())
         case 17: .failed(request: try unpacker.number(), try unpacker.value())
         case 18: .tick
+        case 19: .ended
         default: throw CoreError.unreadable
         }
     }

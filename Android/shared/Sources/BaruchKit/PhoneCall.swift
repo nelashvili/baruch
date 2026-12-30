@@ -228,6 +228,7 @@ final class PhoneCall {
         updateNames()
         learnMyVoice()
         save()
+        notes?.end()
         countUp()
         var values = tally.values(ending: ending, began: began, isKept: library.call(id) != nil)
         values[.fellBehind] = nil  // Nothing measures that on the phone.

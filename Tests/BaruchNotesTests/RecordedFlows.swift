@@ -287,6 +287,26 @@ struct RecordedFlows {
                 $0.fail(.final)
             },
             call("nothing was said") { $0.tell(.finish(retryAfter: 5_000)) },
+            call("the end, with an answer, an update and hints on their way, and the final notes later") {
+                $0.say(.them, pieces: 50, asks: true)
+                $0.reply("- One\n- Two")
+                $0.wait(20)
+                $0.say(.them, asks: true)
+                $0.write("Yes, it")
+                $0.tell(.update(byItself: false))
+                $0.say(.user)
+                $0.rest(8)
+                $0.tell(.ended)
+                $0.notesCome()
+                $0.reply("- Three", .hints)
+                $0.reply("- Yes, it does.\n- More")
+                $0.tell(.update(byItself: false))
+                _ = $0.ask()
+                $0.say(.them, asks: true)
+                $0.rest(200)
+                $0.tell(.finish(retryAfter: 5_000))
+                $0.finalCome()
+            },
         ] + [0, 1, 2, 3, 4, 5].map { stop in
             // The end of the call at any point of what goes on side by side.
             call("the end at point \(stop)") {

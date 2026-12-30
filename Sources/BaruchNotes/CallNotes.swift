@@ -342,6 +342,9 @@ public final class CallNotes {
         }
     }
 
+    /// Once the call is over and its last line is in: no more live notes, hints or lookups. An answer on its way still comes, until `finish`.
+    public func end() { tell(.ended) }
+
     /// Stops all live work without writing final notes.
     public func cancel() { tell(.stop) }
 

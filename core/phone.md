@@ -51,7 +51,6 @@ or as many as you like made up by chance. `PhoneCallsTest` does them again with 
 up by chance, 870 came out the same. What differs:
 
 - The order of things that are due in the same millisecond, and what follows from it.
-- A call that ends without a key, or has its final notes already: Swift went on asking for its live notes even when the next call had begun.
 - When the next call begins or the time is up, Swift sometimes asked for names and called that off at once. Blood doesn't ask.
 - The phone's own time zone counts. What a problem in the log or a failed write says is worded differently.
 

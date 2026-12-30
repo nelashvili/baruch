@@ -183,7 +183,7 @@ priv fn Phone.next_due(p: Phone) -> Option<(i64, Due)> {
         sooner(mut best, s.keeps_up_at, .KeepUp { session: s.key })
         sooner(mut best, s.first_notes_at, .FirstNotes { session: s.key })
         for line in s.lines { sooner(mut best, line.held_until, .Held { session: s.key, line: line.n }) }
-        if s.has_notes && (!s.is_left || i == p.sessions.len() - 1) {
+        if s.has_notes {
             sooner(mut best, s.flow.wake_at(), .Notes { session: s.key })
             sooner(mut best, s.lookups.wake_at(baruch_core.lookups.Settings {}), .Lookup { session: s.key })
             sooner(mut best, s.topics.wake_at(baruch_core.topics.Settings {}), .Topic { session: s.key })
