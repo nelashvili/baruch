@@ -90,6 +90,8 @@ public final class CallNotes {
     /// For tests: whether there are hints to keep up with the talk, and whether an update of them has begun.
     var isFollowingHints: Bool { flow.hints != .none }
     var isUpdatingHints: Bool { flow.hints == .updating }
+    /// For tests: the core failed, and Swift goes on.
+    var isInSwift: Bool { flow.isInSwift }
     /// For tests: also for an answer that isn't on screen yet.
     var isAnswering: Bool { !asking.isEmpty }
 
@@ -116,7 +118,7 @@ public final class CallNotes {
         }
     }
     /// What is decided, as numbers. What they stand for is below.
-    @ObservationIgnored private var flow: NotesFlow
+    @ObservationIgnored private let flow: KeptNotesFlow
     /// In the order they were said, as `flow` has them.
     private var lines: [TranscriptLine] = []
 
@@ -173,7 +175,10 @@ public final class CallNotes {
     @ObservationIgnored private let began = ContinuousClock.now
     @ObservationIgnored private var waking: (at: Int, task: Task<Void, Never>)?
 
-    public init(assistant: any Assistant, configuration: Configuration) {
+    public convenience init(assistant: any Assistant, configuration: Configuration) { self.init(assistant: assistant, configuration: configuration, core: KeptNotesFlow.core) }
+
+    /// Tests give it a core that fails.
+    init(assistant: any Assistant, configuration: Configuration, core: @escaping KeptNotesFlow.Make) {
         let changed = Changed()
         let assistant = PausingAssistant(assistant) { Task { @MainActor in changed.tell() } }
         self.assistant = assistant
@@ -181,8 +186,8 @@ public final class CallNotes {
         questions = configuration.questions ?? QuestionFinder()
         interval = configuration.interval
         answersAutomatically = configuration.answersAutomatically
-        flow = NotesFlow(.init(interval: configuration.interval.milliseconds, hintInterval: configuration.hintInterval.milliseconds, answersWithin: configuration.answersWithin,
-                               isAutomatic: configuration.answersAutomatically, keepsReady: configuration.keepsClaudeReady))
+        flow = KeptNotesFlow(.init(interval: configuration.interval.milliseconds, hintInterval: configuration.hintInterval.milliseconds, answersWithin: configuration.answersWithin,
+                               isAutomatic: configuration.answersAutomatically, keepsReady: configuration.keepsClaudeReady), make: core)
         lookups = CallLookups(assistant: assistant, allowed: configuration.lookups, questions: questions)
         lookups.files = CallFiles(files: configuration.files)
         lookups.earlierCalls = configuration.earlierCalls
@@ -392,7 +397,7 @@ public final class CallNotes {
     }
 
     private func index(of answer: Int) -> Int? { answers.firstIndex { $0.id == answerIDs[answer] } }
-    private func lines(_ span: NotesFlow.Span) -> ArraySlice<TranscriptLine> { lines[span.from..<span.from + span.count] }
+    private func lines(_ span: NotesFlow.Span) -> ArraySlice<TranscriptLine> { lines.dropFirst(span.from).prefix(span.count) }
 
     // MARK: Requests
 

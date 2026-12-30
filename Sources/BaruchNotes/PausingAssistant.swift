@@ -295,10 +295,22 @@ package final class PausingAssistant: Assistant {
     private static func outcome(_ error: any Error, of request: AssistantRequest) -> RequestPauses.Outcome {
         if error is CancellationError { return .unknown }
         let error = error as? ClaudeError ?? .failed(error.localizedDescription)
-        if error == .wrongFormat { return .worked }  // It answered.
-        // A line to translate gets five seconds, which says little about the others.
-        if error == .timedOut, request.timeout < .seconds(10) { return .unknown }
-        return .failed(error)
+        let seconds = request.timeout / .seconds(1)
+        let works: Bool? = CoreFunction.requestEnding.ask {
+            // Its cases: replied, left off, wrong format, timed out and failed.
+            switch error {
+            case .wrongFormat: $0.put(count: 2)
+            case .timedOut:
+                $0.put(count: 3)
+                $0.put(seconds)
+            default: $0.put(count: 4)
+            }
+        } read: { try [true, false, nil][min($0.count(), 2)] } orSwift: { RequestPauses.works(after: error, within: seconds) }
+        return switch works {
+        case true?: .worked
+        case false?: .failed(error)
+        case nil: .unknown
+        }
     }
 
     package func account() async throws -> ClaudeAccount { try await base.account() }
