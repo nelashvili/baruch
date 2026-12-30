@@ -296,7 +296,8 @@ public struct ClaudeCLI: Assistant {
             }
         }
 
-        /// The side agent gets the notes of earlier calls from Baruch. In this folder it would also find the call in progress.
+        /// The side agent gets the notes of earlier calls from Baruch. In this folder it would also find the call in progress. A briefing and
+        /// a lookup for a question don't get them, so they may read here.
         static let savedCalls = "Read(~/Library/Application Support/Baruch/Calls/**)"
 
         var arguments: [String] { arguments(searchesWeb: false) }
@@ -310,7 +311,7 @@ public struct ClaudeCLI: Assistant {
                 "--permission-mode", "dontAsk",
             ]
             if supportsPermissionPrompts { arguments += ["--permission-prompts", "none"] }
-            let deniedPaths = Self.expandedDeniedReads(Self.deniedReads + [Self.savedCalls])
+            let deniedPaths = Self.expandedDeniedReads(Self.deniedReads + (isSideAgent ? [Self.savedCalls] : []))
             arguments += [
                 "--allowedTools", (files + mcpTools.filter { !offWeb.contains($0) }).joined(separator: ","),
                 "--disallowedTools", (Self.deniedBuiltInTools + ["WebFetch"] + deniedPaths + (isUnlocked ? offWeb : denyPatterns + deniedMCPTools)).joined(separator: ","),

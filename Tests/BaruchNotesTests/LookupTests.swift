@@ -22,6 +22,12 @@ final class FakeLookups: Assistant {
     let held = Mutex<[Run]>([])
     /// How many of the next side agents fail.
     let failures = Mutex(0)
+    /// The same for searches.
+    let webFailures = Mutex(0)
+    /// What a search finds, if not the same as the rest.
+    let foundOnline = Mutex<String?>(nil)
+    /// Whether the side agent says that the name it was given is the right one to search for.
+    let isRightForWeb = Mutex(true)
     func hold(_ runs: Run...) { held.withLock { $0 = runs } }
 
     init(_ lookups: Set<LookupKind> = [.accounts, .web], decisions: [String], found: String = "- 42 dollars a seat [Mail: Renewal]", takes: Duration = .zero, onRun: (@Sendable (Asked) -> Void)? = nil) {
@@ -72,6 +78,11 @@ final class FakeLookups: Assistant {
                     running.withLock { $0.now += 1; $0.most = max($0.most, $0.now) }
                     defer { running.withLock { $0.now -= 1 } }
                     text = found
+                    if run == .web {
+                        text = foundOnline.withLock { $0 } ?? found
+                        if webFailures.withLock({ left in defer { left = max(0, left - 1) }; return left > 0 }) { text = "FAIL" }
+                    }
+                    if run == .sideAgent, text != "FAIL", request.prompt.contains("<online>"), isRightForWeb.withLock({ $0 }) { text = "WEB: yes\n" + text }
                     if run == .sideAgent, failures.withLock({ left in defer { left = max(0, left - 1) }; return left > 0 }) { text = "FAIL" }
                     do { try await waitForTheTest(); try await Task.sleep(for: takes) } catch { return continuation.finish(throwing: error) }
                 case .answer: break
@@ -520,7 +531,8 @@ struct LookupToolTests {
         let reply = try await cli.run(.init(instructions: "Search", prompt: "x", tools: .web))
         #expect(reply.toolsUsed == ["search_web", "run_command"] && reply.deniedTools == ["run_command"])
         #expect(fake.saved("hooks").contains("finish|search_web)"))
-        _ = try await cli.run(.init(instructions: "Answer", prompt: "x"))
+        // This one says that it searched all the same, so its answer isn't used.
+        await #expect(throws: ClaudeError.self) { try await cli.run(.init(instructions: "Answer", prompt: "x")) }
         #expect(!(2...fake.runs).contains { fake.saved("hooks", run: $0).contains("search_web") })
     }
 }
