@@ -39,12 +39,13 @@ struct UpdateTests {
     }
 
     @Test func itNeverRestartsUnderSomeone() {
-        func may(busy: Bool = false, call: Bool = false, draft: Bool = false, untouched: Bool = false, window: Bool = false) -> Bool {
-            Updater.mayRestart(isBusy: busy, isOnCall: call, hasDraft: draft, isUntouched: untouched, hasWindow: window)
+        func may(busy: Bool = false, unsaved: Bool = false, call: Bool = false, draft: Bool = false, untouched: Bool = false, window: Bool = false) -> Bool {
+            Updater.mayRestart(isBusy: busy, isUnsaved: unsaved, isOnCall: call, hasDraft: draft, isUntouched: untouched, hasWindow: window)
         }
         #expect(may() && may(untouched: true, window: true))
         #expect(!may(window: true))
         #expect(!may(busy: true) && !may(busy: true, untouched: true, window: true))
+        #expect(!may(unsaved: true) && !may(unsaved: true, untouched: true, window: true))
         #expect(!may(draft: true) && !may(draft: true, untouched: true, window: true))
         #expect(!may(call: true) && !may(call: true, untouched: true, window: true))
     }

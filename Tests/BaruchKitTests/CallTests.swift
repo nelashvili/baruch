@@ -135,6 +135,19 @@ struct CallTests {
         }
     }
 
+    @Test func whetherAllIsSavedIsKnownAndTriedOnceMore() {
+        let store = FakeStore(), library = CallLibrary(store: store) { throw ClaudeError.notInstalled }
+        let model = AppModel(session: CallSession(library: library), library: library), lost = call("Lost", at: 1)
+        #expect(!model.hasUnsaved && model.saveAll() == nil)
+        store.isBroken.withLock { $0 = true }
+        library.save(lost)
+        #expect(model.hasUnsaved && !model.isBusy)
+        #expect(model.saveAll()?.contains("the store is locked") == true)
+        store.isBroken.withLock { $0 = false }
+        #expect(model.saveAll() == nil && !model.hasUnsaved)
+        #expect(store.saved.withLock { $0[lost.id] } == lost)
+    }
+
     @Test func aDeletedCallIsNotSavedAgain() async throws {
         let store = FakeStore(), library = CallLibrary(store: store) { throw ClaudeError.notInstalled }, lost = call("Lost", at: 1)
         library.retryInterval = .milliseconds(50)

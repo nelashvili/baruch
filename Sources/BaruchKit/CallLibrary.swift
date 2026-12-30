@@ -56,6 +56,7 @@ final class CallLibrary {
     @ObservationIgnored var retryInterval = Duration.seconds(30)
     @ObservationIgnored private var retry: Task<Void, Never>?
 
+    var hasUnsaved: Bool { !unsaved.isEmpty }
     func isUnsaved(_ id: SavedCall.ID) -> Bool { unsaved.contains(id) }
 
     /// Writes the call as it is now, if its last write failed. Without an id all of them.

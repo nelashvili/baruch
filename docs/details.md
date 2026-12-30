@@ -47,7 +47,7 @@ The final notes are tried a second time by themselves if the first try took too 
 
 ### When a call can't be saved
 
-A call is saved every two seconds while it goes on. If that fails, for example because the disk is full, Baruch says so and keeps the call in memory. It tries again every 30 seconds, also after the call, and at once when you open or change the call; on the Mac also when Baruch quits. The message goes away once everything is saved. A call that still can't be saved when Baruch ends is lost from its last save on.
+A call is saved every two seconds while it goes on. If that fails, for example because the disk is full, Baruch says so and keeps the call in memory. It tries again every 30 seconds, also after the call, and at once when you open or change the call; on the Mac also when Baruch quits. If it still can't save then, it asks whether to stay open or to quit and lose what isn't saved. Baruch never restarts by itself for an update meanwhile, but **Restart to update** works and asks the same. The message goes away once everything is saved. A call that still can't be saved when Baruch ends is lost from its last save on.
 
 ## Languages
 
@@ -183,7 +183,7 @@ For names said aloud, on 20 AMI meetings with the voices already told apart, 29%
 
 ## Privacy
 
-To look for updates, Baruch asks GitHub for its list of releases, at every start and about once an hour, also after the Mac wakes and after a call, but never during one. If nothing changed, GitHub doesn't send the list again. GitHub sees your IP address and that it was Baruch asking. Nothing about your calls is part of that. **Update automatically** in Settings turns it off. A new version goes in when Baruch quits, or by itself while no window is open and no call goes on. With a window open, the screen before a call offers **Restart to update**.
+To look for updates, Baruch asks GitHub for its list of releases, at every start and about once an hour, also after the Mac wakes and after a call, but never during one. If nothing changed, GitHub doesn't send the list again. GitHub sees your IP address and that it was Baruch asking. Nothing about your calls is part of that. **Update automatically** in Settings turns it off. A new version goes in when Baruch quits, or by itself while no window is open, no call goes on and every call is saved. With a window open, the screen before a call offers **Restart to update**.
 
 Baruch also sends which features are used and what fails, without anything that was said or that names you: see [Usage](#usage), which lists all of it and how to turn it off.
 

@@ -10,6 +10,13 @@ final class CleanExit: NSObject, NSApplicationDelegate {
     @MainActor static var willQuit: () -> Void = {}
     /// Seconds until everything heard is written down. Quitting before loses the rest.
     @MainActor static var timeLeft: () -> Double = { 0 }
+    /// Saves what can be saved. Why something still isn't, or nil.
+    @MainActor static var saveAll: () -> String? = { nil }
+    /// Whether the user takes the second button. Tests answer it themselves.
+    @MainActor static var isConfirmed: (NSAlert) -> Bool = { alert in
+        NSApplication.shared.activate()
+        return alert.runModal() == .alertSecondButtonReturn
+    }
     @MainActor private static var mustQuit = false
 
     /// Closing the window must not end a call. Baruch stays in the menu bar.
@@ -48,6 +55,8 @@ final class CleanExit: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if !Self.mustQuit, !isWaiting, Self.timeLeft() > 5, !confirmsLoss() { return .terminateCancel }
+        // Uninstalling deletes all calls anyway.
+        if !Self.mustQuit, !isWaiting, !Uninstall.isWanted, let why = Self.saveAll(), !confirmsLoss(why) { return .terminateCancel }
         Self.willQuit()  // First, in case stopping takes too long and macOS ends Baruch.
         guard Recordings.isActive else { return .terminateNow }
         guard !isWaiting else { return .terminateLater }
@@ -70,8 +79,16 @@ final class CleanExit: NSObject, NSApplicationDelegate {
         alert.informativeText = String(localized: "It needs \(CatchingUp.duration(Self.timeLeft())) more. If you quit now, the rest of the call is lost, because the sound is never saved.")
         alert.addButton(withTitle: String(localized: "Keep \(productName) Open"))
         alert.addButton(withTitle: String(localized: "Quit and Lose the Rest")).hasDestructiveAction = true
-        NSApplication.shared.activate()
-        return alert.runModal() == .alertSecondButtonReturn
+        return Self.isConfirmed(alert)
+    }
+
+    @MainActor private func confirmsLoss(_ why: String) -> Bool {
+        let alert = NSAlert()
+        alert.messageText = String(localized: "\(productName) couldn't save your call")
+        alert.informativeText = why + "\n\n" + String(localized: "\(productName) keeps trying while it is open. If you quit now, what isn't saved is lost.")
+        alert.addButton(withTitle: String(localized: "Keep \(productName) Open"))
+        alert.addButton(withTitle: String(localized: "Quit and Lose It")).hasDestructiveAction = true
+        return Self.isConfirmed(alert)
     }
 
     /// The main queue stands still when `terminate` was called from it, so this goes through the run loop.
