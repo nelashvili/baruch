@@ -28,7 +28,7 @@ struct TranslationTests {
     @Test func onlyClaudeCanGoWithoutGuardrailsAndNeverByItself() {
         var setup = CallSetup()
         #expect(!setup.isClaudeUnlocked)
-        for provider in [AssistantProvider.claude, .codex, .agy, .copilot, .host] {
+        for provider in AssistantProvider.allCases {
             setup.provider = provider
             #expect(SettingsView(setup: .constant(setup)).offersUnlocking == (provider == .claude))
             #expect(SettingsView(setup: .constant(setup)).offersWeb == (provider == .claude || provider == .agy))

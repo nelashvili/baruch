@@ -86,7 +86,7 @@ public struct PhoneAssistant: Assistant {
                         if ask.schema == nil { continuation.yield(.text(text)) }
                         continue
                     }
-                    let json = ask.schema == nil ? nil : HostAssistant.json(in: text)
+                    let json = ask.schema == nil ? nil : JSONFinder.object(in: text)
                     if ask.schema != nil, json == nil { return continuation.finish(throwing: ClaudeError.wrongFormat) }
                     let usage = ClaudeUsage(calls: 1, inputTokens: reply.inputTokens ?? 0, outputTokens: reply.outputTokens ?? 0, listPriceUSD: reply.usd ?? 0)
                     continuation.yield(.reply(AssistantReply(text: text, json: json, usage: usage, toolsUsed: reply.toolsUsed ?? [], webQueries: reply.webQueries ?? [])))

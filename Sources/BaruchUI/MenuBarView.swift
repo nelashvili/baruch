@@ -48,9 +48,9 @@ public struct MenuBarView: View {
             divider.padding(.vertical, 6)
             VStack(spacing: 0) {
                 if let update = actions.update { Button { update() } label: { Text("Restart to update"); Spacer() } }
-                Button { actions.openMain() } label: { Text("Open \(Brand.current.name)"); Spacer(); shortcut("⌘O") }.keyboardShortcut("o")
+                Button { actions.openMain() } label: { Text("Open \(Brand.name)"); Spacer(); shortcut("⌘O") }.keyboardShortcut("o")
                 if let settings = actions.settings { Button { settings() } label: { Text("Settings…"); Spacer(); shortcut("⌘,") }.keyboardShortcut(",") }
-                Button { actions.quit() } label: { Text("Quit \(Brand.current.name)"); Spacer(); shortcut("⌘Q") }.keyboardShortcut("q")
+                Button { actions.quit() } label: { Text("Quit \(Brand.name)"); Spacer(); shortcut("⌘Q") }.keyboardShortcut("q")
             }
             .padding(.horizontal, 6).padding(.bottom, 6)
         }

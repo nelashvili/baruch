@@ -11,8 +11,8 @@ struct CallMemoryTests {
         let reply: @Sendable (AssistantRequest, Int) throws -> String
         init(_ reply: @escaping @Sendable (AssistantRequest, Int) throws -> String) { self.reply = reply }
 
-        var assistant: HostAssistant {
-            HostAssistant { [self] request in
+        var assistant: ScriptedAssistant {
+            ScriptedAssistant { [self] request in
                 let number = requests.withLock { $0.append(request); return $0.count }
                 let text = try reply(request, number)
                 return AsyncThrowingStream { $0.yield(text); $0.finish() }

@@ -1,6 +1,6 @@
 import Foundation
 
-/// Whoever writes the notes and answers: a command on this Mac (`ClaudeCLI`), or the AI of the app that shows Baruch (`HostAssistant`).
+/// Whoever writes the notes and answers: a command on this Mac (`ClaudeCLI`), or Claude on the phone (`PhoneAssistant`).
 public protocol Assistant: Sendable {
     /// The login that requests will use. Throws when there is nothing to ask at all.
     func account() async throws -> ClaudeAccount
@@ -92,4 +92,9 @@ public struct AssistantReply: Sendable {
     package var deniedTools: [String] = []
     /// What left for the search service, word for word.
     package var webQueries: [String] = []
+}
+
+extension AssistantReply {
+    /// From an AI made up in another module, as the one that `core/bench` measures with.
+    package init(text: String, json: Data?) { self.init(text: text, json: json, usage: ClaudeUsage(calls: 1)) }
 }

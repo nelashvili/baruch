@@ -1,0 +1,1 @@
+../BaruchNotesTests/ScriptedAssistant.swift

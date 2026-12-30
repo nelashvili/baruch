@@ -37,10 +37,10 @@ struct Screen: Identifiable {
     static let all: [Screen] = ReadmeShots.screens + [
         // 1. Before a call
         Screen("1-before-call-ready", 620, 720) { pre(PreCall(apps: Samples.apps, account: Samples.account), CallSetup(appID: "chrome", userName: "Dana")) },
-        Screen("1-before-call-detected", 620, 780) { pre(PreCall(apps: Samples.apps, automaticApp: .init(id: "chrome", reason: .microphone), account: Samples.account), CallSetup( userName: "Dana", participants: "Maya, Tom", background: Samples.backgroundEnglish)) },
+        Screen("1-before-call-detected", 620, 780) { pre(PreCall(apps: Samples.apps, automaticApp: .init(id: "chrome", reason: .microphone), account: Samples.account), CallSetup( userName: "Dana", background: Samples.backgroundEnglish)) },
         Screen("1-before-call-notices", 620, 780) { notices() },
         Screen("1-before-call-notices-narrow", 340, 780) { notices() },
-        Screen("1-before-call-hebrew", 620, 740) { pre(PreCall(apps: Samples.apps, account: Samples.account, hebrewModelReady: false), CallSetup(appID: "chrome", language: .hebrew, userName: "דנה", participants: "מאיה, תומר", background: Samples.backgroundHebrew)) },
+        Screen("1-before-call-hebrew", 620, 740) { pre(PreCall(apps: Samples.apps, account: Samples.account, hebrewModelReady: false), CallSetup(appID: "chrome", language: .hebrew, userName: "דנה", background: Samples.backgroundHebrew)) },
         Screen("1-before-call-language-set", 620, 720) { pre(PreCall(apps: Samples.apps, account: Samples.account), CallSetup(appID: "chrome", language: .hebrew, userName: "Dana")) },
         Screen("1-before-call-quiet", 620, 740) { pre(PreCall(apps: Samples.apps, account: Samples.account), edited(CallSetup(appID: "chrome", userName: "Dana")) { $0.isProactive = false }) },
         Screen("1-before-call-waiting", 360, 720) { pre(PreCall(apps: Samples.apps, account: Samples.account, isWaiting: true), CallSetup(userName: "Dana")) },
@@ -71,7 +71,6 @@ struct Screen: Identifiable {
         },
         Screen("1-settings-codex") { settings(edited(CallSetup()) { $0.provider = .codex }, models: Samples.codexModels) },
         Screen("1-settings-model-gone") { settings(CallSetup(), models: ModelOptions(choices: Samples.models.choices, used: "sonnet", gone: "Opus 5.6")) },
-        Screen("1-settings-host-ai") { settings(edited(CallSetup()) { $0.provider = .host }, models: ModelOptions()) },
         Screen("1-before-call-last-used", 340, 720) { pre(PreCall(apps: Samples.apps, automaticApp: .init(id: "chrome", reason: .lastTime), account: Samples.account), CallSetup(userName: "Dana")) },
         Screen("1-before-call-found-narrow", 340, 720) { pre(PreCall(apps: Samples.apps, automaticApp: .init(id: "chrome", reason: .microphone), account: Samples.account), CallSetup(userName: "Dana")) },
         Screen("1-before-call-long-name", 340, 720) { pre(PreCall(apps: [.init(id: "teams", name: "Microsoft Teams (work or school)", icon: nil)], automaticApp: .init(id: "teams", reason: .microphone), account: Samples.account), CallSetup(userName: "Dana")) },
@@ -150,22 +149,16 @@ struct Screen: Identifiable {
         Screen("2-lookup-window-side", 340, 820, chrome: true) { LiveWindowDemo(call: Samples.lookingUp([Samples.foundInAccounts])) },
         Screen("3-after-call-lookups", 760, 980) { report(Samples.edited(Samples.report) { $0.lookups = [Samples.foundInAccounts, Samples.foundOnWeb] }) },
 
-        // Help from the host's own AI, and naming a speaker. The first is meant for --host
-        live("2-help", Samples.edited(Samples.live()) { $0.help = Samples.help }),
-        live("2-help-lookup", Samples.edited(Samples.lookingUp([Samples.foundInAccounts], answers: [])) { $0.help = Samples.help }),
-        live("2-help-hebrew", Samples.edited(Samples.live(.hebrew)) { $0.help = Samples.helpHebrew }),
+        // Naming a speaker
         live("2-names-transcript", Samples.edited(Samples.live()) { $0.transcript = Samples.named($0.transcript, ["Speaker 2", "Maya"]) }, tab: .transcript),
         Screen("2-names-field") { SpeakerNameField(was: "Speaker 2", rename: { _, _ in }, close: {}).background(Color(nsColor: .windowBackgroundColor)) },
         Screen("2-names-field-join") { SpeakerNameField(was: "Speaker 2", others: ["Maya"], typed: "maya ", rename: { _, _ in }, close: {}).background(Color(nsColor: .windowBackgroundColor)) },
         Screen("2-names-field-reserved") { SpeakerNameField(was: "Speaker 2", typed: "them", rename: { _, _ in }, close: {}).background(Color(nsColor: .windowBackgroundColor)) },
         Screen("2-names-field-hebrew") { SpeakerNameField(was: "מאיה", rename: { _, _ in }, close: {}).background(Color(nsColor: .windowBackgroundColor)) },
 
-        Screen("2-short-480", 340, 480, chrome: true) { LiveWindowDemo(call: Samples.edited(Samples.live()) { $0.help = Samples.help }) },
-        Screen("2-short-620", 340, 620, chrome: true) { LiveWindowDemo(call: Samples.edited(Samples.lookingUp([Samples.foundInAccounts])) { $0.help = Samples.help }) },
-        Screen("2-short-hebrew", 340, 480, chrome: true) { LiveWindowDemo(call: Samples.edited(Samples.live(.hebrew)) { $0.help = Samples.helpHebrew }) },
-        live("2-host-not-set-up", Samples.live(answers: [], problems: [.claudeNotInstalled])),
-        live("2-host-notes-failed", Samples.live(answers: [], problems: [.notesFailed("The assistant took too long to reply. Check your internet connection.")])),
-        Screen("1-host-form", 620, 860) { pre(PreCall(apps: Samples.apps, account: Samples.account), CallSetup(appID: "chrome", userName: "Dana", participants: "Maya Lindqvist, Tom Baker, Christopher Featherstone, Alexandra Papadopoulos")) },
+        Screen("2-short-480", 340, 480, chrome: true) { LiveWindowDemo(call: Samples.live()) },
+        Screen("2-short-620", 340, 620, chrome: true) { LiveWindowDemo(call: Samples.lookingUp([Samples.foundInAccounts])) },
+        Screen("2-short-hebrew", 340, 480, chrome: true) { LiveWindowDemo(call: Samples.live(.hebrew)) },
 
         // 3. After a call
         Screen("3-after-call", 760, 780) { report(Samples.report) },
@@ -187,15 +180,6 @@ struct Screen: Identifiable {
         Screen("4-history-pointed-at", 1060, 760, chrome: true) { HistoryDemo(calls: Samples.history, selection: [Samples.report.id], pointedAt: Samples.history[2].id) },
         Screen("4-history-several", 1060, 760, chrome: true) { HistoryDemo(calls: Samples.history, selection: Set(Samples.history[1...3].map(\.id))) },
         Screen("4-history-empty", 1060, 760, chrome: true) { HistoryDemo(calls: [], selection: []) },
-
-        // As a host keeps them: Markdown notes, questions, translation
-        Screen("4-hosted", 1060, 760, chrome: true) { HostedDemo(report: Samples.hosted) },
-        Screen("4-hosted-hebrew", 1060, 760, chrome: true) { HostedDemo(report: Samples.hostedHebrew) },
-        Screen("4-hosted-ask", 1060, 760, chrome: true) { HostedDemo(report: Samples.hosted, tab: .ask) },
-        Screen("4-hosted-transcript", 1060, 760, chrome: true) { HostedDemo(report: Samples.hosted, tab: .transcript) },
-        Screen("4-hosted-writing", 1060, 560, chrome: true) { HostedDemo(report: Samples.edited(Samples.hosted) { $0.state = .writing; $0.progress = "Summarizing part 1 of 3…"; $0.markdown = "" }) },
-        Screen("4-hosted-failed", 1060, 560, chrome: true) { HostedDemo(report: Samples.edited(Samples.hosted) { $0.state = .failed(.other("The summary failed. Check the AI model in Settings.")); $0.markdown = "" }) },
-        Screen("4-hosted-side", 360, 820, chrome: true) { HostedDemo(report: Samples.hosted) },
 
         // 5. First run
         setup("5-setup-not-downloaded", HebrewSetup(hasWhisper: true)),
@@ -236,7 +220,6 @@ struct Screen: Identifiable {
         actions.setLooksThingsUp = { _ in }
         actions.setSearchesWeb = { _ in }
         actions.renameSpeaker = { _, _ in }
-        actions.hideHelp = {}
         actions.translate = { _ in }
         actions.translationDownloaded = {}
         return actions
@@ -254,7 +237,7 @@ struct Screen: Identifiable {
     private static func pre(_ model: PreCall, _ setup: CallSetup) -> PreCallDemo { PreCallDemo(model: model, setup: setup) }
 
     private static func live(_ name: String, _ call: LiveCall, tab: LivePanelView.Tab = .notes, width: CGFloat = 400, height: CGFloat = 760) -> Screen {
-        Screen(name, width, height) { LivePanelView(call, levels: { Samples.levels }, tab: tab, actions: liveActions).environment(\.openAssistantSettings, {}) }
+        Screen(name, width, height) { LivePanelView(call, levels: { Samples.levels }, tab: tab, actions: liveActions) }
     }
 
     private static func report(_ report: CallReport, tab: CallReportView.Tab = .notes) -> CallReportView {
@@ -300,31 +283,6 @@ struct HistoryDemo: View {
                     .id(selection)
             }
         }
-    }
-}
-
-struct HostedDemo: View {
-    let report: CallReport
-    var tab = CallReportView.Tab.notes
-    @State private var search = ""
-    @State private var selection: Set<PastCall.ID>
-
-    init(report: CallReport, tab: CallReportView.Tab = .notes) {
-        (self.report, self.tab) = (report, tab)
-        _selection = State(initialValue: [report.id])
-    }
-
-    var body: some View {
-        LibraryView(calls: [PastCall(id: report.id, title: report.title, appName: "", date: report.date, duration: nil)] + Samples.history.dropFirst(), search: $search, selection: $selection, delete: { _ in }) {
-            CallReportView(report, tab: tab, actions: actions).environment(\.openAssistantSettings, {})
-        }
-    }
-
-    private var actions: CallReportActions {
-        var actions = CallReportActions(copy: {}, email: {}, shared: { "" }, exportMarkdown: {}, retry: {}, delete: {}, rename: nil, fix: { _ in })
-        (actions.copyTab, actions.ask, actions.translate) = ({ _ in }, { _ in }, {})
-        (actions.regenerate, actions.showInFinder, actions.openFolder) = ({}, {}, {})
-        return actions
     }
 }
 

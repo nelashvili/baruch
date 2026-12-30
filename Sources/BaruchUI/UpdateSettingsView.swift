@@ -9,7 +9,7 @@ public enum UpdateState: Equatable, Sendable {
     case failed(String)
 }
 
-/// For an app that updates itself, below `SettingsView`. A host with its own updates leaves it out.
+/// For an app that updates itself, below `SettingsView`.
 public struct UpdateSettingsView: View {
     let version: String
     let state: UpdateState
@@ -31,7 +31,7 @@ public struct UpdateSettingsView: View {
                 .padding(.horizontal, 16).padding(.vertical, 8)
             Divider().overlay(Theme.border)
             HStack(spacing: 8) {
-                label(Text("\(Brand.current.name) \(version)"), status)
+                label(Text("\(Brand.name) \(version)"), status)
                 Spacer(minLength: 0)
                 switch state {
                 case .ready: Button("Restart to update", action: restart).buttonStyle(PillButtonStyle(kind: .primary)).disabled(!canRestart)
@@ -58,7 +58,7 @@ public struct UpdateSettingsView: View {
         case .downloading: Text("Downloading the update…")
         case .upToDate: Text("This is the newest version.")
         case .ready(let new): Text("Version \(new) is ready.")
-        case .needsDownload(let new, _): Text("Version \(new) is out. \(Brand.current.name) can't replace itself where it is now.")
+        case .needsDownload(let new, _): Text("Version \(new) is out. \(Brand.name) can't replace itself where it is now.")
         case .failed(let why): Text(verbatim: why)
         }
     }

@@ -439,13 +439,13 @@ struct LookupTests {
 
     @Test func anAssistantThatCannotLookUpIsNeverAsked() async {
         let prompts = Mutex(0)
-        let host = HostAssistant { _ in
+        let assistant = ScriptedAssistant { _ in
             prompts.withLock { $0 += 1 }
             return AsyncThrowingStream { $0.yield("Say this."); $0.finish() }
         }
         var configuration = CallNotes.Configuration(language: .english)
         configuration.lookups = [.accounts, .web]
-        let call = CallNotes(assistant: host, configuration: configuration)
+        let call = CallNotes(assistant: assistant, configuration: configuration)
         call.lookups.settling = .zero
         #expect(call.lookups.allowed.isEmpty)
         call.add(line(.them, "What did we agree on pricing?"))

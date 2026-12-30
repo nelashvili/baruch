@@ -166,17 +166,43 @@ final class CallLibraryTests {
         #expect(model.deleteProblem == nil)
     }
 
+    @Test func theQuestionSaysWhereTheCallsGo() throws {
+        let library = try library(), model = AppModel(session: CallSession(library: library), library: library)
+        let one = model.consequence(of: 1), several = model.consequence(of: 2)
+        #expect(one.contains("Trash") && several.contains("Trash") && one != several)
+    }
+
+    @Test func theCallGoingOnIsNeverDeleted() async throws {
+        let library = try library(), model = AppModel(session: CallSession(library: library), library: library), old = call()
+        library.save(old)
+        model.session.takesNotes = false
+        model.session.beginCall()
+        let ongoing = try #require(model.session.callID)
+        model.session.save()
+        model.askToDelete([ongoing])
+        #expect(model.deleting == nil)
+        model.askToDelete([ongoing, old.id])
+        #expect(model.deleting?.ids == [old.id])
+        await model.stop()
+    }
+
+    @Test func everyLanguageHasTheWordsForAFile() {
+        #expect(CallWords.table.count == 12 && CallWords.table.values.allSatisfy { $0.count == 14 && !$0.contains("") })
+        var call = call()
+        #expect(call.markdown.contains("## Transcript"))
+        call.language = .french
+        #expect(call.markdown.contains("## Transcription"))
+    }
+
     @Test func deletingStopsTheWritingOfNotes() async throws {
         let library = try library(claude: "sleep 30\n\(Self.reply)"), call = call()
-        var failed = false
-        library.onFailure = { _, _ in failed = true }
         library.save(call)
         let began = Date()
         async let summary = library.writeNotes(for: call.id)
         while !FileManager.default.fileExists(atPath: folder.appending(path: "input").path) { try await Task.sleep(for: .milliseconds(20)) }
         library.delete([call.id])
         #expect(await summary == nil)
-        #expect(Date().timeIntervalSince(began) < 20 && library.writing.isEmpty && library.calls.isEmpty && !failed && files().isEmpty)
+        #expect(Date().timeIntervalSince(began) < 20 && library.writing.isEmpty && library.calls.isEmpty && library.failures.isEmpty && files().isEmpty)
     }
 
     @Test func failedSaveIsReportedAndKeptInMemory() throws {
@@ -351,9 +377,5 @@ final class CallLibraryTests {
     @Test func exportedFileNameIsSafe() {
         let name = call("Q1/Q2: plans").fileName
         #expect(!name.contains("/") && !name.contains(":") && name.hasSuffix(".md"))
-    }
-
-    @Test func participantsAreSplitIntoNames() {
-        #expect(AppModel.names(in: " Maya, Tom;\nדנה לוי ,, ") == ["Maya", "Tom", "דנה לוי"])
     }
 }

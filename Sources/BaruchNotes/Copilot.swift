@@ -194,7 +194,7 @@ extension ClaudeCLI {
     /// a list of lines for a text.
     static func json(in reply: String, schema: String) -> Data? {
         let keys = keys(of: schema), optional = optionalKeys(of: schema)
-        guard let data = HostAssistant.json(in: reply),
+        guard let data = JSONFinder.object(in: reply),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
         for var found in [object, object["properties"] as? [String: Any] ?? [:]] where keys.allSatisfy({ found[$0.name] != nil || optional.contains($0.name) }) {
             for key in keys where key.type == "string" {

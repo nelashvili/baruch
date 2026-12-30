@@ -51,7 +51,7 @@ final class WhisperServer: @unchecked Sendable {
         process.arguments = ["-c", "exec 3<&0; \"$@\" 3<&- & server=$!; { read _ <&3; kill $server; } & wait $server; kill $!", "sh",
                              binary, "-m", model.path, "-l", language,
                              "--host", "127.0.0.1", "--port", String(port), "-sns"]
-        // Another program the host starts must not keep the pipe open.
+        // Another program the app starts must not keep the pipe open.
         _ = fcntl(lifeline.fileHandleForWriting.fileDescriptor, F_SETFD, FD_CLOEXEC)
         process.standardInput = lifeline
         process.standardOutput = FileHandle.nullDevice

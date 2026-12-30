@@ -71,7 +71,7 @@ public final class CallSession {
     package var notesLanguage: NotesLanguage { NotesLanguage(rawValue: (languageChoice.fixed ?? mainLanguage).rawValue) ?? .english }
     /// What to listen for. A language other than these two can't be told apart, so it has to be the one picked.
     var spokenChoice: LanguageChoice {
-        [.english, .hebrew].contains(languageChoice) && HostSettings.languages.contains(.hebrew) ? .automatic : languageChoice
+        [.english, .hebrew].contains(languageChoice) ? .automatic : languageChoice
     }
     /// What most of the call is in, by the number of words, so notes don't change language with every speaker.
     private var mainLanguage: CallLanguage {
@@ -102,8 +102,6 @@ public final class CallSession {
     private(set) var appName = ""
     /// Called once a call runs.
     @ObservationIgnored var onBegin: () -> Void = {}
-    /// Called for each finished line, once it is sure not to be an echo.
-    @ObservationIgnored var onLine: (Line) -> Void = { _ in }
     /// Called when listening ends, whether the user stopped it or it ended by itself.
     @ObservationIgnored var onEnd: () -> Void = {}
     private var saving: Task<Void, Never>?
@@ -129,13 +127,11 @@ public final class CallSession {
             // Not at the end of the call, when it goes back to what the settings say: the final notes come next.
             if state == .listening || !answersAutomatically { notes?.isQuiet = !answersAutomatically }
             dropUnwantedBriefing()
-            if answersAutomatically != oldValue { onAnswersSwitch() }
         }
     }
-    @ObservationIgnored var onAnswersSwitch: () -> Void = {}
     private var notesSetup: Task<Void, Never>?
     /// Whether Claude looks up a briefing in the user's calendar, email and files when the call starts, read-only.
-    /// On unless the user turned it off. Set before the call; a host that gives its own background turns it off.
+    /// On unless the user turned it off. Set before the call.
     public var writesBriefing = HostSettings.defaults.object(forKey: CallSession.briefingKey) as? Bool ?? true
     static let briefingKey = "briefsBeforeCall"
     /// Nobody asks for a briefing, so it needs both choices that let Baruch look by itself.
@@ -230,7 +226,7 @@ public final class CallSession {
     }
 
     private static var needsRecordingPermission: String {
-        String(localized: "\(permissionName) needs Screen & System Audio Recording permission. Turn it on in System Settings > Privacy & Security, then reopen the app.")
+        String(localized: "\(productName) needs Screen & System Audio Recording permission. Turn it on in System Settings > Privacy & Security, then reopen the app.")
     }
 
     func refreshApps() async {
@@ -305,10 +301,9 @@ public final class CallSession {
             appName = NSRunningApplication.runningApplications(withBundleIdentifier: appID).first?.localizedName ?? String(localized: "Meeting")
             guard CGPreflightScreenCaptureAccess() else { throw SessionError(.noRecordingPermission, Self.needsRecordingPermission) }
         }
-        if HostSettings.microphoneFile != nil { usesMicrophone = false }
         let hasMicrophone = usesMicrophone ? await AVCaptureDevice.requestAccess(for: .audio) : true
         guard hasMicrophone else {
-            throw SessionError(.noMicrophonePermission, String(localized: "\(permissionName) needs Microphone permission. Turn it on in System Settings > Privacy & Security."))
+            throw SessionError(.noMicrophonePermission, String(localized: "\(productName) needs Microphone permission. Turn it on in System Settings > Privacy & Security."))
         }
         try Task.checkCancellation()
         language = languageChoice.fixed ?? .english
@@ -411,7 +406,6 @@ public final class CallSession {
         keepSaving()
         if takesNotes { startNotes() }
         onBegin()
-        if let file = HostSettings.microphoneFile { play(file, as: .me, at: Date()) }
     }
 
     /// Ends the call, or gives up one that is still getting ready. That one leaves nothing behind, and `state` is `idle` when
@@ -511,7 +505,7 @@ public final class CallSession {
     }
     @ObservationIgnored private var knownQuestions: [String] = []
 
-    // MARK: For the host
+    // MARK: What is shown
 
     /// Every line so far, in the order they were said. Who said a line can become known, or change, later in the call.
     public var transcript: [BaruchUI.TranscriptLine] { lines.map(shown) }
@@ -526,14 +520,6 @@ public final class CallSession {
     /// Whose line it is. With only the microphone, that is told by voice: lines without a name are the user's.
     private func side(of line: Line) -> Speaker {
         microphoneOnly == nil ? line.speaker : speakerNames[line.id] == nil ? .me : .them
-    }
-
-    /// Background that wasn't ready when the call began. Answers and notes use it from now on, and it is saved with the
-    /// call. Does nothing without a call: before one, it goes in `AppModel.setup`.
-    public func addBackground(_ text: String) {
-        guard state != .idle else { return }
-        background = CallNotes.join(background, text)
-        notes?.addBackground(text)
     }
 
     // MARK: Saving
@@ -782,6 +768,7 @@ public final class CallSession {
     private var given = GivenNames()
 
     /// Everyone shown as `was` in this call, going on or just ended, from now on. False when nobody is.
+    @discardableResult
     func renameSpeaker(_ was: String, to name: String) -> Bool {
         let labels = labels, shown = speakerNames
         guard given.rename(was == GivenNames.them ? nil : was, to: name, lines: labels.lines, found: foundNames, shown: shown, microphoneOnly: labels.microphoneOnly)
@@ -969,7 +956,7 @@ public final class CallSession {
     private func insert(_ line: Line) {
         lines.insert(line, at: lines.lastIndex { $0.time <= line.time }.map { $0 + 1 } ?? 0)
         if microphoneOnly != nil, speakerNames[line.id] == nil { speakerNames[line.id] = TranscriptLine.someone }  // Until its voice is known.
-        if !given.isEmpty { updateNames() }  // The host gets the line right away.
+        if !given.isEmpty { updateNames() }
     }
 
     /// Hands on a finished line. The microphone can hear the other side from the speakers, a moment before or after
@@ -999,11 +986,10 @@ public final class CallSession {
         if isEcho(line) { lines.removeAll { $0.id == id } } else { handOn(line) }
     }
 
-    /// To Claude and the host.
+    /// To Claude and the translator.
     private func handOn(_ line: Line) {
         note(line)
         translator.add(line.id, line.text, in: line.language)
-        onLine(line)
     }
 
     private func note(_ line: Line) {
@@ -1052,11 +1038,6 @@ public final class CallSession {
                 try file.read(into: buffer)
                 tracker?.feed(buffer)
                 try transcriber.feed(buffer)
-            }
-            // A microphone doesn't end: the last sentence is over once it is quiet.
-            while HostSettings.microphoneFile != nil, let silence = Self.silence {
-                try await Task.sleep(for: .milliseconds(100))
-                try transcriber.feed(silence)
             }
         }
     }

@@ -315,17 +315,17 @@ struct FileLookupTests {
         call.cancel()
     }
 
-    /// The assistant of an app that shows Baruch gets the text as any other request, and can't do the other kinds.
-    @Test func aHostsAssistantReadsFilesToo() async throws {
+    /// An assistant that can't look things up gets the text as any other request, and can't do the other kinds.
+    @Test func anAssistantThatCannotLookUpReadsFilesToo() async throws {
         let prompts = Mutex<[String]>([])
-        let host = HostAssistant { request in
+        let assistant = ScriptedAssistant { request in
             prompts.withLock { $0.append(request.prompt) }
             let text = request.instructions.contains("decide whether looking something up") ? #"{"kind":"files","query":"notice"}"# : "- Sixty days [1]"
             return AsyncThrowingStream { $0.yield(text); $0.finish() }
         }
         var configuration = CallNotes.Configuration(language: .english)
         (configuration.lookups, configuration.files) = ([.accounts, .web], [try file("a.txt", "Notice is sixty days.")])
-        let call = CallNotes(assistant: host, configuration: configuration)
+        let call = CallNotes(assistant: assistant, configuration: configuration)
         call.lookups.lookUpNow()
         #expect(await eventually { call.lookups.shown.last?.facts.first?.source == "a.txt" })
         #expect(call.lookups.allowed.isEmpty && prompts.withLock { $0.count } == 2)

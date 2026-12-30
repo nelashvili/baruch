@@ -35,14 +35,12 @@ public struct SettingsView: View {
                     Divider().overlay(Theme.border)
                 }
                 row("Proactive mode", detail: proactiveDetail, isOn: $setup.isProactive)
-                if let lookupDetail {
+                Divider().overlay(Theme.border)
+                row("Look things up", detail: lookupDetail, isOn: $setup.looksThingsUp)
+                if offersWeb {
                     Divider().overlay(Theme.border)
-                    row("Look things up", detail: lookupDetail, isOn: $setup.looksThingsUp)
-                    if offersWeb {
-                        Divider().overlay(Theme.border)
-                        row("Search the web too", detail: Text("The search words go to your AI provider and a search service."), isOn: $setup.searchesWeb)
-                            .disabled(!setup.looksThingsUp)
-                    }
+                    row("Search the web too", detail: Text("The search words go to your AI provider and a search service."), isOn: $setup.searchesWeb)
+                        .disabled(!setup.looksThingsUp)
                 }
                 if offersClaudeTranslation {
                     Divider().overlay(Theme.border)
@@ -98,17 +96,12 @@ public struct SettingsView: View {
     }
 
     private var proactiveDetail: Text {
-        if setup.provider == .host, let detail = Brand.current.proactiveDetail { return Text("\(suggests) \(Text(verbatim: detail))") }
-        return provider == .claude && setup.looksThingsUp ? Text("Suggests answers, keeps a summary as people talk, and prepares a short briefing as a call starts. Off, only the transcript goes on, and the notes come after the call.")
-            : suggests
+        provider == .claude && setup.looksThingsUp ? Text("Suggests answers, keeps a summary as people talk, and prepares a short briefing as a call starts. Off, only the transcript goes on, and the notes come after the call.")
+            : Text("Suggests answers and keeps a summary as people talk. Off, only the transcript goes on, and the notes come after the call.")
     }
 
-    private var suggests: Text { Text("Suggests answers and keeps a summary as people talk. Off, only the transcript goes on, and the notes come after the call.") }
-
-    /// Nil for a host's AI, which looks nothing up.
-    private var lookupDetail: Text? {
+    private var lookupDetail: Text {
         switch provider {
-        case .host: nil
         case .claude where !setup.isProactive, .agy where !setup.isProactive: Text("Only when you ask, with Look it up, because Proactive mode is off.")
         case .claude where setup.isClaudeUnlocked: Text("Finds facts as people talk, also without a question: in your calendar, email, chat, files and past calls.")
         case .claude: Text("Finds facts as people talk, also without a question: in your calendar, email, chat, files and past calls. Read-only.")

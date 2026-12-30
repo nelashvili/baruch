@@ -497,8 +497,8 @@ func clockText(_ seconds: TimeInterval) -> String {
 }
 
 /// When, how long and where, as far as it is known.
-func callFacts(_ date: String, _ duration: TimeInterval?, _ appName: String) -> String {
-    [date, duration.map(durationText), appName].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+func callFacts(_ date: String, _ duration: TimeInterval, _ appName: String) -> String {
+    [date, durationText(duration), appName].filter { !$0.isEmpty }.joined(separator: " · ")
 }
 
 func durationText(_ seconds: TimeInterval) -> String {

@@ -42,7 +42,7 @@ struct UsageTests {
         let tally = CallTally()
         func values() -> [UsageEvent.Key: UsageValue] { tally.values(ending: .user, began: nil, isKept: true) }
         #expect(values()[.requests] == .name(CallTally.Requests.none) && values()[.tokens] == .name(CallTally.Tokens.none) && values()[.topics] == .rough(0))
-        let silent = CountingAssistant(HostAssistant { _ in AsyncThrowingStream { $0.yield("Hi"); $0.finish() } }, in: tally.requests)
+        let silent = CountingAssistant(ScriptedAssistant { _ in AsyncThrowingStream { $0.yield("Hi"); $0.finish() } }, in: tally.requests)
         _ = try await silent.run(AssistantRequest(instructions: "", prompt: "", job: .topic))
         #expect(values()[.requests] == .name(CallTally.Requests.to25) && values()[.topics] == .rough(1))
         #expect(values()[.tokens] == nil)  // It didn't tell.
@@ -84,7 +84,7 @@ struct UsageTests {
             names(UsageEvent.Name.self), names(UsageEvent.Key.self), names(UsageArea.self), names(UsageCode.self), names(UsageStep.self), names(UsageApp.self),
             names(UsageSetting.self), names(UsageAction.self), names(CallTally.Ending.self), names(CallTally.Length.self), names(CallTally.Requests.self), names(CallTally.Tokens.self), names(UsageAmount.self), names(UsageSystem.self),
             names(UsageLimit.Kind.self), names(UsageLimit.Phrase.self),
-            AssistantProvider.allCases.filter { $0 != .host }.map(\.rawValue), LanguageSetting.own.map(\.rawValue), ["macos", "chip", "platform", "app_version"],
+            AssistantProvider.allCases.map(\.rawValue), LanguageSetting.allCases.map(\.rawValue), ["macos", "chip", "platform", "app_version"],
         ]
         let all = lists.flatMap { $0 }
         #expect(all.filter { !docs.contains("`\($0)`") } == [])

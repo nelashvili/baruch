@@ -230,7 +230,7 @@ final class CallSessionTests {
         model.renameSpeaker("Them", to: "Quillfeather", in: id)
         await model.stop()
         model.search = "Zanzibar"
-        model.reportActions(id).rename?("Zanzibar plan")
+        model.reportActions(id).rename("Zanzibar plan")
 
         let ended = try #require(told.last { $0.name == .callEnded && $0.values[.answersAsked] == .rough(1) })
         #expect(ended.values[.answersSuggested] == .rough(1) && ended.values[.isKept] == .flag(true) && ended.values[.ended] == .name(CallTally.Ending.user))
@@ -266,6 +266,20 @@ final class CallSessionTests {
         #expect(try !model().setup.isClaudeUnlocked, "Nor after a start with another AI")
     }
 
+    /// Left there by a version that could show the AI of another app.
+    @Test func aStoredChoiceThatIsNoLongerOfferedIsTheDefault() throws {
+        let keys = ["provider", "useCodex", "language"], stored = keys.map { HostSettings.defaults.object(forKey: $0) }
+        defer { for (key, value) in zip(keys, stored) { HostSettings.defaults.set(value, forKey: key) } }
+        HostSettings.defaults.set("host", forKey: "provider")
+        HostSettings.defaults.set("german", forKey: "language")
+        HostSettings.defaults.removeObject(forKey: "useCodex")
+        let (session, library) = try make(), model = AppModel(session: session, library: library)
+        #expect(model.setup.language == .automatic)
+        #expect(model.setup.provider == .claude && model.models.usedName == "Sonnet 5.6")
+        model.setup.provider = .codex
+        #expect(HostSettings.defaults.string(forKey: "provider") == "codex")
+    }
+
     @Test func aModelIsRememberedForEachProgram() throws {
         let keys = ["provider"] + [AssistantProvider.claude, .codex, .copilot].map(AppModel.modelKey), stored = keys.map { HostSettings.defaults.object(forKey: $0) }
         defer { for (key, value) in zip(keys, stored) { HostSettings.defaults.set(value, forKey: key) } }
@@ -298,8 +312,6 @@ final class CallSessionTests {
         first.setup.model = "gpt-6.2-sol"
         first.isMissing("gpt-6.2-sol", of: .copilot)
         #expect(first.models.gone == "GPT-6.2 Sol" && first.models.choices.map(\.id) == ["auto"])
-        first.setup.provider = .host
-        #expect(first.models.choices.isEmpty)
     }
 
     @Test func theVoiceIsForgottenWhenAsked() throws {
@@ -477,7 +489,7 @@ final class CallSessionTests {
         #expect(model.liveCall?.microphoneOnly == .noPermission && model.liveCall?.knowsUserVoice == false)
         #expect(session.silenceWarning == nil && session.endsAt == nil)
         await session.stop()
-        #expect(session.microphoneOnly == .noPermission)  // A host can still see it afterwards.
+        #expect(session.microphoneOnly == .noPermission)
 
         let saved = try #require(await onDisk().first)
         #expect(saved.microphoneOnly == true && saved.title == "Conversation" && saved.firstTitle == saved.title)
@@ -500,8 +512,10 @@ final class CallSessionTests {
         session.tellsVoicesApart = false
         session.takesNotes = false
         var began = false
-        model.events.began = { _ in began = true }
-        let start = Task { await model.start(microphoneOnly: true, language: .english) }
+        let begin = session.onBegin
+        session.onBegin = { began = true; begin() }
+        (model.setup.microphoneOnly, model.setup.language) = (true, .english)
+        let start = Task { await model.pressStart() }
         #expect(await eventually { session.state == .preparing })
         await model.stop()
         #expect(session.state == .idle && session.error == nil && session.callID == nil && !began)

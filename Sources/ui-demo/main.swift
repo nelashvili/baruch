@@ -5,7 +5,6 @@ import SwiftUI
 // ui-demo                            browse every screen, and play a scripted call
 // ui-demo --shots <folder> [filter]  write PNGs, light and dark. Options go before --shots
 //   --rtl                            laid out right to left, as in Hebrew. For words to match, put a he.lproj beside the program
-//   --host                           as in an app with its own name, colours, mark and AI
 // ui-demo --icon <file.icns>         write the app icon
 // ui-demo --check                    check that new content doesn't move what is being read
 
@@ -19,7 +18,6 @@ if arguments.contains("--rtl") {
     UserDefaults.standard.setVolatileDomain(["AppleLanguages": ["he"], "AppleTextDirection": true, "NSForceRightToLeftWritingDirection": true],
                                             forName: UserDefaults.argumentDomain)
 }
-if arguments.contains("--host") { Brand.current = Samples.host }
 
 if let file = value(after: "--icon") {
     try Shots.icon(to: URL(filePath: file))

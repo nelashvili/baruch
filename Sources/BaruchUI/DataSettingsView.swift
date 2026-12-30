@@ -33,7 +33,7 @@ public struct DataSettingsView: View {
                     }
                     if let uninstall {
                         Divider().overlay(Theme.border)
-                        row(Text("Uninstall \(Brand.current.name)"), Text("Also deletes your calls, transcripts, voice and settings. Dragging the app to the Trash leaves them on this Mac.")) {
+                        row(Text("Uninstall \(Brand.name)"), Text("Also deletes your calls, transcripts, voice and settings. Dragging the app to the Trash leaves them on this Mac.")) {
                             Button("Uninstall…", action: uninstall).disabled(!canUninstall)
                         }
                     }

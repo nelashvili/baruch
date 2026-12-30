@@ -8,43 +8,15 @@ import Observation
 import UniformTypeIdentifiers
 import Synchronization
 
-/// What a host may want to hear about. All called on the main thread.
-public struct CallEvents {
-    public var began: @MainActor (_ call: UUID) -> Void = { _ in }
-    /// The user's own lines come some 3 seconds late, when it is sure they aren't the other side heard from the speakers.
-    public var lineFinished: @MainActor (_ call: UUID, BaruchUI.TranscriptLine) -> Void = { _, _ in }
-    /// Before the final notes. Nothing is saved of a call in which nobody spoke.
-    public var ended: @MainActor (_ call: UUID) -> Void = { _ in }
-    /// The final notes are saved. They can also come days later, when the user asks again after a failure.
-    public var notesReady: @MainActor (SavedCall) -> Void = { _ in }
-    /// They couldn't be written, and why. After `ended`, a saved call gets this or `notesReady`.
-    public var notesFailed: @MainActor (_ call: UUID, _ why: String) -> Void = { _, _ in }
-    /// The user named a speaker of the call going on, or of one still kept here, such as one that just ended. Lines and notes from
-    /// here have the new name from now on; what the host already took has the old one. `was` is the name as it was shown,
-    /// `TranscriptLine.unnamed` for a line of the other side without one.
-    public var speakerRenamed: @MainActor (_ call: UUID, _ was: String, _ name: String) -> Void = { _, _, _ in }
-    /// Whether the host may look for help with what is said, to show with `AppModel.showHelp(_:call:)`: Proactive mode is on, and
-    /// the AI of this call is the host's own. Otherwise the words must not go to the host's AI. Told right after `began` and
-    /// whenever it changes, until `ended`.
-    /// Turning Proactive mode off also takes the help on screen away.
-    public var helpWanted: @MainActor (_ call: UUID, _ wanted: Bool) -> Void = { _, _ in }
-    /// Opens the host's settings, where its AI is set up. Nil shows no button for it. Set it before the window.
-    public var openAssistantSettings: (@MainActor () -> Void)?
-}
-
 /// What the windows show: the call in progress, the saved ones, and everything set up before a call.
 @MainActor @Observable
 public final class AppModel {
     public let session: CallSession
     let library: CallLibrary
-    /// Past calls that the host keeps in its own way, in place of the library's.
-    public let hostCalls: HostCalls?
-    /// What the host wants to hear about.
-    @ObservationIgnored public var events = CallEvents()
     /// A test run of the app: nothing is asked, listed or loaded by itself.
     package var isUnattended = false
 
-    /// What the form before a call shows. Fill it in to prepare a call that the user starts.
+    /// What the form before a call shows.
     public var setup: CallSetup {
         didSet {
             remember()
@@ -81,12 +53,10 @@ public final class AppModel {
         didSet {
             guard selected != oldValue else { return }
             deleteProblem = nil
-            if let call = renameProblem?.call, oldValue.contains(call), !selected.contains(call) { renameProblem = nil }
         }
     }
     /// Why what is selected is still there after the user deleted it.
     private(set) var deleteProblem: Problem?
-    private var renameProblem: (call: UUID, problem: Problem)?
     /// The user picked these in the list.
     func choose(_ calls: Set<UUID>) {
         if calls.count == 1, calls != selected, calls.first != ongoing?.id { Usage.tell(.pastCallOpened) }
@@ -94,8 +64,7 @@ public final class AppModel {
     }
 
     var search = "" {
-        didSet { if search != oldValue, !query(search).isEmpty { hostCalls?.actions.search(query(search)) }
-            if query(oldValue).isEmpty, !query(search).isEmpty { Usage.tell(.searchUsed) } }
+        didSet { if query(oldValue).isEmpty, !query(search).isEmpty { Usage.tell(.searchUsed) } }
     }
     /// The calls the user is asked about, and the title of the first.
     var deleting: (ids: Set<UUID>, title: String)?
@@ -130,33 +99,27 @@ public final class AppModel {
     }
     private var defaults: UserDefaults { HostSettings.defaults }
 
-    /// `store` nil keeps calls in memory only. `assistant` is the host's own AI, which `Brand.assistantName` names. It is asked
-    /// unless the user chose another. With `hostCalls` past calls are the host's, and `store` should be nil.
-    public convenience init(store: (any CallStore)?, assistant: HostAssistant? = nil, hostCalls: HostCalls? = nil) {
+    /// `store` nil keeps calls in memory only.
+    public convenience init(store: (any CallStore)?) {
         let unlocking = Unlocking(), missing = MissingModels()
         let library = CallLibrary(store: store) {
-            if let command = ClaudeCLI.Provider(rawValue: Self.picked.rawValue) {
-                let stored = Self.storedModel(of: Self.picked)
-                // Without a list the choice is taken at its word. If it isn't there, the first request says so.
-                var cli = try await ClaudeCLI.find(provider: command, model: ModelLists.shared[command].map { command.model(for: stored, in: $0).model.id } ?? stored)
-                cli.onMissingModel = { model in Task { @MainActor in missing.told?(command, model) } }
-                cli.isUnlocked = { unlocking.isOn }
-                return cli
-            }
-            guard let assistant else { throw ClaudeError.notInstalled }
-            return assistant
+            let command = Self.picked.command, stored = Self.storedModel(of: Self.picked)
+            // Without a list the choice is taken at its word. If it isn't there, the first request says so.
+            var cli = try await ClaudeCLI.find(provider: command, model: ModelLists.shared[command].map { command.model(for: stored, in: $0).model.id } ?? stored)
+            cli.onMissingModel = { model in Task { @MainActor in missing.told?(command, model) } }
+            cli.isUnlocked = { unlocking.isOn }
+            return cli
         }
-        self.init(session: CallSession(library: library), library: library, hostCalls: hostCalls, unlocking: unlocking)
+        self.init(session: CallSession(library: library), library: library, unlocking: unlocking)
         missing.told = { [weak self] in self?.isMissing($1, of: $0) }
     }
 
-    init(session: CallSession, library: CallLibrary, hostCalls: HostCalls? = nil, unlocking: Unlocking = .init()) {
+    init(session: CallSession, library: CallLibrary, unlocking: Unlocking = .init()) {
         self.unlocking = unlocking
-        (self.session, self.library, self.hostCalls) = (session, library, hostCalls)
+        (self.session, self.library) = (session, library)
         let defaults = HostSettings.defaults
-        WindowPlace.defaults = defaults
         // Whole before it is assigned: a later change would be saved as the user's choice, also when it came from a launch argument.
-        var setup = CallSetup(language: defaults.string(forKey: Key.language).flatMap(LanguageSetting.init).flatMap { HostSettings.languages.contains($0) ? $0 : nil } ?? HostSettings.languages.first ?? .automatic,
+        var setup = CallSetup(language: defaults.string(forKey: Key.language).flatMap(LanguageSetting.init) ?? .automatic,
                           userName: defaults.string(forKey: Key.userName) ?? NSFullUserName())
         setup.provider = Self.picked
         setup.model = Self.storedModel(of: setup.provider)
@@ -169,19 +132,9 @@ public final class AppModel {
         Usage.provider = setup.provider.usage
         shelf.onChange = { [weak session] in session?.files = $0 }
         session.onBegin = { [weak self] in self?.callBegan() }
-        session.onLine = { [weak self] line in
-            guard let self, let id = self.session.callID else { return }
-            events.lineFinished(id, self.session.shown(line))
-        }
-        session.onAnswersSwitch = { [weak self] in self?.tellHelpWanted() }
         session.onEnd = { [weak self] in
             self?.callEnded()
             self?.lookForVoice()
-        }
-        library.onNotes = { [weak self] in self?.events.notesReady($0) }
-        library.onFailure = { [weak self] id, error in
-            guard let self else { return }
-            events.notesFailed(id, error.message(for: command))
         }
     }
 
@@ -228,7 +181,6 @@ public final class AppModel {
     private var goneModel: (provider: ClaudeCLI.Provider, name: String)?
 
     public var models: ModelOptions {
-        guard let command else { return .init() }
         let list = offered(command)
         return .init(choices: list.map { .init(id: $0.id, name: $0.name) }, used: command.model(for: setup.model, in: list).model.id,
                      gone: goneModel?.provider == command ? goneModel?.name : nil)
@@ -236,7 +188,8 @@ public final class AppModel {
 
     /// Asks the program that is picked what models it has.
     public func listModels() async {
-        guard let command, command.listsModels, let cli = try? await library.findAssistant() as? ClaudeCLI, cli.provider == command, let list = await cli.listModels() else { return }
+        let command = command
+        guard command.listsModels, let cli = try? await library.findAssistant() as? ClaudeCLI, cli.provider == command, let list = await cli.listModels() else { return }
         offer(list, of: command)
     }
 
@@ -270,8 +223,8 @@ public final class AppModel {
         lookForVoice()
     }
 
-    /// The command in use. Nil is the host's assistant.
-    private var command: ClaudeCLI.Provider? { .init(rawValue: setup.provider.rawValue) }
+    /// The command in use.
+    private var command: ClaudeCLI.Provider { setup.provider.command }
 
     /// What the session had before the user changed it for the call going on.
     @ObservationIgnored private var usual: [ReferenceWritableKeyPath<CallSession, Bool>: Bool] = [:]
@@ -310,7 +263,7 @@ public final class AppModel {
 
     func open() async {
         // Whoever isn't asked isn't marked as asked either, so a Hebrew keyboard added later brings the question.
-        showsHebrewSetup = HostSettings.offersHebrewAtFirst && !defaults.bool(forKey: Key.setupDone) && HebrewUse.isLikely
+        showsHebrewSetup = !defaults.bool(forKey: Key.setupDone) && HebrewUse.isLikely
         await library.load()
         isLoaded = true
         tellOpened()
@@ -353,7 +306,7 @@ public final class AppModel {
         if !CGPreflightScreenCaptureAccess() { permissionProblems.append(.screenRecordingPermission) }
         if [.denied, .restricted].contains(AVCaptureDevice.authorizationStatus(for: .audio)) { permissionProblems.append(.microphonePermission) }
         await checkAccount()
-        if let command, command.listsModels, ModelLists.shared[command] == nil { Task { await listModels() } }
+        if command.listsModels, ModelLists.shared[command] == nil { Task { await listModels() } }
     }
 
     /// Runs while the choice of app is on screen.
@@ -415,13 +368,13 @@ public final class AppModel {
         var form = PreCall(apps: session.apps.map { app in
             MeetingApp(id: app.bundleIdentifier, name: app.applicationName,
                        icon: NSRunningApplication(processIdentifier: app.processID)?.icon)
-        }, automaticApp: automaticApp, account: account, problems: problems, hebrewModelReady: hebrew.hasWhisper && hebrew.download == .done, heardHebrew: heardHebrew, languages: HostSettings.languages, isStarting: session.state == .preparing, isWaiting: isWaiting)
+        }, automaticApp: automaticApp, account: account, problems: problems, hebrewModelReady: hebrew.hasWhisper && hebrew.download == .done, heardHebrew: heardHebrew, isStarting: session.state == .preparing, isWaiting: isWaiting)
         if !isLive { (form.files, form.typedFiles) = (shelf.shown, shelf.typed) }  // Then they are those of the call.
         return form
     }
 
-    /// Whether anything goes on that would be lost if the host let go of this now: a call or the wait for one, notes being
-    /// written, or the Hebrew model on its way.
+    /// Whether anything goes on that would be lost if Baruch ended now: a call or the wait for one, notes being written, or the
+    /// Hebrew model on its way.
     public var isBusy: Bool {
         var isDownloading = false
         if case .running = hebrew.download { isDownloading = true }
@@ -429,61 +382,16 @@ public final class AppModel {
     }
 
     /// Whether something was typed or added for the next call. It isn't saved anywhere.
-    package var hasDraft: Bool { !setup.participants.isEmpty || !setup.background.isEmpty || !shelf.shown.isEmpty }
+    package var hasDraft: Bool { !setup.background.isEmpty || !shelf.shown.isEmpty }
 
     /// Asked of macOS now, unlike `appOnCall`, which is only kept up to date while something shows it.
     package static func isAnyAppUsingMicrophone() async -> Bool { await MeetingAppFinder.current().values.contains { $0.microphone } }
-
-    /// Starts a call as if the user filled in the form and pressed Start. What is nil stays as the user has it; an `app`
-    /// (bundle ID) of nil is the one that seems to be on a call, and waits for one if there is none. Returns once the call
-    /// runs, failed (`session.error`) or was given up. Does nothing during a call. With `microphoneOnly` it hears the
-    /// microphone and no app, for people in a room or a user who refused the permission to record apps, and doesn't wait.
-    public func start(app: String? = nil, microphoneOnly: Bool = false, language: LanguageSetting? = nil, participants: [String] = [], background: String = "",
-                      userName: String? = nil) async {
-        guard session.state == .idle else { return }
-        fill(app: app, microphoneOnly: microphoneOnly, language: language, participants: participants, background: background, userName: userName)
-        if !isWaiting { await pressStart() }  // Otherwise the wait goes on with this setup.
-    }
-
-    func fill(app: String?, microphoneOnly: Bool = false, language: LanguageSetting?, participants: [String], background: String, userName: String?) {
-        var setup = setup
-        setup.appID = app
-        setup.microphoneOnly = microphoneOnly
-        if let language { setup.language = language }
-        if let userName { setup.userName = userName }
-        // "Levi, Dana" is one person.
-        setup.participants = participants.map { Self.names(in: $0).joined(separator: " ") }.joined(separator: ", ")
-        setup.background = background
-        self.setup = setup
-    }
 
     /// Ends the call, or the wait for one. Returns when the final notes are written or failed. A call that is still getting
     /// ready is given up without a trace, which can take a few seconds.
     public func stop() async {
         isWaiting = false
         await session.stop()
-    }
-
-    /// What the host filled in by itself, to tell it from what the user typed.
-    @ObservationIgnored private var suggested = (participants: "", background: "")
-
-    /// Fills in who is on the call and what it is about, for the user to start. It takes the place of the last suggestion;
-    /// what the user typed or changed stays. Empty takes the last suggestion away.
-    public func suggest(participants: [String], background: String) {
-        guard session.state == .idle else { return }
-        // "Levi, Dana" is one person.
-        let names = participants.map { Self.names(in: $0).joined(separator: " ") }.joined(separator: ", ")
-        if [suggested.participants, ""].contains(setup.participants) { setup.participants = names }
-        if [suggested.background, ""].contains(setup.background) { setup.background = background }
-        suggested = (names, background)
-    }
-
-    /// More background that took longer to find, for the form or for the call that began from it.
-    public func suggest(moreBackground text: String) {
-        guard session.state == .idle else { return session.addBackground(text) }
-        let isUntouched = setup.background == suggested.background
-        setup.background = CallNotes.join(setup.background, text)
-        if isUntouched { suggested.background = setup.background }
     }
 
     package func pressStart() async {
@@ -500,7 +408,6 @@ public final class AppModel {
         session.usesOnlyMicrophone = setup.microphoneOnly
         session.languageChoice = LanguageChoice(rawValue: setup.language.rawValue) ?? .automatic
         session.userName = setup.userName.trimmingCharacters(in: .whitespacesAndNewlines)
-        session.participants = Self.names(in: setup.participants)
         session.background = setup.background.trimmingCharacters(in: .whitespacesAndNewlines)
         let pressed = ContinuousClock.now, files = shelf.shown.count
         await session.start()
@@ -517,7 +424,6 @@ public final class AppModel {
         // The next call is about something else, maybe in another app.
         setup.appID = nil
         setup.microphoneOnly = false
-        setup.participants = ""
         setup.background = ""
     }
 
@@ -544,10 +450,6 @@ public final class AppModel {
             try? await Task.sleep(for: .seconds(2))
         }
         isWaiting = false
-    }
-
-    static func names(in text: String) -> [String] {
-        text.split { ",;،".contains($0) || $0.isNewline }.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
     }
 
     // MARK: During a call
@@ -579,7 +481,6 @@ public final class AppModel {
         if session.silenceWarning != nil { problems.append(.noSound(session.appName)) }
         if session.isMicrophoneMissing { problems.append(.noMicrophone) }
         if let problem = sessionProblem { problems.append(problem) }
-        if let renameProblem, renameProblem.call == session.callID { problems.append(renameProblem.problem) }
         // Without Proactive mode nothing goes by itself, so nothing is paused either.
         let pause = session.state == .listening && session.answersAutomatically ? session.notes?.pause : nil
         if let pause { problems.append(Problem(pause)) }
@@ -598,12 +499,10 @@ public final class AppModel {
         call.lookups = notes?.lookups.shown.map { LookedUp($0, from: command) } ?? []
         // Of the assistant this call began with, whatever is picked for the next.
         call.lookupPlaces = notes.map { LookupPlaces($0.lookups.possible) } ?? .init()
-        call.help = shownHelp
-        call.usesHostAssistant = callProvider == .host
         call.files = shelf.shown
         call.translation = LiveTranslation(
             language: session.translator.into.flatMap { LanguageSetting(rawValue: $0.rawValue) }, isShown: session.showsTranslation,
-            choices: session.languageChoice == .automatic && HostSettings.languages.contains(.hebrew) ? [.hebrew, .english] : [],
+            choices: session.languageChoice == .automatic ? [.hebrew, .english] : [],
             // Claude may make the download needless, so nobody is asked for it before that is known.
             state: (callProvider == .claude && session.mayGetTranslator ? nil : session.translator.neededDownload).map { .needsDownload(from: $0.from, to: $0.to) } ?? .ready,
             questions: session.translator.questions)
@@ -629,7 +528,6 @@ public final class AppModel {
         actions.setLooksThingsUp = { [self] in setForThisCall(\.looksThingsUp, $0) }
         actions.files = fileActions
         actions.renameSpeaker = { [self] was, name in if let id = session.callID { renameSpeaker(was, to: name, in: id) } }
-        actions.hideHelp = { [self] in hideHelp() }
         actions.setSearchesWeb = { [self] in setForThisCall(\.searchesWeb, $0) }
         actions.translate = { [self] in session.translate(to: $0.flatMap { CallLanguage(rawValue: $0.rawValue) }) }
         actions.translationDownloaded = { [self] in session.translator.downloaded() }
@@ -637,73 +535,28 @@ public final class AppModel {
     }
 
     private func callBegan() {
-        (help, hiddenHelp, toldHelpWanted, callProvider) = ("", ([], nil), nil, setup.provider)
+        callProvider = setup.provider
         Usage.provider = setup.provider.usage
         isCallTold = true
-        if let id = session.callID { events.began(id) }
-        tellHelpWanted()
-        WindowPlace.callBegan()
     }
 
-    // MARK: Help from the host
-
-    private var help = ""
-    /// What the user put away in this call, and the last of it, which may have been half written.
-    private var hiddenHelp: (items: Set<String>, last: String?) = ([], nil)
     /// Of the call going on, whatever is picked for the next.
     private var callProvider = AssistantProvider.claude
-    @ObservationIgnored private var toldHelpWanted: Bool?
-
-    /// What the host found that helps in the call going on, as Markdown: all of it each time, in place of what it said before.
-    /// Empty takes it away. It is only shown: nobody said it, so notes and answers never see it, and it isn't kept. Ignored for
-    /// any other call, and while Proactive mode is off.
-    public func showHelp(_ text: String, call: UUID) {
-        guard session.state == .listening, call == session.callID, session.answersAutomatically else { return }
-        help = text
-    }
-
-    private var shownHelp: String { HelpItems(help).without(hiddenHelp.items, growing: hiddenHelp.last) }
-
-    private func hideHelp() {
-        let items = HelpItems(help).texts
-        hiddenHelp = (hiddenHelp.items.union(items), items.last)
-    }
-
-    private func tellHelpWanted() {
-        guard session.state == .listening, let id = session.callID else { return }
-        if !session.answersAutomatically { help = "" }
-        let wanted = session.answersAutomatically && callProvider == .host
-        guard wanted != toldHelpWanted else { return }
-        toldHelpWanted = wanted
-        events.helpWanted(id, wanted)
-    }
 
     // MARK: Naming a speaker
 
-    /// Everyone shown as `was` in a call. The host does it for the calls it keeps, once their notes have left here.
+    /// Everyone shown as `was` in a call.
     func renameSpeaker(_ was: String, to name: String, in id: UUID) {
         let name = name.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         guard !name.isEmpty, name != was, !BaruchUI.TranscriptLine.isReserved(name) else { return }
-        if renameProblem?.call == id { renameProblem = nil }
-        if let hostCalls, hostCalls.call(id) != nil, id != ongoing?.id, !library.writing.contains(id) { return hostCalls.actions.renameSpeaker?(id, was, name) ?? () }
-        let inSession = id == session.callID && session.renameSpeaker(was, to: name)
-        let inLibrary = !(id == ongoing?.id) && library.renameSpeaker(id, was, to: name)
-        if inSession || inLibrary { events.speakerRenamed(id, was, name) }
-    }
-
-    /// The host couldn't keep a name the user gave. The call says so, and why, until the user leaves it or gives another.
-    public func couldNotRename(_ call: UUID, why: String) {
-        renameProblem = (call, .failure(title: String(localized: "The name couldn't be changed"), detail: why))
+        if id == session.callID { session.renameSpeaker(was, to: name) }
+        if id != ongoing?.id { library.renameSpeaker(id, was, to: name) }
     }
 
     /// What went wrong with the sound of the call.
     private var sessionProblem: Problem? {
         session.error.map { session.stoppedEarly ? .failure(title: String(localized: "Listening stopped"), detail: $0) : .other($0) }
     }
-
-    /// Files for the next call, or the one going on, as if the user had picked them. They are read on this Mac and gone when
-    /// that call ends. What the user chose in the host's own windows can come in here.
-    public func addFiles(_ files: [URL]) { shelf.add(files) }
 
     var fileActions: FileActions { FileActions(add: { [self] in shelf.add($0) }, remove: { [self] in shelf.remove($0) }) }
 
@@ -715,17 +568,14 @@ public final class AppModel {
 
     private func callEnded() {
         shelf.clear(notes: setup.background)
-        help = ""
         for (path, value) in usual { session[keyPath: path] = value }
         usual = [:]
-        WindowPlace.callEnded()
         // A line or two may be English that was misheard.
         if !heardHebrew, session.lines.count(where: { $0.isFinal && $0.language == .hebrew }) > 2 {
             heardHebrew = true
             defaults.set(true, forKey: Key.heardHebrew)
         }
         tellCallEnded(session.ending)
-        if let id = session.callID { events.ended(id) }
         guard library.call(session.callID) == nil else { return }
         notice = [session.error, String(localized: "Nothing was said, so there is nothing to keep from this call.")].compactMap { $0 }.joined(separator: " ")
         if selection == session.callID { selection = nil }
@@ -758,23 +608,12 @@ public final class AppModel {
     package func pastCalls(matching search: String) -> [PastCall] {
         let query = query(search)
         let liveID = isLive ? session.callID : nil
-        if let hostCalls { return hostCalls.pastCalls(matching: query).filter { $0.id != liveID } }
         return library.calls.compactMap { call in
             guard call.id != liveID, let found = query.isEmpty ? "" : call.match(query) else { return nil }
             return PastCall(id: call.id, title: call.title, appName: call.appName, date: call.began, duration: call.duration,
                             snippet: found.isEmpty ? nil : found,
                             status: library.writing.contains(call.id) ? String(localized: "Writing the notes…") : call.final == nil ? String(localized: "Final notes not written") : nil)
         }
-    }
-
-    /// The host's calls, whenever they changed. A selected one that is gone gives its place to the next.
-    public func show(_ calls: [HostCall]) {
-        guard let hostCalls, calls != hostCalls.list else { return }
-        let before = pastCalls.map(\.id), ids = Set(calls.map(\.id))
-        let gone = Set(hostCalls.list.map(\.id)).subtracting(ids)
-        hostCalls.list = calls
-        hostCalls.contents = hostCalls.contents.filter { ids.contains($0.key) }
-        letGo(of: gone, from: before)
     }
 
     /// Of what was selected, the rest stays so. With nothing left the next call in the list as it was takes the place, or the
@@ -789,17 +628,11 @@ public final class AppModel {
 
     func report(_ id: UUID) -> CallReport? {
         var report = savedReport(id)
-        if let renameProblem, id == renameProblem.call { report?.problem = renameProblem.problem }
         if let deleteProblem, id == selection { report?.problem = deleteProblem }
         return report
     }
 
     private func savedReport(_ id: UUID) -> CallReport? {
-        // A call that just ended is the library's until the host has it.
-        if var report = hostCalls?.report(id) {
-            if id == session.callID, let problem = sessionProblem { report.problem = problem }
-            return report
-        }
         guard let call = library.call(id) else { return nil }
         // Of the lines as they were said: joined, a few single words would look like more than they are.
         let hasTranslation = call.transcript.contains { $0.translation != nil && BaruchUI.TranscriptLine.isSurelyAnotherLanguage($0.text) }
@@ -829,7 +662,6 @@ public final class AppModel {
     }
 
     func reportActions(_ id: UUID) -> CallReportActions {
-        if let hostCalls, hostCalls.call(id) != nil { return hostActions(id, of: hostCalls) }
         var actions = CallReportActions(
             copy: { [self] in used(.copy); library.call(id).map(Self.copy) },
             email: { [self] in used(.email); if let url = library.call(id)?.email { NSWorkspace.shared.open(url) } },
@@ -846,62 +678,30 @@ public final class AppModel {
         return actions
     }
 
-    private func hostActions(_ id: UUID, of calls: HostCalls) -> CallReportActions {
-        var actions = CallReportActions(
-            copy: {}, email: { calls.notes(id).flatMap { SavedCall.email(calls.report(id)?.title ?? "", $0.plain) }.map { _ = NSWorkspace.shared.open($0) } },
-            shared: { calls.notes(id)?.plain ?? "" },
-            exportMarkdown: { if let call = calls.call(id), let text = calls.markdown(id) { Self.export(text, as: SavedCall.fileName(calls.title(call), call.date)) } },
-            retry: { calls.actions.writeNotes(id) },
-            delete: { [self] in askToDelete([id]) }, rename: nil, fix: { [self] in fix($0) })
-        actions.copyTab = { tab in
-            switch tab {
-            case .notes: if let notes = calls.notes(id) { Self.copy(notes.plain, html: notes.html) }
-            case .transcript: Self.copy(calls.transcript(id))
-            case .translation: Self.copy(calls.transcript(id, translated: true))
-            case .ask: Self.copy(calls.answers(id))
-            }
-        }
-        actions.ask = { calls.actions.ask(id, $0) }
-        actions.translate = { calls.actions.translate(id) }
-        if calls.actions.renameSpeaker != nil { actions.renameSpeaker = { [self] in renameSpeaker($0, to: $1, in: id) } }
-        actions.regenerate = { calls.actions.writeNotes(id) }
-        actions.showInFinder = { calls.actions.showInFinder(id) }
-        actions.openFolder = { calls.actions.openFolder() }
-        return actions
-    }
-
     private func used(_ action: UsageAction) { Usage.tell(.reportUsed, [.action: .name(action)]) }
 
     /// Never the call in progress.
     func askToDelete(_ ids: Set<UUID>) {
-        func title(_ id: UUID) -> String? { hostCalls?.call(id)?.title ?? library.call(id)?.title }
-        let ids = ids.filter { $0 != ongoing?.id && title($0) != nil }
-        if let first = ids.first, let title = title(first) { deleting = (ids, title) }
+        let ids = ids.filter { $0 != ongoing?.id && library.call($0) != nil }
+        if let first = library.call(ids.first) { deleting = (ids, first.title) }
     }
 
     /// What deleting so many calls does, for the question.
     func consequence(of count: Int) -> String {
-        let trash = count > 1 ? String(localized: "Their transcripts and notes go to the Trash. To get them back, choose Put Back there.")
+        count > 1 ? String(localized: "Their transcripts and notes go to the Trash. To get them back, choose Put Back there.")
             : String(localized: "Its transcript and notes go to the Trash. To get them back, choose Put Back there.")
-        guard let note = hostCalls?.deleteNote else { return trash }
-        return trash + "\n\n" + (count > 1 ? note.several : note.one)
     }
 
     func delete(_ ids: Set<UUID>) {
         used(.delete)
         let before = pastCalls.map(\.id)
-        // Also of a host's: a call that just ended is still here, its notes on their way.
         let (kept, why) = library.delete(ids)
-        if let hostCalls {
-            letGo(of: ids.filter { hostCalls.call($0) == nil }, from: before)  // The host won't say that these are gone.
-            return hostCalls.actions.delete(before.filter(ids.contains) + ids.subtracting(before))
-        }
         letGo(of: ids.subtracting(kept), from: before)
         if let why { couldNotDelete(kept, of: ids.count, why: why) }
     }
 
     /// Some of the `count` calls the user deleted are still there. They are selected, and the window says why.
-    public func couldNotDelete(_ kept: Set<UUID>, of count: Int, why: String) {
+    private func couldNotDelete(_ kept: Set<UUID>, of count: Int, why: String) {
         selected = kept
         deleteProblem = .failure(title: count == 1 ? String(localized: "The call couldn't be deleted")
             : String(localized: "Not deleted: \(kept.count) of \(count) calls"), detail: why)
@@ -948,10 +748,7 @@ public final class AppModel {
         case .screenRecordingPermission: openPrivacySettings("Privacy_ScreenCapture")
         case .microphonePermission: openPrivacySettings("Privacy_Microphone")
         default:
-            if session.retryNotes() {  // With the AI that is picked now.
-                callProvider = setup.provider
-                tellHelpWanted()
-            }
+            if session.retryNotes() { callProvider = setup.provider }  // With the AI that is picked now.
             Task { await checkAccount() }
         }
     }
@@ -1001,9 +798,20 @@ public final class AppModel {
     }
 }
 
+extension AssistantProvider {
+    var command: ClaudeCLI.Provider {
+        switch self {
+        case .claude: .claude
+        case .codex: .codex
+        case .agy: .agy
+        case .copilot: .copilot
+        }
+    }
+}
+
 extension Problem {
-    /// The banners for a command say how to install or log in to it. The host's assistant has none of that.
-    init(_ error: ClaudeError, from command: ClaudeCLI.Provider?) {
+    /// The banners say how to install or log in to the command.
+    init(_ error: ClaudeError, from command: ClaudeCLI.Provider) {
         self = switch error {
         case .notInstalled: .claudeNotInstalled
         case .notLoggedIn: .claudeNotLoggedIn
@@ -1037,7 +845,7 @@ extension LookupPlaces {
 }
 
 extension LookedUp {
-    init(_ lookup: Lookup, from command: ClaudeCLI.Provider?) {
+    init(_ lookup: Lookup, from command: ClaudeCLI.Provider) {
         let state: State = switch lookup.state {
         case .looking: .looking
         case .found: .found
@@ -1052,7 +860,7 @@ extension LookedUp {
 }
 
 extension SuggestedAnswer {
-    init(_ answer: Answer, from command: ClaudeCLI.Provider?) {
+    init(_ answer: Answer, from command: ClaudeCLI.Provider) {
         let state: State = switch answer.state {
         case .writing: ["", "-"].contains(answer.text) ? .thinking : .streaming
         case .done: .done

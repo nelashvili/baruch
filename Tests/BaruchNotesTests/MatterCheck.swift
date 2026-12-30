@@ -56,7 +56,7 @@ struct MatterCheck {
                 let reply = try await cli.run(AssistantRequest(instructions: Prompts.matterInstructions(searchesWeb: true, microphoneOnly: false),
                                                                prompt: Prompts.matterPrompt(conversation, soFar: soFar, new: lines, earlier: looked.map(\.remembered)), timeout: .seconds(40), isSmall: true, isAboutCall: true))
                 prices.withLock { $0.append(reply.usage.listPriceUSD) }
-                guard let json = HostAssistant.json(in: reply.text) else { return (item, false, nil, "no JSON: \(reply.text.prefix(200))") }
+                guard let json = JSONFinder.object(in: reply.text) else { return (item, false, nil, "no JSON: \(reply.text.prefix(200))") }
                 let decision = try JSONDecoder().decode(MatterDecision.self, from: json)
                 soFar = decision.summary
                 guard let topic = decision.topic?.unseen(after: looked) else { continue }

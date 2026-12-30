@@ -12,33 +12,14 @@ public enum SpokenLanguage: String, CaseIterable, Identifiable, Sendable {
 }
 
 public enum LanguageSetting: String, CaseIterable, Identifiable, Sendable {
-    case automatic, english, hebrew, german, french, spanish, russian, portuguese, japanese, korean, chinese, simplifiedChinese, italian
-    /// What Baruch itself offers. A host may offer others (`HostSettings.languages`).
-    public static let own: [LanguageSetting] = [.automatic, .english, .hebrew]
+    case automatic, english, hebrew
     public var id: Self { self }
     public var label: String {
         switch self {
         case .automatic: String(localized: "Automatic")
         case .english: String(localized: "English")
         case .hebrew: String(localized: "Hebrew")
-        case .german: Self.name("de")
-        case .french: Self.name("fr")
-        case .spanish: Self.name("es")
-        case .russian: Self.name("ru")
-        case .portuguese: Self.name("pt")
-        case .japanese: Self.name("ja")
-        case .korean: Self.name("ko")
-        case .chinese: Self.name("zh-Hant")
-        case .simplifiedChinese: Self.name("zh-Hans")
-        case .italian: Self.name("it")
         }
-    }
-
-    /// In the interface's language, as macOS says it.
-    private static func name(_ code: String) -> String {
-        let locale = Locale(identifier: Bundle.main.preferredLocalizations.first ?? "en")
-        let name = locale.localizedString(forIdentifier: code) ?? code
-        return name.prefix(1).capitalized(with: locale) + name.dropFirst()
     }
 }
 
@@ -177,13 +158,10 @@ public struct AutomaticApp: Equatable, Sendable {
 }
 
 public enum AssistantProvider: String, CaseIterable, Identifiable, Sendable {
-    /// The host's own, only offered when `Brand.current.assistantName` is set.
-    case host
     case claude, codex, agy, copilot
     public var id: Self { self }
     public var label: String {
         switch self {
-        case .host: Brand.current.assistantName ?? Brand.current.name
         case .claude: "Claude Code"
         case .codex: "Codex CLI"
         case .agy: "Antigravity CLI"
@@ -191,13 +169,9 @@ public enum AssistantProvider: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    /// What the user can pick from. The first is the default.
-    public static var available: [AssistantProvider] { Brand.current.assistantName == nil ? [.claude, .codex, .agy, .copilot] : allCases }
-
-    /// The stored choice, if it is still offered. `useCodex` is how it was stored before there were three.
+    /// The stored choice, if it is still offered, or else Claude Code. `useCodex` is how it was stored before there were three.
     public static func picked(stored: String?, useCodex: Bool) -> AssistantProvider {
-        let choice = stored.flatMap(AssistantProvider.init) ?? (useCodex ? .codex : nil)
-        return choice.flatMap { available.contains($0) ? $0 : nil } ?? available[0]
+        stored.flatMap(AssistantProvider.init) ?? (useCodex ? .codex : .claude)
     }
 }
 
@@ -207,7 +181,7 @@ public struct ModelOptions: Equatable, Sendable {
         public var id: String, name: String
         public init(id: String, name: String) { (self.id, self.name) = (id, name) }
     }
-    /// Empty for a host's AI, whose model is the host's matter: then there is no setting.
+    /// Without any there is no setting.
     public var choices: [Choice]
     /// The one in use: what the user picked, or else the default.
     public var used: String
@@ -221,7 +195,7 @@ public struct ModelOptions: Equatable, Sendable {
 
 /// What the user picks before a call.
 public struct CallSetup: Equatable, Sendable {
-    public var provider = AssistantProvider.available[0]
+    public var provider = AssistantProvider.claude
     /// Nil leaves it to Baruch.
     public var appID: MeetingApp.ID?
     /// Hears the microphone and no app, whatever `appID` is. Baruch never picks this by itself.
@@ -231,8 +205,6 @@ public struct CallSetup: Equatable, Sendable {
     public var language: LanguageSetting
     /// Helps tell questions for the user from questions for someone else.
     public var userName: String
-    /// As typed: names separated by commas.
-    public var participants: String
     public var background: String
     /// Whether Baruch may look things up during calls, and also on the web. Remembered; what the user changes during a call
     /// is for that call only.
@@ -247,9 +219,9 @@ public struct CallSetup: Equatable, Sendable {
     public var model: String?
 
     public init(appID: String? = nil, microphoneOnly: Bool = false, windowID: String? = nil, language: LanguageSetting = .english, userName: String = "",
-                participants: String = "", background: String = "") {
+                background: String = "") {
         (self.appID, self.microphoneOnly, self.windowID, self.language) = (appID, microphoneOnly, windowID, language)
-        (self.userName, self.participants, self.background) = (userName, participants, background)
+        (self.userName, self.background) = (userName, background)
     }
 }
 
@@ -262,8 +234,6 @@ public struct PreCall: Equatable {
     public var hebrewModelReady: Bool
     /// An earlier call had Hebrew in it.
     public var heardHebrew: Bool
-    /// Whether Baruch can work out the language itself. The choice is hidden until it can.
-    public var languages: [LanguageSetting]
     public var isStarting: Bool
     /// The user pressed Start before there was a call, so Baruch starts when one begins.
     public var isWaiting: Bool
@@ -272,14 +242,13 @@ public struct PreCall: Equatable {
     public var typedFiles: [TypedFile] = []
 
     public init(apps: [MeetingApp] = [], automaticApp: AutomaticApp? = nil, account: ClaudeAccount = .checking,
-                problems: [Problem] = [], hebrewModelReady: Bool = true, heardHebrew: Bool = false, languages: [LanguageSetting] = [.english, .hebrew], isStarting: Bool = false, isWaiting: Bool = false) {
+                problems: [Problem] = [], hebrewModelReady: Bool = true, heardHebrew: Bool = false, isStarting: Bool = false, isWaiting: Bool = false) {
         self.apps = apps
         self.automaticApp = automaticApp
         self.account = account
         self.problems = problems
         self.hebrewModelReady = hebrewModelReady
         self.heardHebrew = heardHebrew
-        self.languages = languages
         self.isStarting = isStarting
         self.isWaiting = isWaiting
     }
@@ -388,7 +357,7 @@ public struct CatchingUp: Equatable, Sendable {
         if isOver {
             guard timeLeft > 5 else { return nil }
             title = String(localized: "Writing down the rest of the call")
-            let name = Brand.current.name
+            let name = Brand.name
             detail = if let minutes = Self.minutes(timeLeft) { String(localized: "About \(minutes) min left. Keep \(name) open.") }
                 else { String(localized: "Less than a minute left. Keep \(name) open.") }
         } else {
@@ -493,10 +462,6 @@ public struct LiveCall: Equatable, Sendable {
     /// Empty hides everything about lookups.
     public var lookupPlaces = LookupPlaces()
     public var looksThingsUp = true, searchesWeb = true
-    /// The AI of this call is the host's own.
-    public var usesHostAssistant = false
-    /// What the host's own AI found that helps now, as Markdown. Nobody on the call said it.
-    public var help = ""
     /// What the user gave for this call. They are used also when lookups are off.
     public var files: [AttachedFile] = []
     public var translation = LiveTranslation()
@@ -552,37 +517,9 @@ public struct ActionItem: Identifiable, Equatable, Sendable {
     }
 }
 
-/// A question the user asked about a finished call, where the host answers them.
-public struct CallQuestion: Identifiable, Equatable, Sendable {
-    public enum State: Equatable, Sendable { case writing, done, failed(String) }
-    public var id: Int
-    public var question: String
-    /// Markdown, and while it is written, the words so far.
-    public var answer: String
-    public var state: State
-
-    public init(id: Int, question: String, answer: String = "", state: State = .writing) {
-        (self.id, self.question, self.answer, self.state) = (id, question, answer, state)
-    }
-}
-
 public struct CallReport: Identifiable, Equatable, Sendable {
-    /// The notes in another language, where the host translates them. While `isShown`, the report has the translated ones.
-    public struct Translation: Equatable, Sendable {
-        /// Such as "en".
-        public var languageCode: String
-        public var isShown, isWriting: Bool
-        public var failure: String?
-
-        public init(languageCode: String, isShown: Bool = false, isWriting: Bool = false, failure: String? = nil) {
-            (self.languageCode, self.isShown, self.isWriting, self.failure) = (languageCode, isShown, isWriting, failure)
-        }
-    }
-
     public enum State: Equatable, Sendable {
         case writing, ready, failed(Problem)
-        /// Known from the list only; the rest is on its way.
-        case loading
         /// The call ended without final notes, for example because the app quit.
         case notWritten
     }
@@ -591,8 +528,7 @@ public struct CallReport: Identifiable, Equatable, Sendable {
     public var title: String
     public var appName: String
     public var date: Date
-    /// Nil when it isn't known, as `appName` can be empty.
-    public var duration: TimeInterval?
+    public var duration: TimeInterval
     public var state: State
     /// What went wrong while recording, such as the meeting app quitting.
     public var problem: Problem?
@@ -601,12 +537,6 @@ public struct CallReport: Identifiable, Equatable, Sendable {
     public var decisions: [String]
     public var actionItems: [ActionItem]
     public var transcript: [TranscriptLine]
-    /// Notes that a host keeps as Markdown, shown in place of `summary`, `decisions` and `actionItems`.
-    public var markdown: String?
-    /// How far the writing is, in place of the usual words.
-    public var progress: String?
-    public var translation: Translation?
-    public var questions: [CallQuestion] = []
     /// What was found during the call.
     public var lookups: [LookedUp] = []
     /// The names of the files the user gave.
@@ -614,7 +544,7 @@ public struct CallReport: Identifiable, Equatable, Sendable {
 
     var hasTranslation: Bool { transcript.contains { $0.translation != nil && TranscriptLine.isSurelyAnotherLanguage($0.text) } }
 
-    public init(id: UUID = UUID(), title: String, appName: String, date: Date, duration: TimeInterval?,
+    public init(id: UUID = UUID(), title: String, appName: String, date: Date, duration: TimeInterval,
                 state: State = .ready, problem: Problem? = nil, summary: String = "", decisions: [String] = [], actionItems: [ActionItem] = [], transcript: [TranscriptLine] = []) {
         self.id = id
         self.title = title
@@ -637,13 +567,13 @@ public struct PastCall: Identifiable, Equatable, Sendable {
     public var title: String
     public var appName: String
     public var date: Date
-    public var duration: TimeInterval?
+    public var duration: TimeInterval
     /// Where the search text was found, if it wasn't the title.
     public var snippet: String?
     /// What the list says about its notes, if they aren't finished.
     public var status: String?
 
-    public init(id: UUID = UUID(), title: String, appName: String, date: Date, duration: TimeInterval?, snippet: String? = nil, status: String? = nil) {
+    public init(id: UUID = UUID(), title: String, appName: String, date: Date, duration: TimeInterval, snippet: String? = nil, status: String? = nil) {
         (self.id, self.title, self.appName, self.date, self.duration) = (id, title, appName, date, duration)
         (self.snippet, self.status) = (snippet, status)
     }

@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// For an app that sends how it is used, below `SettingsView`. A host leaves it out.
+/// For an app that sends how it is used, below `SettingsView`.
 public struct UsageSettingsView: View {
     @Binding var isOn: Bool
     let details: URL

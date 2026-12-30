@@ -1,5 +1,4 @@
 import BaruchNotes
-import struct BaruchUI.NotesMarkdown
 import Foundation
 
 /// One call as it is kept on this Mac: words only, never sound.
@@ -141,7 +140,7 @@ extension SavedCall {
         return participants.isEmpty ? String(localized: "\(app) call") : String(localized: "Call with \(participants.formatted())")
     }
 
-    /// The transcript as it is shown, which is also how a host should keep it: misheard words put right, and one side's lines joined until it pauses
+    /// The transcript as it is shown: misheard words put right, and one side's lines joined until it pauses
     /// or changes language: a line with a translation is never joined to one without.
     public var readable: [Line] {
         let fixes = (final?.corrections ?? []).map { Correction(heard: $0.heard, meant: $0.meant) }
@@ -290,7 +289,9 @@ extension SavedCall {
 
     /// The same with headings and lists, for pasting into an email or document.
     var html: String {
-        let safe = { (text: String) in NotesMarkdown.safe(text) }
+        let safe = { (text: String) in
+            text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
+        }
         let body = sections.map { section in
             var html = section.title.map { "<h3>\(safe($0))</h3>" } ?? "", isList = false
             for line in section.lines {
