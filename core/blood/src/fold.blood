@@ -1,0 +1,263 @@
+namespace baruch_core.text
+
+/// What a character that isn't ASCII or a plain Hebrew letter means to the rules.
+@derive(Copy, Eq)
+pub struct Kind {
+    /// `\w` matches it.
+    pub word: bool = false
+    pub letter: bool = false
+    pub joins: Joins = .Nothing
+    pub hebrew: bool = false
+    /// A letter from א to ש with points or accents on it. Those on ת put it past the end of Swift's alphabet.
+    pub pointed: bool = false
+}
+
+/// How it affects word boundaries as Unicode defines them (UAX #29), which the small-talk rule uses.
+@derive(Copy, Eq)
+pub enum Joins {
+    Nothing
+    /// Makes one word with a letter next to it, and with one on the other side of `Between`.
+    Letter
+    /// Makes one word with a letter next to it only.
+    Digit
+    /// Makes one word of the letters on both sides of it, as in "it's".
+    Between
+    /// The same with a ', except after a Hebrew letter: Swift has a word end there, as in "ש'can".
+    Quote
+    /// As if it weren't there.
+    Unseen
+}
+
+/// Lowercases text and gives each character that people see as one (a grapheme cluster, Swift's `Character`) a single
+/// code point, so that a pattern for code points finds what Swift's patterns, which go by characters, find.
+///
+/// ASCII, Hebrew letters and "？" stay as they are, and those are all that the patterns name. Any other word character
+/// gets a stand-in, the same one each time it comes back, whichever way it was written.
+pub struct Folder {
+    keys: Vec<Vec<u32>>
+    kinds: Vec<Kind>
+}
+
+/// Stand-ins for word characters start here: 42,000 ideographs, which `\w` matches.
+priv const WORDS: u32 = 0x20000
+priv const MOST_WORDS: u64 = 42000
+/// Stand-ins for all other characters, one per kind of joining. No `\w` or `\b` sees them.
+priv const OTHERS: u32 = 0x2200
+
+pub fn Folder.new() -> Folder { Folder { keys: [], kinds: [] } }
+
+pub fn Folder.clear(mut f: Folder) {
+    f.keys.clear()
+    f.kinds.clear()
+}
+
+/// Appends `text`, folded, to `out`.
+pub fn Folder.fold(mut f: Folder, text: [u8], mut out: Vec<u8>) {
+    let at = 0u64
+    while at < text.len() {
+        let end = character_end(text, at)
+        let first = text[at]
+        if end == at + 1 && first < 128 {
+            out.push(if first >= 'A' && first <= 'Z' { first + 32 } else if is_line_break(first.to_u32()) { '\n' } else { first })
+        } else if end == at + 2 && first == 0xd7 && text[at + 1] >= 0x90 && text[at + 1] <= 0xaa {
+            out.push(first)
+            out.push(text[at + 1])
+        } else {
+            f.fold_other(text, at, end, mut out)
+        }
+        at = end
+    }
+}
+
+priv fn Folder.fold_other(mut f: Folder, text: [u8], start: u64, end: u64, mut out: Vec<u8>) {
+    let key: Vec<u32> = []
+    let at = start
+    let first = 0u32
+    while at < end {
+        let (c, size) = decode(text, at)
+        if at == start { first = c }
+        // The one letter whose lowercase form is two: İ is i and a dot.
+        if c == 0x130 {
+            key.push('i')
+            key.push(0x307)
+        } else {
+            let lower: u32 = std.text.lower_char(std.text.Char(c))
+            push_split(mut key, lower)
+        }
+        at += size
+    }
+    if key.len() == 1 {
+        // Speech recognition writes ’ where the patterns have '.
+        let c = if key[0] == 0x2019 { 0x27 } else { key[0] }
+        if c < 128 || c == 0xff1f || (c >= 0x5d0 && c <= 0x5ea) { return push_scalar(mut out, c) }
+        if is_line_break(c) { return out.push('\n') }
+    }
+    if first == '\r' { return out.push('\n') }
+    sort_accents(mut key)
+    let kind = kind_of(first, key[0])
+    if !kind.word { return push_scalar(mut out, OTHERS + joins_index(kind.joins)) }
+    push_scalar(mut out, WORDS + f.place(move key, kind).to_u32())
+}
+
+/// The number of a word character, the same for the same one.
+priv fn Folder.place(mut f: Folder, move key: Vec<u32>, kind: Kind) -> u64 {
+    for i in 0..f.keys.len() { if f.keys[i] == key { return i } }
+    if f.keys.len() == MOST_WORDS { return MOST_WORDS - 1 }
+    f.keys.push(move key)
+    f.kinds.push(kind)
+    f.keys.len() - 1
+}
+
+/// What a code point of folded text means.
+pub fn Folder.kind(f: Folder, c: u32) -> Kind {
+    if c < 128 { return ascii_kind(c) }
+    if c >= 0x5d0 && c <= 0x5ea { return Kind { word: true, letter: true, joins: .Letter, hebrew: true } }
+    if c >= WORDS { return f.kinds[(c - WORDS).to_u64()] }
+    if c >= OTHERS && c < OTHERS + 6 {
+        let joins: Joins = match c - OTHERS { 1 => .Letter, 2 => .Digit, 3 => .Between, 4 => .Unseen, 5 => .Quote, _ => .Nothing }
+        return Kind { joins }
+    }
+    Kind {}
+}
+
+priv fn ascii_kind(c: u32) -> Kind {
+    if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') { return Kind { word: true, letter: true, joins: .Letter } }
+    if (c >= '0' && c <= '9') || c == '_' { return Kind { word: true, joins: .Digit } }
+    if c == '\'' { return Kind { joins: .Quote } }
+    if c == '.' || c == ':' { return Kind { joins: .Between } }
+    Kind {}
+}
+
+priv fn joins_index(joins: Joins) -> u32 {
+    match joins { .Nothing => 0, .Letter => 1, .Digit => 2, .Between => 3, .Unseen => 4, .Quote => 5 }
+}
+
+/// `c` is what the character starts with, and `base` what that starts with when it is split up.
+priv fn kind_of(c: u32, base: u32) -> Kind {
+    let char = std.text.Char(c)
+    let letter = std.text.is_alphabetic(char)
+    let word = std.text.is_alphanumeric(char) || c == '_'
+    let joins: Joins = if in_ranges(LETTERS, c) {
+        .Letter
+    } else if in_ranges(DIGITS, c) {
+        .Digit
+    } else if is_between(c) {
+        .Between
+    } else if c >= 128 && in_ranges(UNSEEN, c) {
+        .Unseen
+    } else if c < 128 {
+        ascii_kind(c).joins
+    } else {
+        .Nothing
+    }
+    let hebrew = (base >= 0x5d0 && base <= 0x5ea) || (base >= 0x5ef && base <= 0x5f2) || (base >= 0xfb20 && base <= 0xfb28) || base == 0xfb4f
+    // A plain Hebrew letter never gets here, so one that does has points.
+    Kind { word, letter, joins, hebrew, pointed: base >= 0x5d0 && base <= 0x5e9 }
+}
+
+priv fn is_between(c: u32) -> bool {
+    match c {
+        0xb7 | 0x387 | 0x55f | 0x5f4 | 0x2018 | 0x2019 | 0x2024 | 0x2027 | 0xfe13 | 0xfe52 | 0xfe55 | 0xff07 | 0xff0e | 0xff1a => true,
+        _ => false,
+    }
+}
+
+/// Swift's `.` matches none of these, nor does Swift tell them apart in any of the rules.
+priv fn is_line_break(c: u32) -> bool { (c >= 10 && c <= 13) || c == 0x85 || c == 0x2028 || c == 0x2029 }
+
+/// Where the character that starts at `at` ends.
+pub fn character_end(text: [u8], at: u64) -> u64 {
+    // A plain Hebrew letter before ASCII or another one, which is most of a Hebrew text.
+    if text[at] == 0xd7 && at + 2 < text.len() && text[at + 1] >= 0x90 && text[at + 1] <= 0xaa {
+        let next = text[at + 2]
+        if next < 128 || (next == 0xd7 && at + 3 < text.len() && text[at + 3] >= 0x90 && text[at + 3] <= 0xaa) { return at + 2 }
+    }
+    std.text.next_grapheme_bytes(text, at)
+}
+
+/// The code point at `at` of well-formed text, and its size in bytes.
+pub fn decode(text: [u8], at: u64) -> (u32, u64) {
+    let a = text[at].to_u32()
+    if a < 0x80 { return (a, 1) }
+    let b = text[at + 1].to_u32() & 0x3f
+    if a < 0xe0 { return ((a & 0x1f) << 6 | b, 2) }
+    let c = text[at + 2].to_u32() & 0x3f
+    if a < 0xf0 { return ((a & 0xf) << 12 | b << 6 | c, 3) }
+    ((a & 7) << 18 | b << 12 | c << 6 | (text[at + 3].to_u32() & 0x3f), 4)
+}
+
+priv fn push_scalar(mut out: Vec<u8>, c: u32) {
+    if c < 0x80 {
+        out.push(c.to_u8())
+    } else if c < 0x800 {
+        out.push((0xc0 | c >> 6).to_u8())
+        out.push((0x80 | c & 0x3f).to_u8())
+    } else if c < 0x10000 {
+        out.push((0xe0 | c >> 12).to_u8())
+        out.push((0x80 | c >> 6 & 0x3f).to_u8())
+        out.push((0x80 | c & 0x3f).to_u8())
+    } else {
+        out.push((0xf0 | c >> 18).to_u8())
+        out.push((0x80 | c >> 12 & 0x3f).to_u8())
+        out.push((0x80 | c >> 6 & 0x3f).to_u8())
+        out.push((0x80 | c & 0x3f).to_u8())
+    }
+}
+
+priv fn in_ranges(table: [u32], c: u32) -> bool {
+    let low = 0u64
+    let high = table.len() / 2
+    while low < high {
+        let middle = (low + high) / 2
+        if table[middle * 2 + 1] < c { low = middle + 1 } else { high = middle }
+    }
+    low < table.len() / 2 && table[low * 2] <= c
+}
+
+/// Appends what `c` is short for, or `c`: é becomes e and an accent, as Unicode defines (canonical decomposition).
+priv fn push_split(mut key: Vec<u32>, c: u32) {
+    if c < 0xc0 { return key.push(c) }
+    if c >= 0xac00 && c <= 0xd7a3 {
+        let i = c - 0xac00
+        key.push(0x1100 + i / 588)
+        key.push(0x1161 + i % 588 / 28)
+        if i % 28 > 0 { key.push(0x11a7 + i % 28) }
+        return
+    }
+    let low = 0u64
+    let high = SPLITS.len() / 2
+    while low < high {
+        let middle = (low + high) / 2
+        if SPLITS[middle * 2] < c { low = middle + 1 } else { high = middle }
+    }
+    if low == SPLITS.len() / 2 || SPLITS[low * 2] != c { return key.push(c) }
+    let place = (SPLITS[low * 2 + 1] >> 3).to_u64()
+    let count = (SPLITS[low * 2 + 1] & 7).to_u64()
+    for i in place..place + count { key.push(PARTS[i]) }
+}
+
+/// Puts accents on one letter in Unicode's order, so that the same ones make the same key.
+priv fn sort_accents(mut key: Vec<u32>) {
+    for i in 1..key.len() {
+        let c = key[i]
+        let rank = accent_rank(c)
+        if rank == 0 { continue }
+        let j = i
+        while j > 0 && accent_rank(key[j - 1]) > rank {
+            key[j] = key[j - 1]
+            j -= 1
+        }
+        key[j] = c
+    }
+}
+
+priv fn accent_rank(c: u32) -> u32 {
+    if c < 0x300 { return 0 }
+    let low = 0u64
+    let high = RANKS.len() / 3
+    while low < high {
+        let middle = (low + high) / 2
+        if RANKS[middle * 3 + 1] < c { low = middle + 1 } else { high = middle }
+    }
+    if low < RANKS.len() / 3 && RANKS[low * 3] <= c { RANKS[low * 3 + 2] } else { 0 }
+}

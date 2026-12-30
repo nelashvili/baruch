@@ -1,0 +1,68 @@
+namespace baruch_core.voices
+
+/// A voice: a direction, with a little noise per clip.
+priv fn clip(axis: u64, seed: u64) -> Vec<f32> {
+    let v: Vec<f32> = Vec.filled(8, 0.0)
+    v[axis] = 1.0
+    v[(axis + 1 + seed % 3) % 8] += 0.2
+    v
+}
+
+test "clips of one voice share a group, and a new voice starts another" {
+    let g = Groups.new(Settings {})
+    for seed in 0..4 { assert g.add(clip(0, seed), 5.0) == .Some(1) }
+    for seed in 0..4 { assert g.add(clip(4, seed), 5.0) == .Some(2) }
+}
+
+test "short clips get no voice" {
+    let g = Groups.new(Settings {})
+    assert g.add(clip(0, 0), 0.5) == .None
+    assert g.voices.len() == 0
+}
+
+test "only a long clip starts a voice" {
+    let g = Groups.new(Settings {})
+    assert g.add(clip(0, 0), 2.0) == .None
+    assert g.add(clip(0, 1), 5.0) == .Some(1)
+    assert g.add(clip(0, 2), 1.5) == .Some(1)
+    assert g.add(clip(4, 0), 1.5) == .None
+    assert g.voices.len() == 1
+}
+
+test "a long clip must be more alike than a short one" {
+    let g = Groups.new(Settings {})
+    let near: Vec<f32> = [0.6, 0.8, 0.0]
+    let first: Vec<f32> = [1.0, 0.0, 0.0]
+    assert g.add(first, 5.0) == .Some(1)
+    assert g.add(near, 2.0) == .Some(1)
+    let others = Groups.new(Settings {})
+    assert others.add(first, 5.0) == .Some(1)
+    assert others.add(near, 5.0) == .Some(2)
+}
+
+test "voices that turn out alike are merged, and the older id stays" {
+    let g = Groups.new(Settings { join_at: 0.9, merge_at: 0.79 })
+    let first: Vec<f32> = [1.0, 0.0, 0.0]
+    let second: Vec<f32> = [0.8, 0.6, 0.0]
+    assert g.add(first, 5.0) == .Some(1)
+    assert g.add(second, 5.0) == .Some(1)
+    assert g.voices.len() == 1
+    assert g.current(2) == 1
+}
+
+test "past the most voices, a long clip joins the closest" {
+    let g = Groups.new(Settings { most: 1 })
+    assert g.add(clip(0, 0), 5.0) == .Some(1)
+    assert g.add(clip(4, 0), 5.0) == .Some(1)
+    assert g.add(clip(4, 0), 2.0) == .Some(1)
+}
+
+test "empty or broken embeddings are ignored" {
+    let g = Groups.new(Settings {})
+    let empty: Vec<f32> = []
+    let broken: Vec<f32> = [std.f32.NAN, 1.0]
+    let endless: Vec<f32> = [std.f32.INFINITY, 1.0]
+    assert g.add(empty, 5.0) == .None
+    assert g.add(broken, 5.0) == .None
+    assert g.add(endless, 5.0) == .None
+}

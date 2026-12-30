@@ -1,0 +1,305 @@
+namespace baruch_core.questions
+
+/// Decides from the words alone whether a line might be a question.
+///
+/// The port of Sources/BaruchNotes/QuestionDetector.swift. The rules see each sentence folded (see `text.Folder`),
+/// while the answer is cut from the text as it came.
+pub struct Detector {
+    filler: Rule
+    stutter: Rule
+    courtesy: Rule
+    small_talk: Rule
+    small_talk_hebrew: Rule
+    tag_only: Rule
+    reported: Rule
+    second_person: Rule
+    english: Rule
+    hebrew: Rule
+    folder: baruch_core.text.Folder
+}
+
+priv struct Rule {
+    matcher: regex.PcreMatcher
+    scratch: regex.PcreScratch
+}
+
+priv fn rule(pattern: str) -> Rule fails { regex.Refused } {
+    let matcher = regex.compile_pcre(pattern)?
+    let scratch = matcher.scratch()
+    Rule { matcher, scratch }
+}
+
+/// The next match at or after `at`. Fails on a text so long and odd that the search gives up, instead of saying no.
+priv fn Rule.find(mut r: Rule, text: [u8], at: u64) -> Option<regex.Span> fails { regex.MatchLimitExceeded } {
+    r.matcher.try_find_at_scratch(text, at, mut r.scratch)?
+}
+
+priv fn Rule.matches(mut r: Rule, text: [u8]) -> bool fails { regex.MatchLimitExceeded } {
+    r.find(text, 0)? is .Some(_)
+}
+
+pub fn Detector.new() -> Detector fails { regex.Refused } {
+    let english = std.text.join(ENGLISH.to_vec(), "|").replace("<opening>", OPENING).replace("<helper>", HELPER).replace("<you>", YOU)
+    let hebrew = std.text.join(HEBREW.to_vec(), "|").replace("<start>", START)
+    Detector {
+        filler: rule(FILLER)?,
+        stutter: rule(STUTTER)?,
+        courtesy: rule(COURTESY)?,
+        small_talk: rule(SMALL_TALK)?,
+        small_talk_hebrew: rule(SMALL_TALK_HEBREW)?,
+        tag_only: rule(TAG_ONLY)?,
+        reported: rule(REPORTED)?,
+        second_person: rule(SECOND_PERSON)?,
+        english: rule(english)?,
+        hebrew: rule(hebrew)?,
+        folder: baruch_core.text.Folder.new(),
+    }
+}
+
+/// The part of the text that asks: from the first sentence that might be a question to the last one. None if none does.
+pub fn Detector.question(
+    mut d: Detector,
+    text: [u8],
+    is_hebrew: bool,
+    user_name: [u8],
+) -> Option<Vec<u8>> fails { regex.MatchLimitExceeded } {
+    d.folder.clear()
+    let name = d.first_name(user_name)
+    let all = sentences(text)
+    let first: Option<u64> = .None
+    let last = 0u64
+    for i in 0..all.len() {
+        let (start, end) = all[i]
+        if d.asks(text[start..end], is_hebrew, name)? {
+            if first is .None { first = .Some(i) }
+            last = i
+        }
+    }
+    let .Some(from) = first else { return .None }
+    let result: Vec<u8> = []
+    for i in from..last + 1 {
+        if i > from { result.push(' ') }
+        let (start, end) = all[i]
+        result.push_bytes(text[start..end])
+    }
+    .Some(result)
+}
+
+priv fn Detector.asks(mut d: Detector, original: [u8], is_hebrew: bool, name: [u32]) -> bool fails { regex.MatchLimitExceeded } {
+    let folded: Vec<u8> = Vec.with_capacity(original.len() + 8)
+    d.folder.fold(original, mut folded)
+    let whole = without_stutter(mut d.stutter, without(mut d.filler, folded)?)?
+    let sentence = d.without_small_talk(whole)?
+    if sentence.len() != whole.len() && word_count(sentence) < 4 { return false }
+    if ends(sentence, "?") || ends(sentence, "？") { return !d.tag_only.matches(sentence)? }
+    if d.calls(name, sentence)? { return true }
+    // "He asked me why it broke" tells a story, unless it goes on to address the listener.
+    if d.reported.matches(sentence)? && !d.second_person.matches(sentence)? { return false }
+    // Calls in Hebrew mix in English sentences, so both sets of rules apply there.
+    d.english.matches(sentence)? || (is_hebrew && d.hebrew.matches(sentence)?)
+}
+
+/// Whether the sentence uses the user's first name for something other than a greeting or thanks.
+priv fn Detector.calls(mut d: Detector, name: [u32], sentence: [u8]) -> bool fails { regex.MatchLimitExceeded } {
+    if name.len() == 0 || d.courtesy.matches(sentence)? { return false }
+    let word: Vec<u32> = []
+    let at = 0u64
+    while at < sentence.len() {
+        let (c, size) = baruch_core.text.decode(sentence, at)
+        at += size
+        let is_letter = d.folder.kind(c).letter
+        if is_letter { word.push(c) }
+        if !is_letter || at == sentence.len() {
+            if word.len() > 0 && d.plain_spelling(word) == name { return true }
+            word.clear()
+        }
+    }
+    false
+}
+
+/// The user's first name as `calls` compares it, or nothing if it is too short to tell.
+priv fn Detector.first_name(mut d: Detector, user_name: [u8]) -> Vec<u32> {
+    let folded: Vec<u8> = []
+    d.folder.fold(user_name, mut folded)
+    let name: Vec<u32> = []
+    let at = 0u64
+    while at < folded.len() {
+        let (c, size) = baruch_core.text.decode(folded, at)
+        at += size
+        if c != ' ' { name.push(c) } else if name.len() > 0 { break }
+    }
+    if name.len() > 1 { d.plain_spelling(name) } else { [] }
+}
+
+/// Hebrew names are written with or without vowel letters: נעם and נועם are the same name.
+priv fn Detector.plain_spelling(d: Detector, word: [u32]) -> Vec<u32> {
+    if word.len() < 3 { return word.to_vec() }
+    let first = word[0]
+    if !((first >= 0x5d0 && first <= 0x5ea) || d.folder.kind(first).pointed) { return word.to_vec() }
+    let plain: Vec<u32> = [first]
+    for c in word[1..word.len() - 1] { if c != 'ו' && c != 'י' { plain.push(c) } }
+    plain.push(word[word.len() - 1])
+    plain
+}
+
+priv fn Detector.without_small_talk(mut d: Detector, text: [u8]) -> Vec<u8> fails { regex.MatchLimitExceeded } {
+    let result: Vec<u8> = []
+    let kept = 0u64
+    let at = 0u64
+    while at < text.len() {
+        // The first of the two, at the first place where one of them is.
+        let english = d.small_talk.find(text, at)?
+        while english is .Some(s) && !at_word_edges(d.folder, text, s.lo, s.hi) {
+            english = d.small_talk.find(text, s.lo + 1)?
+        }
+        let hebrew = d.small_talk_hebrew.find(text, at)?
+        let next = match (english, hebrew) {
+            (.Some(e), .Some(h)) => if h.lo < e.lo { h } else { e },
+            (.Some(e), .None) => e,
+            (.None, .Some(h)) => h,
+            (.None, .None) => break,
+        }
+        result.push_bytes(text[kept..next.lo])
+        kept = next.hi
+        at = next.hi
+    }
+    result.push_bytes(text[kept..text.len()])
+    result
+}
+
+priv fn without(mut rule: Rule, text: [u8]) -> Vec<u8> fails { regex.MatchLimitExceeded } {
+    let result: Vec<u8> = []
+    let kept = 0u64
+    while rule.find(text, kept)? is .Some(s) {
+        result.push_bytes(text[kept..s.lo])
+        kept = s.hi
+    }
+    result.push_bytes(text[kept..text.len()])
+    result
+}
+
+/// "the the" becomes "the".
+priv fn without_stutter(mut rule: Rule, text: [u8]) -> Vec<u8> fails { regex.MatchLimitExceeded } {
+    let result: Vec<u8> = []
+    let kept = 0u64
+    while rule.matcher.try_captures_at_scratch(text, kept, mut rule.scratch)? is .Some(groups) {
+        let (.Some(all), .Some(word)) = (groups[0], groups[1]) else { break }
+        result.push_bytes(text[kept..all.lo])
+        result.push_bytes(text[word.lo..word.hi])
+        kept = all.hi
+    }
+    result.push_bytes(text[kept..text.len()])
+    result
+}
+
+/// Whether `text[start..end]`, which starts and ends with a letter, isn't part of a longer word, as Unicode has it.
+priv fn at_word_edges(folder: baruch_core.text.Folder, text: [u8], start: u64, end: u64) -> bool {
+    !joins_before(folder, text, start) && !joins_after(folder, text, end)
+}
+
+priv fn joins_before(folder: baruch_core.text.Folder, text: [u8], end: u64) -> bool {
+    let between: baruch_core.text.Joins = .Nothing
+    let at = end
+    while at > 0 {
+        at -= 1
+        if text[at] & 0xc0 == 0x80 { continue }
+        let (c, _) = baruch_core.text.decode(text, at)
+        let kind = folder.kind(c)
+        match kind.joins {
+            .Unseen => {}
+            .Letter => return !(between == .Quote && kind.hebrew),
+            .Digit => return between == .Nothing,
+            .Between | .Quote => {
+                if between != .Nothing { return false }
+                between = kind.joins
+            }
+            .Nothing => return false,
+        }
+    }
+    false
+}
+
+priv fn joins_after(folder: baruch_core.text.Folder, text: [u8], start: u64) -> bool {
+    let is_between = false
+    let at = start
+    while at < text.len() {
+        let (c, size) = baruch_core.text.decode(text, at)
+        match folder.kind(c).joins {
+            // What a letter is followed by belongs to it.
+            .Unseen => if !is_between { return true },
+            .Letter => return true,
+            .Digit => return !is_between,
+            .Between | .Quote => {
+                if is_between { return false }
+                is_between = true
+            }
+            .Nothing => return false,
+        }
+        at += size
+    }
+    false
+}
+
+priv fn ends(text: [u8], end: str) -> bool {
+    let tail: [u8] = end
+    text.len() >= tail.len() && text[text.len() - tail.len()..text.len()] == tail
+}
+
+priv fn word_count(text: [u8]) -> u64 {
+    let count = 0u64
+    let was_space = true
+    for b in text {
+        if was_space && b != ' ' { count += 1 }
+        was_space = b == ' '
+    }
+    count
+}
+
+/// Where each sentence is in the text, without the white space around it.
+priv fn sentences(text: [u8]) -> Vec<(u64, u64)> {
+    let result: Vec<(u64, u64)> = []
+    let start = 0u64
+    let at = 0u64
+    while at < text.len() {
+        let end = baruch_core.text.character_end(text, at)
+        if is_sentence_end(text[at..end]) {
+            push_trimmed(mut result, text, start, end)
+            start = end
+        }
+        at = end
+    }
+    push_trimmed(mut result, text, start, text.len())
+    result
+}
+
+priv fn is_sentence_end(character: [u8]) -> bool {
+    if character.len() == 1 {
+        let c = character[0]
+        return c == '.' || c == '?' || c == '!' || c == '\n'
+    }
+    character.len() == 3 && (character == b"\xe3\x80\x82" || character == b"\xef\xbc\x9f" || character == b"\xef\xbc\x81")
+}
+
+priv fn push_trimmed(mut result: Vec<(u64, u64)>, text: [u8], from: u64, to: u64) {
+    let start = from
+    let end = to
+    while start < end {
+        let (c, size) = baruch_core.text.decode(text, start)
+        if !is_space(c) { break }
+        start += size
+    }
+    while end > start {
+        let last = end - 1
+        while text[last] & 0xc0 == 0x80 { last -= 1 }
+        let (c, _) = baruch_core.text.decode(text, last)
+        if !is_space(c) { break }
+        end = last
+    }
+    if start < end { result.push((start, end)) }
+}
+
+/// What Foundation trims as white space, which includes U+200B.
+priv fn is_space(c: u32) -> bool {
+    (c >= 9 && c <= 13) || c == ' ' || c == 0x85 || c == 0xa0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200b)
+        || c == 0x2028 || c == 0x2029 || c == 0x202f || c == 0x205f || c == 0x3000
+}

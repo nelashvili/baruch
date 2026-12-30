@@ -1,0 +1,139 @@
+namespace baruch_core.voices
+
+/// Sorts clips of the other side's audio into voices, one clip at a time, as the call goes.
+///
+/// Each clip is described by a speaker embedding (a list of numbers that is close for clips of the same voice). A clip
+/// joins the voice it is most like, when it is like it enough; otherwise, if long enough, it starts a new voice. Short
+/// clips say too little about the voice, so they get none, and the caller decides.
+///
+/// The port of Sources/BaruchVoices/VoiceGroups.swift, which explains the settings. Sums are added up in the same
+/// order as there, so the results are the same to the last bit.
+@derive(Copy)
+pub struct Settings {
+    pub join_at: f32 = 0.5
+    pub join_long_at: f32 = 0.65
+    pub shortest: f64 = 1.0
+    pub starts: f64 = 4.0
+    pub merge_at: f32 = 0.8
+    pub most: i64 = 12
+}
+
+pub struct Voice {
+    pub id: i64
+    /// Sum of the embeddings that joined, weighted by length; its direction is the voice.
+    pub sum: Vec<f32>
+    pub seconds: f64
+}
+
+pub struct Merge {
+    pub old: i64
+    pub now: i64
+}
+
+pub struct Groups {
+    pub settings: Settings
+    pub voices: Vec<Voice>
+    pub merges: Vec<Merge>
+    pub next_id: i64
+}
+
+pub fn Groups.new(settings: Settings) -> Groups {
+    let used = settings
+    if !(used.join_long_at >= used.join_at) { used.join_long_at = used.join_at }
+    Groups { settings: used, voices: [], merges: [], next_id: 1 }
+}
+
+/// The voice of a clip, or none when it is too short to tell.
+pub fn Groups.add(mut g: Groups, embedding: [f32], seconds: f64) -> Option<i64> {
+    let s = g.settings
+    if !(seconds >= s.shortest) || embedding.len() == 0 || !all_finite(embedding) { return .None }
+    let unit = normalized(embedding)
+    let best: Option<u64> = .None
+    let best_score = 0.0f32
+    for i in 0..g.voices.len() {
+        let score = cosine(unit, normalized(g.voices[i].sum))
+        if best is .None || best_score < score {
+            best = .Some(i)
+            best_score = score
+        }
+    }
+    let is_long = seconds >= s.starts
+    let weight = (if 10.0 < seconds { 10.0 } else { seconds }).to_f32()
+    let is_full = g.voices.len().to_i64() >= s.most
+    let id = 0i64
+    if best is .Some(i) && (best_score >= (if is_long { s.join_long_at } else { s.join_at }) || (is_full && is_long)) {
+        for k in 0..g.voices[i].sum.len() { g.voices[i].sum[k] += unit[k] * weight }
+        g.voices[i].seconds += seconds
+        id = g.voices[i].id
+    } else {
+        if !is_long { return .None }
+        for k in 0..unit.len() { unit[k] = unit[k] * weight }
+        id = g.next_id
+        g.voices.push(Voice { id, sum: move unit, seconds })
+        g.next_id += 1
+    }
+    g.merge_alike()
+    .Some(g.current(id))
+}
+
+/// The id a voice has now, after any merges.
+pub fn Groups.current(g: Groups, id: i64) -> i64 {
+    let now = id
+    // A voice merges only into an older one, so this ends.
+    let i = 0u64
+    while i < g.merges.len() {
+        if g.merges[i].old == now {
+            now = g.merges[i].now
+            i = 0
+        } else {
+            i += 1
+        }
+    }
+    now
+}
+
+priv fn Groups.merge_alike(mut g: Groups) {
+    while true {
+        let .Some(pair) = g.first_alike() else { return }
+        let (a, b) = pair
+        // The older voice keeps its id, so labels already shown stay put.
+        let gone = g.voices.remove(b) catch { std.NotFound { .. } => return }
+        for k in 0..g.voices[a].sum.len() { g.voices[a].sum[k] += gone.sum[k] }
+        g.voices[a].seconds += gone.seconds
+        g.merges.push(Merge { old: gone.id, now: g.voices[a].id })
+    }
+}
+
+priv fn Groups.first_alike(g: Groups) -> Option<(u64, u64)> {
+    let count = g.voices.len()
+    for a in 0..count {
+        for b in a + 1..count {
+            if cosine(normalized(g.voices[a].sum), normalized(g.voices[b].sum)) >= g.settings.merge_at {
+                return .Some((a, b))
+            }
+        }
+    }
+    .None
+}
+
+priv fn all_finite(v: [f32]) -> bool {
+    for x in v { if !std.f32.is_finite(x) { return false } }
+    true
+}
+
+pub fn normalized(v: [f32]) -> Vec<f32> {
+    let squares = 0.0f32
+    for x in v { squares += x * x }
+    let length = std.f32.sqrt(squares)
+    let unit = v.to_vec()
+    if length > 0.0 { for i in 0..unit.len() { unit[i] = unit[i] / length } }
+    unit
+}
+
+/// How alike two unit-length embeddings are, from -1 to 1.
+pub fn cosine(a: [f32], b: [f32]) -> f32 {
+    if a.len() != b.len() { return -1.0 }
+    let sum = 0.0f32
+    for i in 0..a.len() { sum += a[i] * b[i] }
+    sum
+}

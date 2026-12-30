@@ -1,0 +1,88 @@
+namespace baruch_core.c
+
+// What C and Swift call. State is behind handles; any thread may use one, but one call at a time. A call that finds its
+// handle freed, busy or of another kind returns -1. A trap returns 0: check `baruch_core_last_trap_code()`.
+
+/// A handle to a new question detector, with its patterns compiled, or 0.
+@export("baruch_questions_new")
+pub fn questions_new() -> u64 {
+    let detector = baruch_core.questions.Detector.new() catch { regex.Refused { .. } => return 0 }
+    match std.hot.try_box_new_shared(move detector) { .Ok(handle) => handle, .Err(_) => 0 }
+}
+
+/// Writes the part of `text` that asks to `out`, as much as fits. Returns its whole length in bytes, 0 if nothing asks,
+/// or -2 if the text is so long and odd that the search gave up. Both texts must be well-formed UTF-8.
+@export("baruch_questions_find")
+pub fn questions_find(handle: u64, text: [u8], is_hebrew: bool, user_name: [u8], mut out: [u8]) -> i64 {
+    let found = std.hot.try_with_box_mut<baruch_core.questions.Detector, Found>(handle) { mut d =>
+        try {
+            if d.question(text, is_hebrew, user_name)? is .Some(question) { Found.Question(question) } else { Found.Nothing }
+        } catch { regex.MatchLimitExceeded { .. } => Found.GaveUp }
+    }
+    match found {
+        .Some(.Question(question)) => {
+            let _ = std.slice.copy_bytes(mut out, question)
+            question.len().to_i64()
+        }
+        .Some(.Nothing) => 0,
+        .Some(.GaveUp) => -2,
+        .None => -1,
+    }
+}
+
+priv enum Found {
+    Question(Vec<u8>)
+    Nothing
+    GaveUp
+}
+
+@export("baruch_questions_free")
+pub fn questions_free(handle: u64) -> bool { std.hot.try_box_drop<baruch_core.questions.Detector>(handle) }
+
+/// A handle to a new, empty set of voices, or 0.
+@export("baruch_voices_new")
+pub fn voices_new(join_at: f32, join_long_at: f32, shortest: f64, starts: f64, merge_at: f32, most: i64) -> u64 {
+    let settings = baruch_core.voices.Settings { join_at, join_long_at, shortest, starts, merge_at, most }
+    match std.hot.try_box_new_shared(baruch_core.voices.Groups.new(settings)) { .Ok(handle) => handle, .Err(_) => 0 }
+}
+
+/// The id of the voice of a clip, from 1, or 0 when it is too short to tell.
+@export("baruch_voices_add")
+pub fn voices_add(handle: u64, embedding: [f32], seconds: f64) -> i64 {
+    std.hot.try_with_box_mut<baruch_core.voices.Groups, i64>(handle) { mut g => g.add(embedding, seconds) ?? 0 } ?? -1
+}
+
+/// The id a voice has now, after any merges.
+@export("baruch_voices_current")
+pub fn voices_current(handle: u64, id: i64) -> i64 {
+    std.hot.try_with_box<baruch_core.voices.Groups, i64>(handle) { g => g.current(id) } ?? -1
+}
+
+@export("baruch_voices_count")
+pub fn voices_count(handle: u64) -> i64 {
+    std.hot.try_with_box<baruch_core.voices.Groups, i64>(handle) { g => g.voices.len().to_i64() } ?? -1
+}
+
+/// One voice, the oldest first: its id, its seconds, and as much of its unit-length embedding as fits. Returns the
+/// embedding's whole length.
+@export("baruch_voices_get")
+pub fn voices_get(handle: u64, index: u64, mut id: i64, mut seconds: f64, mut direction: [f32]) -> i64 {
+    let found = std.hot.try_with_box<baruch_core.voices.Groups, Option<baruch_core.voices.Voice>>(handle) { g =>
+        g.voices.get_cloned(index)
+    }
+    let .Some(.Some(voice)) = found else { return -1 }
+    let unit = baruch_core.voices.normalized(voice.sum)
+    id = voice.id
+    seconds = voice.seconds
+    for i in 0..std.num.min(unit.len(), direction.len()) { direction[i] = unit[i] }
+    unit.len().to_i64()
+}
+
+@export("baruch_voices_free")
+pub fn voices_free(handle: u64) -> bool { std.hot.try_box_drop<baruch_core.voices.Groups>(handle) }
+
+/// For tests of the host: stops with a trap, in the middle of using the voices.
+@export("baruch_test_trap")
+pub fn test_trap(handle: u64) -> i64 {
+    std.hot.try_with_box_mut<baruch_core.voices.Groups, i64>(handle) { mut g => g.voices[1000000].id } ?? -1
+}

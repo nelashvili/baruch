@@ -1,0 +1,84 @@
+namespace baruch_core.questions
+
+// The patterns of Sources/BaruchNotes/QuestionDetector.swift, which explains them. Two things are written otherwise:
+// `\z` for `$`, which here would also match before a last line break, and the names of parts as <helper>.
+
+/// Hesitations that speech recognition writes down: "any update on the, uh, the migration".
+priv const FILLER: str = r"\b(uh|um|uhm|erm|er|אה|אהה|אמ)\b[,.]? ?"
+priv const STUTTER: str = r"\b([\w']+),? \1\b"
+priv const COURTESY: str = r"\b(hi|hey|hello|morning|thanks|thank you|bye|welcome|היי|הי|שלום|תודה|ביי|להתראות|נעים|יום טוב)\b"
+
+/// Checks about the call itself, which nobody needs help with. The first ones must start and end at word boundaries
+/// as Unicode defines them, which `at_word_edges` checks.
+priv const SMALL_TALK: str = r"(can|do) you (hear|see) (me|my|us|the screen)|how are you|how's it going"
+priv const SMALL_TALK_HEBREW: str = r"שומעים אותי|שומע אותי|שומעת אותי|רואים את המסך|מה שלומ|מה נשמע"
+
+priv const TAG_ONLY: str = r"^((and|so|but|yeah|yes|no|okay|ok|well),? )?(right|okay|ok|yeah|yes|no|really|you know|you know what i mean|make sense|נכון|בסדר|אוקיי|באמת|כן|לא|טוב)\?\z"
+priv const REPORTED: str = r"\b(asked|asks|keeps asking|kept asking|(was|were) like|no idea|no matter|doesn't matter)( me| us| him| her| them)? (what|how|why|when|where|which|who|if|whether)\b|\b(שאל|שאלה|שאלו|שואל|שואלת|שואלים|אשאל|נשאל|לא משנה|אין מה|אין לי מושג|לא (יודע|יודעת|יודעים))\b"
+priv const SECOND_PERSON: str = r"\b(you|your|yours|אתה|אתם|אתן|לך|לכם|שלך|שלכם|אצלך|אצלכם|איתך|איתכם|תוכל|תוכלי|תוכלו|דעתך|דעתכם)\b"
+
+/// "what is" asks; "what I mean" doesn't. So question words need a helper verb or a measuring word after them.
+priv const HELPER: str = r"(is|are|was|were|do|does|did|can|could|will|would|should|has|have|had|am|might)(n't)?"
+priv const YOU: str = r"(you|your|we|they|he|she|it|i|there|this|that|the|anyone|anybody|someone)"
+priv const OPENING: str = r"(?:^|, |\b(?:and|so|but|okay|ok|well|um|uh|now|then|because|or|just|also|curious|wondering|wonder|asking|question is) )"
+
+priv const ENGLISH: [str; 29] = [
+    r"\b(what|how|why|when|where|which|who|whose)('s|'re|'d|'ll| <helper>)\b(?! (why|how|what|when|where)\b)",
+    r"\b(what|which|whose) [a-z]+ (<helper>) (you|we|they|your)\b",
+    r"\bhow (much|many|long|often|far|soon|big|fast|quickly|well|about|come|comfortable|confident|familiar|early|late|large|hard|difficult) ?([a-z]+ )?([a-z]+ )?(<helper>|about|you|your)\b",
+    r"<opening>(who|what) [a-z]+s\b",
+    r"\b(what|which|who|where|why|how)\b(?! (i|we)\b).*\b(you|your)\b",
+    r"\bhow come\b",
+    r"\b(curious|maybe you (could|can)|if you don't mind)\b",
+    r"\bnot (\w+ )?(clear|sure) (on |about )?(how|what|why|which|whether|if)\b",
+    r"\b(what|how) about\b",
+    r"\bwhy not\b",
+    r"\bwhat if\b",
+    r"<opening>(is|are|was|were|do|does|did|can|could|will|would|should|has|have)(n't)? <you>\b",
+    r"\b(can|could|would|will|do|did|have|are) you (guys |folks |also |maybe |please |possibly |still |already |ever |currently |able |happen |have |mind |think |know |be |tell |share |explain |walk |give |send |support |offer |see )",
+    r"\b(tell me|tell us|walk me through|walk us through|talk me through|talk us through|give me (an idea|a sense|an example)|give us (an idea|a sense|an example)|explain to (me|us)|help me understand|help us understand|describe (a|how|your|the)|share (your|how|an example))\b",
+    r"\b(i'm|i am|we're|i was|we were) (just |also |really )?(curious|wondering)\b",
+    r"\b(i|we)('d| would) (love|like|want) to (hear|know|understand)\b",
+    r"\bi wonder (if|whether|what|how)\b",
+    r"\b(any (idea|thoughts|update|updates|news|progress|luck|chance|concerns|objections|questions)|your thoughts|your take|your opinion|your view)\b",
+    r"\blet me know\b",
+    r"\b(i|we)('d| would)? (like|love|want) you to\b",
+    r"\b(let's|let us|to|please) design (a|an|the|something)\b",
+    r"^design (a|an|the)\b",
+    r"\bremind me\b",
+    r"\bworks? for you\b",
+    r"\b(my|the|one|another) question (is|would be|for you)\b",
+    r", (right|correct|no|yeah)[.]?\z",
+    r"\byou('d| would|'re| are) (be )?(okay|ok|fine|good|happy|comfortable) (with|to)\b",
+    r"\beverybody (good|okay|ok|happy) with\b",
+    r"<opening>(why|how|what|who) (that|this|those|these|not|else)\b(?! (i|we|is how|is why|is what)\b)",
+]
+
+/// Spoken Hebrew often marks a question by tone alone, so these also let some statements through.
+priv const START: str = r"(?:^|, |^(?:אז|ו|אוקיי|רגע|סבבה|נו|תגיד|תגידי) )(?:ו)?(?:אז )?"
+
+priv const HEBREW: [str; 23] = [
+    r"\bו?ש?(האם|למה|מדוע|איך|כיצד|מתי|איפה|היכן|לאן|מאיפה|מאיפו|ממתי|למתי|עד מתי|בשביל מה|איזה|איזו|אילו|באיזה|באיזו|לאיזה|לאיזו|מאיזה|מאיזו)\b(?! ש[א-ת])",
+    r"\bו?(מה|מי|ממה|למי|במה|עם מי|על מה)\b(?! ש[א-ת])",
+    r"(^|[,] ?|\b(אז|ו|אבל|תגיד|תגידי|רגע|אוקיי|ו?ב|ו?ל|ו?מ|על|תוך|עוד|כל|בערך) ?)כמה\b",
+    r"\bכמה (זמן|עולה|זה|כסף|אתם|אתה|את|יעלה|ייקח|לוקח)\b",
+    r"\b(תוכל|תוכלי|תוכלו|תגיד|תגידי|תגידו|תספר|תספרי|תספרו|תסביר|תסבירי|תסבירו|ספר|ספרי|ספרו|תרחיב|תרחיבי|תרחיבו|תפרט|תפרטי|תפרטו|תיתן|תיתני|תיתנו|תן|תני|תנו) (לי|לנו|קצת|בבקשה|על|את|להסביר|לספר|לתת|לשלוח|לפרט|להרחיב|להגיד|לומר|דוגמה)\b",
+    r"\b(תוכל|תוכלי|תוכלו) ל",
+    r"\bיש מצב\b",
+    r"\bאו ש?(זה|לא|אתם|אתה|צריך|נשארים)",
+    r"\bלא (ברור|הבנתי|ראיתי)( לי| לנו)? (מה|איך|למה|מתי|אם|כמה|איפה)\b",
+    r"\b(אתה|את|אתם|אתן) (יכול|יכולה|יכולים|יכולות|יודע|יודעת|יודעים|חושב|חושבת|חושבים|מוכן|מוכנה|מוכנים|רוצה|רוצים|מעדיף|מעדיפה|מעדיפים|מכיר|מכירה|מכירים|תומכים|עובד|עובדת|עובדים|משתמש|משתמשת|משתמשים|רואה|רואים|מרגיש|מרגישה|מרגישים|בטוח|בטוחה|בטוחים|פנוי|פנויה|פנויים)\b",
+    r"\bו?(יש|היה|הייתה|היו|יהיה) (לך|לכם|לכן|אצלכם|אצלך)\b",
+    r"\bה[א-ת]+ (שלך|שלכם|שלכן) (?!ו)[א-ת]+",
+    r"\b(מתאים|מתאימה|נוח|נוחה|אכפת) (לך|לכם|לכן)\b",
+    r"\b(אפשר|ניתן) (ל[א-ת]+|בבקשה)\b",
+    r"\b(אשמח|נשמח|רציתי|רצינו|מעניין אותי|מעניין אותנו|מסקרן אותי) (לשמוע|לדעת|להבין|לשאול|שתספר|שתסביר)",
+    r"\b(מה דעתך|מה דעתכם|דעתך|דעתכם)\b",
+    r"\b(יצא|קרה|נראה|ידוע) (לך|לכם|לכן)\b",
+    r"\bיש (עדכון|עדכונים|חדש|סיכוי|אפשרות|דרך|בעיה)\b",
+    r"\bבעד או נגד\b",
+    r"<start>[א-ת]{2,}(תם|תן)\b",
+    r"<start>(קיבל|ניסי|שלח|הספק|עבד|ראי|שמע|בדק|דיבר|חשב|סיימ|הגע|מצא|היי|עשי|הכר|השתמש|קרא|פגש)ת\b",
+    r"<start>(נוכל|תוכל|תוכלי|תוכלו|אתה|את|אתם|אתן) [א-ת]+",
+    r"<start>זה (כולל|מתאים|אומר|תומך|עובד|אפשרי|מספיק|בסדר מבחינת)\b",
+]

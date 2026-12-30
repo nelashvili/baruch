@@ -1,0 +1,5 @@
+Package {
+    name: "baruch_core"
+    ffi: Ffi { symbols: ["baruch_*"] }
+    deps: [Dep { name: "regex", source: .Blood }]
+}

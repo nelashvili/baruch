@@ -1,0 +1,108 @@
+namespace baruch_core.questions
+
+priv fn asked(text: str, is_hebrew: bool, name: str) -> str fails { regex.Refused, regex.MatchLimitExceeded, std.Malformed } {
+    let d = Detector.new()?
+    let .Some(question) = d.question(text, is_hebrew, name)? else { return "" }
+    std.text.from_utf8(question)?
+}
+
+test "finds English questions" {
+    for text in [
+        "What's your timeline for the rollout",
+        "so how many people are on your team right now",
+        "Can you walk me through the pricing?",
+        "Okay. And who owns the data once we sign",
+        "is there a discount for annual plans",
+        "I was wondering if the API supports webhooks",
+        "We'd love to hear how you handled the migration",
+        "Tell me about a time you disagreed with your manager.",
+        "You support single sign-on, right? I think I saw that.",
+        "One thing the drivers asked about, there's no signal up there, so what happens to the app when they lose the connection",
+        "So I'd like you to design a URL shortener",
+        "Let's design a chat app.",
+        "Design a parking garage.",
+    ] {
+        assert asked(text, false, "")? != ""
+    }
+}
+
+test "ignores English statements" {
+    for text in [
+        "What I like about it is the speed.",
+        "We launched it when the old system failed",
+        "That's how we got here",
+        "Yeah, that makes sense",
+        "Can you hear me?",
+        "I sent the report yesterday",
+    ] {
+        assert asked(text, false, "")? == ""
+    }
+}
+
+test "finds Hebrew questions without marks" {
+    for text in [
+        "כמה זמן לוקח לכם להקים את המערכת",
+        "אז מתי אתם יכולים להתחיל",
+        "אתה יכול לספר לי על הניסיון שלך",
+        "יש לכם תמיכה בעברית",
+        "אפשר לקבל הנחה אם נשלם מראש",
+        "ולמה עזבת את העבודה הקודמת",
+        "תוכלי להסביר איך זה עובד",
+        "האם המחיר כולל הדרכה",
+        "אשמח לשמוע על הצוות שלכם",
+        "מה דעתך על ההצעה",
+        "how does זה עובד עם ה-API",
+        "אנחנו עובדים עם קמיליון המערכת שלכם מתחברת לקמיליון",
+        "יום שני בעשר מתאים לך",
+        "היי מה שלומך רציתי לשאול מתי אתם מתחילים",
+    ] {
+        assert asked(text, true, "")? != ""
+    }
+}
+
+test "ignores Hebrew statements" {
+    for text in [
+        "שלחתי את הדוח אתמול",
+        "מה שאמרת נשמע לי הגיוני",
+        "יש לנו כמה לקוחות גדולים בצפון",
+        "אנחנו עובדים עם הספק הזה שנתיים",
+        "שומעים אותי",
+        "הפגישה הבאה תהיה ביום שלישי",
+        "מי שרוצה מוזמן להצטרף",
+    ] {
+        assert asked(text, true, "")? == ""
+    }
+}
+
+test "notices the user's name" {
+    assert asked("Sam, thoughts", false, "Sam Reyes")? != ""
+    assert asked("Sam, thoughts", false, "")? == ""
+    assert asked("Thanks Sam, that was useful", false, "Sam Reyes")? == ""
+    assert asked("It's the same as before", false, "Sam Reyes")? == ""
+    assert asked("נועם משהו להוסיף", true, "נעם ברק")? != ""
+    assert asked("נדבר על זה מחר", true, "יעל")? == ""
+    // é as one code point, and as e and an accent.
+    assert asked("Jos\u{e9}, thoughts", false, "Jose\u{301}")? != ""
+}
+
+test "keeps only the question" {
+    assert asked("Let's talk money first. What does it cost per van? Because, uh,", false, "")? == "What does it cost per van?"
+    assert asked("Who owns it? It moved. And is it safe?", false, "")? == "Who owns it? It moved. And is it safe?"
+    assert asked("It moved.", false, "")? == ""
+    assert asked("Who?Me.", false, "")? == "Who?"
+    assert asked("  \n ", false, "")? == ""
+    assert asked("", false, "")? == ""
+}
+
+test "goes by characters as people see them, like Swift" {
+    // An accent on the question mark makes it another character, and so not the end of a sentence.
+    assert asked("Fine?\u{301} Ok", false, "")? == ""
+    // A line break of two code points doesn't end a sentence either.
+    assert asked("It moved\r\nWhat is it", false, "")? == "It moved\r\nWhat is it"
+    assert asked("It moved\nWhat is it", false, "")? == "What is it"
+}
+
+test "small talk is found by Unicode's word boundaries" {
+    assert asked("say how are you doing", false, "")? == ""
+    assert asked("say:how are you doing", false, "")? != ""
+}
