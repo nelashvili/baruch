@@ -175,6 +175,7 @@ pub fn first_of(text: [u8], at: u64) -> u32 {
 
 pub fn is_letter(c: u32) -> bool { if c < 128 { (c | 32) >= 'a' && (c | 32) <= 'z' } else { std.text.is_alphabetic(std.text.Char(c)) } }
 
+/// What `\d` finds in Swift's patterns too, so also ½ and ①.
 pub fn is_number(c: u32) -> bool { if c < 128 { c >= '0' && c <= '9' } else { in_ranges(NUMBERS, c) } }
 
 pub fn is_word(c: u32) -> bool { is_letter(c) || is_number(c) }
@@ -274,11 +275,18 @@ priv fn trim(text: [u8], keeps_lines: bool) -> [u8] {
 }
 
 @derive(Copy, Eq)
-pub enum At { White, Newline, NotInWord }
+pub enum At {
+    White
+    Newline
+    /// Anything but a letter, a number or '.
+    NotInWord
+    /// Anything but a letter or a number.
+    Mark
+}
 
 priv fn At.splits(at: At, character: [u8]) -> bool {
     let c = first_of(character, 0)
-    match at { .White => is_white(c), .Newline => is_newline(c), .NotInWord => !is_word(c) && character != b"'" }
+    match at { .White => is_white(c), .Newline => is_newline(c), .NotInWord => !is_word(c) && character != b"'", .Mark => !is_word(c) }
 }
 
 /// Where the pieces between such characters are, without empty ones.

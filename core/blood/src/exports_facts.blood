@@ -1,0 +1,73 @@
+namespace baruch_core.c
+
+// What lookups bring, and what is worth one. None of these but the last ones keeps anything: see bridge.blood.
+
+@export("baruch_facts")
+pub fn facts(input: [u8], mut out: [u8]) -> i64 {
+    baruch_core.bridge.call(input, mut out) { (r: baruch_core.replies.Reply) -> Vec<baruch_core.prompts.Fact> => baruch_core.replies.facts(r) }
+}
+
+@derive(bind.Pack)
+priv struct FileReply {
+    reply: baruch_core.replies.Reply
+    excerpts: u64
+}
+
+@export("baruch_facts_from_files")
+pub fn facts_from_files(input: [u8], mut out: [u8]) -> i64 {
+    baruch_core.bridge.call(input, mut out) { (f: FileReply) -> Vec<baruch_core.replies.Excerpted> => baruch_core.replies.facts_from_files(f.reply, f.excerpts) }
+}
+
+@export("baruch_fact_is_covered")
+pub fn fact_is_covered(input: [u8], mut out: [u8]) -> i64 {
+    baruch_core.bridge.call(input, mut out) { (p: baruch_core.replies.Pair) -> bool => baruch_core.replies.is_covered(p) }
+}
+
+@derive(bind.Pack)
+priv struct Queries {
+    a: str
+    b: str
+}
+
+@export("baruch_is_same_query")
+pub fn is_same_query(input: [u8], mut out: [u8]) -> i64 {
+    baruch_core.bridge.call(input, mut out) { (q: Queries) -> bool => baruch_core.replies.is_same_query(q.a, q.b) }
+}
+
+@export("baruch_one_line")
+pub fn one_line(input: [u8], mut out: [u8]) -> i64 {
+    baruch_core.bridge.call(input, mut out) { (l: baruch_core.replies.Line) -> str => baruch_core.replies.one_line(l) }
+}
+
+@export("baruch_is_private")
+pub fn is_private(input: [u8], mut out: [u8]) -> i64 {
+    baruch_core.bridge.call(input, mut out) { (query: str) -> bool => baruch_core.replies.is_private(query) }
+}
+
+@export("baruch_unseen")
+pub fn unseen(input: [u8], mut out: [u8]) -> i64 {
+    baruch_core.bridge.call(input, mut out) { (t: baruch_core.replies.Topics) -> Option<baruch_core.replies.Topic> => baruch_core.replies.unseen(t) }
+}
+
+@export("baruch_is_right_for_web")
+pub fn is_right_for_web(input: [u8], mut out: [u8]) -> i64 {
+    baruch_core.bridge.call(input, mut out) { (reply: str) -> bool => baruch_core.replies.is_right_for_web(reply) }
+}
+
+/// A handle to what finds the lines that call for a lookup, or 0. This compiles its patterns, so call it before a call starts.
+@export("baruch_cues_new")
+pub fn cues_new() -> u64 {
+    let cues = baruch_core.cues.Cues.new() catch { regex.Refused { .. } => return 0 }
+    match std.hot.try_box_new_shared(move cues) { .Ok(handle) => handle, .Err(_) => 0 }
+}
+
+/// Whether a line that asks nothing calls for one. The text must be well-formed UTF-8. 1 if so, 0 if not, -1 for a bad handle, or -2 if the search gave up.
+@export("baruch_cues_find")
+pub fn cues_find(handle: u64, text: [u8], is_hebrew: bool) -> i64 {
+    std.hot.try_with_box_mut<baruch_core.cues.Cues, i64>(handle) { mut c =>
+        try { if c.are_in(text, is_hebrew)? { 1 } else { 0 } } catch { regex.MatchLimitExceeded { .. } => -2 }
+    } ?? -1
+}
+
+@export("baruch_cues_free")
+pub fn cues_free(handle: u64) -> bool { std.hot.try_box_drop<baruch_core.cues.Cues>(handle) }

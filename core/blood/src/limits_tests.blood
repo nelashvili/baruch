@@ -1,0 +1,26 @@
+namespace baruch_core.limits
+
+priv fn limit(text: str, status: Option<i64>, limit_type: str) -> Option<Limit> {
+    let info = Info {
+        status: .Some("rejected"), resets_at: .Some(5.0), limit_type: .Some(limit_type.clone()), overage_status: .None, overage_resets_at: .Some(9.0),
+        is_using_overage: .None, overage_in_use: .None, error_code: .None,
+    }
+    limit_in(Failure { text: text.clone(), status, info: .Some(info) })
+}
+
+test "the words come before the flag" {
+    let .Some(found) = limit("You've hit your weekly limit", .None, "five_hour") else { assert false }
+    assert found.kind == .Weekly && found.is_flagged
+    let .Some(flagged) = limit("", .Some(429), "overage") else { assert false }
+    assert flagged.kind == .Spending && flagged.resets_at == .Some(9.0)
+}
+
+test "a failed connection is no limit" {
+    assert limit("Connection timed out", .None, "five_hour") is .None
+    assert limit("", .Some(500), "five_hour") is .None
+}
+
+test "a limit of one model" {
+    assert phrase_in("your sonnet limit").model == .Some("Sonnet")
+    assert phrase_in("gigaopus limit").phrase == .None
+}

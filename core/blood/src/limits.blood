@@ -1,0 +1,201 @@
+namespace baruch_core.limits
+
+// Which limit of the user's plan was reached, and which failure it was, from what a program or a service said: the port of the pure parts of
+// UsageLimit.swift and of `ClaudeError.Reason`.
+
+@derive(Copy, Eq, bind.Pack)
+pub enum Kind {
+    FiveHour
+    Weekly
+    /// Of one model only. The others still work.
+    Model
+    /// Money: a spending limit, a shared budget, or no credits left.
+    Spending
+    /// The program named one that Baruch doesn't know.
+    Other
+    /// It didn't say.
+    Unknown
+}
+
+/// The words that gave it away.
+@derive(Copy, Eq, bind.Pack)
+pub enum Phrase { SpendLimit, Budget, CreditBalance, UsageCredits, SessionLimit, WeeklyLimit, ModelLimit, HitLimit, UsageLimit, RateLimit, Quota, Status, None }
+
+@derive(bind.Pack)
+pub struct Said {
+    pub phrase: Phrase
+    pub model: Option<str>
+}
+
+/// The first line of what the program said, for the screen.
+pub fn message(text: str) -> Option<str> {
+    let lines = baruch_core.text.pieces(text, .Newline)
+    if lines.len() == 0 { return .None }
+    let (start, end) = lines[0]
+    let line = baruch_core.text.trimmed_blanks(baruch_core.text.bytes(text)[start..end])
+    if line.len() == 0 { .None } else { .Some(baruch_core.text.text_of(line[..baruch_core.text.end_of(line, 200)])) }
+}
+
+/// For the programs that say no more than that there is one.
+pub fn phrase_in_words(detail: str) -> Phrase {
+    let text = baruch_core.text.lower(detail)
+    if mentions(text, ["usage limit"]) { return .UsageLimit }
+    if mentions(text, ["rate limit"]) { return .RateLimit }
+    if mentions(text, ["quota", "resource_exhausted"]) { .Quota } else { .Status }
+}
+
+/// `rate_limit_info` in Claude Code's output. `RateLimitInfo` in Swift says what the fields are.
+@derive(bind.Pack)
+pub struct Info {
+    pub status: Option<str>
+    pub resets_at: Option<f64>
+    pub limit_type: Option<str>
+    pub overage_status: Option<str>
+    pub overage_resets_at: Option<f64>
+    pub is_using_overage: Option<bool>
+    pub overage_in_use: Option<bool>
+    pub error_code: Option<str>
+}
+
+pub fn Info.refuses(i: Info) -> bool {
+    let is_allowed = match i.overage_status { .Some(s) => s == "allowed" || s == "allowed_warning", .None => false }
+    is_text(i.status, "rejected") && !(i.is_using_overage ?? false) && !(i.overage_in_use ?? false) && !is_allowed
+}
+
+priv fn is_text(value: Option<str>, text: str) -> bool { match value { .Some(v) => v == text, .None => false } }
+
+@derive(bind.Pack)
+pub struct Failure {
+    pub text: str
+    /// Of the failed request. Without one it may never have arrived.
+    pub status: Option<i64>
+    pub info: Option<Info>
+}
+
+@derive(bind.Pack)
+pub struct Limit {
+    pub kind: Kind
+    pub model: Option<str>
+    pub phrase: Phrase
+    pub is_flagged: bool
+    /// In seconds since 1970, as it came.
+    pub resets_at: Option<f64>
+}
+
+/// Whether a failed run of Claude Code came up against a limit. Its words come first, because the flag may be from an earlier request of the
+/// same run.
+pub fn limit_in(f: Failure) -> Option<Limit> {
+    let info: Option<Info> = match f.info { .Some(i) => if i.refuses() { .Some(i.clone()) } else { .None }, .None => .None }
+    let is_flagged = info is .Some(_)
+    let said = phrase_in(f.text)
+    let is_refused = is_flagged && (match f.status { .Some(s) => s == 429, .None => !sounds_like_the_network(f.text) })
+    if said.phrase == .None && !is_refused { return .None }
+
+    let limit_type: Option<str> = .None
+    let resets_at: Option<f64> = .None
+    let needs_credits = false
+    if info is .Some(i) {
+        limit_type = i.limit_type.clone()
+        // Whatever ran out besides, the plan's own window opens again then.
+        resets_at = if is_text(i.limit_type, "overage") && i.overage_resets_at is .Some(_) { i.overage_resets_at } else { i.resets_at }
+        needs_credits = is_text(i.error_code, "credits_required")
+    }
+    let kind: Kind = match said.phrase {
+        .SpendLimit | .Budget | .CreditBalance | .UsageCredits => .Spending,
+        .SessionLimit => .FiveHour,
+        .WeeklyLimit => .Weekly,
+        .ModelLimit => .Model,
+        _ => match limit_type {
+            .Some(t) => if t == "five_hour" {
+                .FiveHour
+            } else if t == "seven_day" {
+                .Weekly
+            } else if t == "seven_day_opus" || t == "seven_day_sonnet" {
+                .Model
+            } else if t == "overage" {
+                .Spending
+            } else {
+                .Other
+            },
+            .None => if needs_credits { .Spending } else { .Unknown },
+        },
+    }
+    let model = said.model.clone()
+    if kind == .Model && model is .None { model = .Some(if is_text(limit_type, "seven_day_opus") { "Opus" } else { "Sonnet" }) }
+    .Some(Limit { kind, model, phrase: said.phrase, is_flagged, resets_at })
+}
+
+/// What the error reference of Claude Code lists under usage limits (code.claude.com/docs/en/errors).
+pub fn phrase_in(said: str) -> Said {
+    let text = baruch_core.text.lower(said)
+    // A short throttle of the server, a gateway that can't tell, and a model that the plan never had.
+    if mentions(text, ["not your usage limit", "spend limit unavailable", "usage credits required", "requires usage credits"]) { return only(.None) }
+    // First, because these may also say when the session limit resets.
+    if mentions(text, ["spend limit", "individual usage limit", "monthly usage limit"]) { return only(.SpendLimit) }
+    if mentions(text, ["shared budget", "group's budget"]) { return only(.Budget) }
+    if mentions(text, ["credit balance"]) { return only(.CreditBalance) }
+    if mentions(text, ["usage credits"]) { return only(.UsageCredits) }
+    if mentions(text, ["session limit"]) { return only(.SessionLimit) }
+    if mentions(text, ["weekly limit"]) { return only(.WeeklyLimit) }
+    if model_limit(said) is .Some(model) { return Said { phrase: .ModelLimit, model: .Some(model) } }
+    if mentions(text, ["hit your limit"]) { return only(.HitLimit) }
+    if mentions(text, ["usage limit"]) { return only(.UsageLimit) }
+    only(.None)
+}
+
+priv fn only(phrase: Phrase) -> Said { Said { phrase, model: .None } }
+
+/// The first model that the text says has a limit of its own.
+priv fn model_limit(said: str) -> Option<str> {
+    let folder = baruch_core.text.Folder.new()
+    let text: Vec<u8> = []
+    folder.fold(said, mut text)
+    for at in 0..text.len() {
+        for (words, name) in [("opus limit", "Opus"), ("sonnet limit", "Sonnet"), ("haiku limit", "Haiku"), ("fable limit", "Fable")] {
+            if at + words.len() <= text.len() && is_equal(text[at..at + words.len()], words) && !baruch_core.questions.joins_before(folder, text, at) {
+                return .Some(name.clone())
+            }
+        }
+    }
+    .None
+}
+
+priv fn is_equal(a: [u8], b: [u8]) -> bool { a == b }
+
+priv fn mentions(text: [u8], phrases: Vec<str>) -> bool {
+    for phrase in phrases { if baruch_core.text.contains(text, phrase) { return true } }
+    false
+}
+
+priv fn sounds_like_the_network(said: str) -> bool {
+    mentions(baruch_core.text.lower(said), ["connect", "timed out", "timeout", "internet", "network", "can't reach", "socket", "stalled", "stopped arriving", "econn",
+        "enotfound", "went to sleep"])
+}
+
+/// Which failure it was, in the order of `ClaudeError.Reason`.
+@derive(Copy, Eq, bind.Pack)
+pub enum Reason {
+    WrongFormat, NoAnswer, NotStarted, LoginNotRead,
+    ToolsNotLimited, HooksOff, ToolsNotListed, NotKeptApart,
+    NoConnection, Overloaded, ServerError, RequestRefused, TooLong, NoModel,
+    Other,
+}
+
+@derive(bind.Pack)
+pub struct Detail {
+    pub text: str
+    pub status: Option<i64>
+}
+
+/// From what the program or the service said, or nothing if that doesn't tell. They say it in English whatever the language of the device.
+pub fn reason_in(d: Detail) -> Option<Reason> {
+    let text = baruch_core.text.lower(d.text)
+    if d.status is .Some(529) || mentions(text, ["overloaded"]) { return .Some(.Overloaded) }
+    if mentions(text, ["prompt is too long"]) { return .Some(.TooLong) }
+    if mentions(text, ["selected model"]) || (mentions(text, ["model"]) && mentions(text, ["is not available"])) { return .Some(.NoModel) }
+    if mentions(text, ["connection error", "unable to connect", "no connection", "fetch failed", "network error", "enotfound", "econnrefused", "econnreset",
+        "etimedout", "error sending request"]) { return .Some(.NoConnection) }
+    if (match d.status { .Some(s) => s >= 500, .None => mentions(text, ["internal server error", "api error: 5"]) }) { return .Some(.ServerError) }
+    if (match d.status { .Some(s) => s >= 400 && s < 500, .None => mentions(text, ["api error: 4"]) }) { return .Some(.RequestRefused) }
+    .None
+}

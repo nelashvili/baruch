@@ -6,7 +6,8 @@ import Testing
 @MainActor
 struct RecordedLookups {
     @Test func recordedLookupsStillHold() async {
-        await #expect(processExitsWith: .success) { @MainActor in try await RecordedLookups.all().check("lookups.jsonl", atLeast: 400, ported: ["translation", "mergeBriefing", "briefing"]) }
+        await #expect(processExitsWith: .success) { @MainActor in try await RecordedLookups.all().check("lookups.jsonl", atLeast: 400, ported: ["facts", "factsFromFiles", "isCovered", "isSame", "isPrivate", "line", "lookupDecision", "matterDecision", "unseen", "isRightForWeb", "lookupCue",
+                                                                              "translation", "mergeBriefing", "briefing"]) }
     }
 
     struct Fact: Codable { var text, source: String }

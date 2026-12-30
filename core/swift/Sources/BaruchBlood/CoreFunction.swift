@@ -27,6 +27,25 @@ public struct CoreFunction: Sendable {
         }
     }
 
+    /// For what keeps a handle: nil when Swift has to answer. `onFailure` lets go of a handle that is no longer good. A text that is too much
+    /// for the core is only for this one call.
+    public static func keeping<Answer>(_ part: StaticString, _ work: () throws -> Answer, onFailure: () -> Void) -> Answer? {
+        guard usesBlood, mode.isBlood else { return nil }
+        do {
+            if mode.isBroken { throw CoreError.unreadable }
+            let answer = try work()
+            mode.count(failed: false)
+            return answer
+        } catch CoreError.gaveUp {
+            return nil
+        } catch {
+            logFailure(of: part, error)
+            mode.count(failed: true)
+            if !mode.isBroken { onFailure() }
+            return nil
+        }
+    }
+
     private func ask<Answer>(room: Int, _ write: (inout Packer) -> Void, _ read: (inout Unpacker) throws -> Answer) throws -> Answer {
         if Self.mode.isBroken { throw CoreError.unreadable }
         var input = Packer()
@@ -101,4 +120,35 @@ extension CoreFunction {
     public static let withBriefing = CoreFunction("replies", baruch_with_briefing)
     public static let briefing = CoreFunction("replies", baruch_briefing)
     public static let findJSON = CoreFunction("replies", baruch_find_json)
+}
+
+// Lookups: exports_facts.blood.
+extension CoreFunction {
+    public static let facts = CoreFunction("lookups", baruch_facts)
+    public static let factsFromFiles = CoreFunction("lookups", baruch_facts_from_files)
+    public static let factIsCovered = CoreFunction("lookups", baruch_fact_is_covered)
+    public static let isSameQuery = CoreFunction("lookups", baruch_is_same_query)
+    public static let oneLine = CoreFunction("lookups", baruch_one_line)
+    public static let isPrivate = CoreFunction("lookups", baruch_is_private)
+    public static let unseen = CoreFunction("lookups", baruch_unseen)
+    public static let isRightForWeb = CoreFunction("lookups", baruch_is_right_for_web)
+}
+
+// Models, limits and pauses: exports_requests.blood.
+extension CoreFunction {
+    public static let limitMessage = CoreFunction("limits", baruch_limit_message)
+    public static let limitPhraseInWords = CoreFunction("limits", baruch_limit_phrase_in_words)
+    public static let limitPhrase = CoreFunction("limits", baruch_limit_phrase)
+    public static let limitRefuses = CoreFunction("limits", baruch_limit_refuses)
+    public static let limitIn = CoreFunction("limits", baruch_limit_in)
+    public static let failureReason = CoreFunction("limits", baruch_failure_reason)
+    public static let beginRequest = CoreFunction("pauses", baruch_pauses_begin)
+    public static let endRequest = CoreFunction("pauses", baruch_pauses_end)
+    public static let isPaused = CoreFunction("pauses", baruch_pauses_is_paused)
+    public static let shownPause = CoreFunction("pauses", baruch_pauses_shown)
+    public static let modelFamily = CoreFunction("models", baruch_model_family)
+    public static let newestModels = CoreFunction("models", baruch_models_newest)
+    public static let pickModel = CoreFunction("models", baruch_models_pick)
+    public static let chooseModel = CoreFunction("models", baruch_models_choose)
+    public static let agyModels = CoreFunction("models", baruch_models_agy)
 }

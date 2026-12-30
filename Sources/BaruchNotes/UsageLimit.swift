@@ -1,3 +1,4 @@
+import BaruchBlood
 import Foundation
 #if os(macOS)
 import os
@@ -41,15 +42,12 @@ public struct UsageLimit: Equatable, Sendable {
 
     public init(kind: Kind = .unknown, model: String? = nil, phrase: Phrase = .none, isFlagged: Bool = false, message: String? = nil) {
         (self.kind, self.model, self.phrase, self.isFlagged) = (kind, model, phrase, isFlagged)
-        let line = message?.split(whereSeparator: \.isNewline).first.map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
-        self.message = line.isEmpty ? nil : String(line.prefix(200))
+        self.message = message.flatMap { text in CoreFunction.limitMessage.ask { $0.put(text) } read: { try $0.optional { try $0.text() } } orSwift: { UsageLimitInSwift.message(text) } }
     }
 
     /// For the programs that say no more than that there is one.
     static func inWords(_ detail: String) -> UsageLimit {
-        let text = detail.lowercased()
-        let phrase: Phrase = text.contains("usage limit") ? .usageLimit : text.contains("rate limit") ? .rateLimit
-            : text.contains("quota") || text.contains("resource_exhausted") ? .quota : .status
+        let phrase = CoreFunction.limitPhraseInWords.ask { $0.put(detail) } read: { try $0.phrase() } orSwift: { UsageLimitInSwift.phraseInWords(detail) }
         return .init(phrase: phrase, message: detail)
     }
 }
@@ -69,7 +67,7 @@ struct RateLimitInfo: Decodable, Equatable {
     var errorCode: String?
 
     var refuses: Bool {
-        status == "rejected" && isUsingOverage != true && overageInUse != true && !["allowed", "allowed_warning"].contains(overageStatus)
+        CoreFunction.limitRefuses.ask { $0.put(self) } read: { try $0.bool() } orSwift: { UsageLimitInSwift.refuses(self) }
     }
 }
 
@@ -77,35 +75,24 @@ extension UsageLimit {
     /// Whether a failed run of Claude Code came up against a limit. Its words come first, because the flag may be from an earlier
     /// request of the same run. `status` is that of the failed request; without one the request may never have arrived.
     static func error(in text: String, status: Int?, info: RateLimitInfo?) -> ClaudeError? {
-        let info = info?.refuses == true ? info : nil
-        let (phrase, model) = phrase(in: text)
-        let isRefused = info != nil && (status == 429 || status == nil && !soundsLikeTheNetwork(text))
-        guard phrase != .none || isRefused else { return nil }
-
-        var limit = UsageLimit(model: model, phrase: phrase, isFlagged: info != nil, message: text)
-        limit.kind = switch phrase {
-        case .spendLimit, .budget, .creditBalance, .usageCredits: .spending
-        case .sessionLimit: .fiveHour
-        case .weeklyLimit: .weekly
-        case .modelLimit: .model
-        default:
-            switch info?.rateLimitType {
-            case "five_hour": .fiveHour
-            case "seven_day": .weekly
-            case "seven_day_opus", "seven_day_sonnet": .model
-            case "overage": .spending
-            case nil: info?.errorCode == "credits_required" ? .spending : .unknown
-            default: .other
+        let found: (limit: UsageLimit, reset: Date?)? = CoreFunction.limitIn.ask {
+            $0.put(text)
+            $0.put(status)
+            $0.put(info) { $0.put($1) }
+        } read: {
+            try $0.optional {
+                let kind = try $0.count(), model = try $0.optional { try $0.text() }, phrase = try $0.phrase(), isFlagged = try $0.bool()
+                guard UsageLimit.Kind.allCases.indices.contains(kind) else { throw CoreError.unreadable }
+                let limit = UsageLimit(kind: UsageLimit.Kind.allCases[kind], model: model, phrase: phrase, isFlagged: isFlagged, message: text)
+                return (limit: limit, reset: try $0.optional { try $0.double() }.map(Date.init(timeIntervalSince1970:)))
             }
-        }
-        if limit.kind == .model, model == nil { limit.model = info?.rateLimitType == "seven_day_opus" ? "Opus" : "Sonnet" }
-        // Whatever ran out besides, the plan's own window opens again then.
-        let reset = info.flatMap { $0.rateLimitType == "overage" ? $0.overageResetsAt ?? $0.resetsAt : $0.resetsAt }.map(Date.init(timeIntervalSince1970:))
+        } orSwift: { UsageLimitInSwift.limit(in: text, status: status, info: info) }
+        guard let (limit, reset) = found else { return nil }
         #if os(macOS)
         let names = ["five_hour", "seven_day", "seven_day_opus", "seven_day_sonnet", "seven_day_overage_included", "overage"]
-        let type = info?.rateLimitType.map { names.contains($0) ? $0 : "other" } ?? "none"
+        let type = limit.isFlagged ? info?.rateLimitType.map { names.contains($0) ? $0 : "other" } ?? "none" : "none"
         log.notice("""
-            Usage limit: \(limit.kind.rawValue, privacy: .public), phrase \(phrase.rawValue, privacy: .public), flagged \(info != nil, privacy: .public), \
+            Usage limit: \(limit.kind.rawValue, privacy: .public), phrase \(limit.phrase.rawValue, privacy: .public), flagged \(limit.isFlagged, privacy: .public), \
             type \(type, privacy: .public), status \(status ?? 0, privacy: .public), resets \(reset?.description ?? "unknown", privacy: .public): \(text, privacy: .private)
             """)
         #endif
@@ -114,26 +101,7 @@ extension UsageLimit {
 
     /// What the error reference of Claude Code lists under usage limits (code.claude.com/docs/en/errors).
     static func phrase(in text: String) -> (Phrase, model: String?) {
-        let text = text.lowercased()
-        func mentions(_ phrases: String...) -> Bool { phrases.contains(where: text.contains) }
-        // A short throttle of the server, a gateway that can't tell, and a model that the plan never had.
-        if mentions("not your usage limit", "spend limit unavailable", "usage credits required", "requires usage credits") { return (.none, nil) }
-        // First, because these may also say when the session limit resets.
-        if mentions("spend limit", "individual usage limit", "monthly usage limit") { return (.spendLimit, nil) }
-        if mentions("shared budget", "group's budget") { return (.budget, nil) }
-        if mentions("credit balance") { return (.creditBalance, nil) }
-        if mentions("usage credits") { return (.usageCredits, nil) }
-        if mentions("session limit") { return (.sessionLimit, nil) }
-        if mentions("weekly limit") { return (.weeklyLimit, nil) }
-        if let model = text.firstMatch(of: /\b(opus|sonnet|haiku|fable) limit/) { return (.modelLimit, String(model.1).capitalized) }
-        if mentions("hit your limit") { return (.hitLimit, nil) }
-        if mentions("usage limit") { return (.usageLimit, nil) }
-        return (.none, nil)
-    }
-
-    private static func soundsLikeTheNetwork(_ text: String) -> Bool {
-        let text = text.lowercased()
-        return ["connect", "timed out", "timeout", "internet", "network", "can't reach", "socket", "stalled", "stopped arriving", "econn", "enotfound", "went to sleep"].contains(where: text.contains)
+        CoreFunction.limitPhrase.ask { $0.put(text) } read: { (try $0.phrase(), try $0.optional { try $0.text() }) } orSwift: { UsageLimitInSwift.phrase(in: text) }
     }
 
     /// A whole sentence. `name` is the AI's, such as "Claude".
@@ -145,5 +113,26 @@ extension UsageLimit {
         case .spending: String(localized: "Your \(name) spending limit is reached, or its credits are used up.")
         case .other, .unknown: message.map { String(localized: "Your \(name) usage limit is reached. \(name) says: \($0)") } ?? String(localized: "Your \(name) usage limit is reached.")
         }
+    }
+}
+
+extension Unpacker {
+    fileprivate mutating func phrase() throws -> UsageLimit.Phrase {
+        let place = try count()
+        guard UsageLimit.Phrase.allCases.indices.contains(place) else { throw CoreError.unreadable }
+        return UsageLimit.Phrase.allCases[place]
+    }
+}
+
+extension Packer {
+    fileprivate mutating func put(_ info: RateLimitInfo) {
+        put(info.status)
+        put(info.resetsAt) { $0.put($1) }
+        put(info.rateLimitType)
+        put(info.overageStatus)
+        put(info.overageResetsAt) { $0.put($1) }
+        put(info.isUsingOverage) { $0.put($1) }
+        put(info.overageInUse) { $0.put($1) }
+        put(info.errorCode)
     }
 }

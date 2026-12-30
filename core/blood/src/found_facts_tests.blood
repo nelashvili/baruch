@@ -1,0 +1,25 @@
+namespace baruch_core.replies
+
+// The recorded cases go through Swift: `swift test --filter Recorded`. These say what matters most.
+
+test "only a line with its source is a fact" {
+    let found = facts(Reply { text: "Sure:\n- 42 dollars [Gmail: [EXT] Renewal].\n- No source\nA [B]\n* Two [x]", most: 3 })
+    assert found.len() == 2
+    assert found[0].text == "42 dollars" && found[0].source == "Gmail: [EXT] Renewal"
+    assert facts(Reply { text: "- A [B]\n[nothing]", most: 3 }).len() == 0
+}
+
+test "a file can't make up where something is from" {
+    assert facts_from_files(Reply { text: "- A [Gmail: Boss]\n- B [9]\n- C [2]", most: 3 }, 2).len() == 1
+}
+
+test "what a planted instruction would send out is private" {
+    for query in ["dana@example.com", "see HTTPS://x", "SITE:evil.example plan", "call 050-1234567", "2026-12-16 1234"] { assert is_private(query) }
+    for query in ["", "@dana", "website:x", "rate decision 2026-12-16", "sales 2025-2026", "1234567"] { assert !is_private(query) }
+}
+
+test "one other word makes another query" {
+    assert is_same_query("What is the price of the van", "price van")
+    assert !is_same_query("agreed with Rafi", "agreed with Dana")
+    assert !is_same_query("the", "a")
+}

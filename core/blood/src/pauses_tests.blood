@@ -1,0 +1,34 @@
+namespace baruch_core.pauses
+
+priv fn key(model: str) -> Key { Key { model: model.clone(), uses_tools: false } }
+
+priv fn ask(p: Pauses, model: str, outcome: Outcome, now: f64) -> Pauses {
+    let begun = begin(Begin { pauses: p.clone(), key: key(model), job: .Answer, is_by_hand: false, now })
+    match begun.tries {
+        .Some(tries) => end(End { pauses: begun.pauses.clone(), key: key(model), job: .Answer, began: now, tries: tries.clone(), outcome: outcome.clone(), now }),
+        .None => begun.pauses.clone(),
+    }
+}
+
+priv fn timed_out() -> Outcome { .Failed(Failure { id: 0, problem: .Other }) }
+
+priv fn failing() -> Pauses {
+    let p = Pauses { outages: [], failures: [], last_worked: [], main: key("main") }
+    for i in 0..3 { p = ask(p, "opus", timed_out(), i.to_f64()) }
+    p
+}
+
+test "three failures in a row leave the AI alone, longer each time" {
+    let p = failing()
+    assert p.is_paused(key("opus"), 31.0) && p.is_paused(key("haiku"), 31.0)
+    assert !p.is_paused(key("opus"), 32.0)
+    p = ask(p, "opus", timed_out(), 32.0)
+    assert p.is_paused(key("opus"), 91.0) && !p.is_paused(key("opus"), 92.0)
+    p = ask(p, "opus", .Worked, 92.0)
+    assert p.outages.len() == 0 && p.shown() is .None
+}
+
+test "what is asked by hand is always tried" {
+    let begun = begin(Begin { pauses: failing(), key: key("opus"), job: .Answer, is_by_hand: true, now: 4.0 })
+    assert begun.tries is .Some(_)
+}

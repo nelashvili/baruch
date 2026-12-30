@@ -1,0 +1,11 @@
+namespace baruch_core.cues
+
+test "someone who will check calls for a lookup" {
+    let cues = Cues.new() catch { _ => assert false }
+    for (text, is_hebrew, expected) in [
+        ("Let me quickly check", false, true), ("I’ll look that up", false, true), ("The plan is good", false, false), ("BAR-123 is closed", false, true), ("bar-123", false, false),
+        ("אני אבדוק", true, true), ("אני אבדוק", false, false),
+    ] {
+        assert (cues.are_in(text, is_hebrew) catch { _ => assert false }) == expected
+    }
+}

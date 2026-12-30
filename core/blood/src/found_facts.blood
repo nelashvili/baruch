@@ -1,0 +1,369 @@
+namespace baruch_core.replies
+
+// What a lookup brought, and what was decided to look up: the port of the pure parts of Sources/BaruchNotes/Lookup.swift.
+
+// MARK: Facts
+
+@derive(bind.Pack)
+pub struct Reply {
+    pub text: str
+    pub most: u64
+}
+
+/// The lines of a reply that state a fact and say where it is from. Anything else a model adds is dropped.
+pub fn facts(r: Reply) -> Vec<baruch_core.prompts.Fact> {
+    let result: Vec<baruch_core.prompts.Fact> = []
+    if baruch_core.text.contains(r.text, baruch_core.prompts.NOTHING_FOUND) { return result }
+    for (start, end) in baruch_core.text.pieces(r.text, .Newline) {
+        if result.len() == r.most { break }
+        if fact_in(baruch_core.text.bytes(r.text)[start..end]) is .Some(fact) { result.push(fact) }
+    }
+    result
+}
+
+priv const LONGEST_FACT: u64 = 300
+priv const LONGEST_SOURCE: u64 = 100
+
+/// One line, "- The fact [Its source]". The source may have brackets of its own, as in "Gmail: [EXT] Renewal".
+priv fn fact_in(line: [u8]) -> Option<baruch_core.prompts.Fact> {
+    let bullet = skip_white(line, 0)
+    if bullet >= line.len() { return .None }
+    let after = baruch_core.text.character_end(line, bullet)
+    if line[bullet..after] != b"-" && line[bullet..after] != b"*" && line[bullet..after] != b"\xe2\x80\xa2" { return .None }
+    let text_start = skip_white(line, after)
+    if text_start == after { return .None }
+
+    let end = without_white_end(line, 0, line.len())
+    if end > text_start && line[end - 1..end] == b"." { end -= 1 }
+    if end <= text_start || line[end - 1..end] != b"]" { return .None }
+    let close = end - 1
+
+    // The text is as short as it can be. Only when nothing fits does it start with white space.
+    let from = text_start
+    while true {
+        let open = baruch_core.text.character_end(line, from)
+        while open < close {
+            if line[open] == '[' && is_source(line[open + 1..close]) {
+                let text_end = without_white_end(line, baruch_core.text.character_end(line, from), open)
+                return .Some(baruch_core.prompts.Fact {
+                    text: first_characters(line[from..text_end], LONGEST_FACT),
+                    source: first_characters(line[open + 1..close], LONGEST_SOURCE),
+                })
+            }
+            open = baruch_core.text.character_end(line, open)
+        }
+        from = baruch_core.text.character_before(line, from)
+        if from <= after { return .None }
+    }
+    .None
+}
+
+priv fn skip_white(text: [u8], from: u64) -> u64 {
+    let at = from
+    while at < text.len() && baruch_core.text.is_white(baruch_core.text.first_of(text, at)) { at = baruch_core.text.character_end(text, at) }
+    at
+}
+
+/// `end` without the white space before it, but not before `start`.
+priv fn without_white_end(text: [u8], start: u64, end: u64) -> u64 {
+    let result = end
+    while result > start {
+        let last = baruch_core.text.character_before(text, result)
+        if last < start || !baruch_core.text.is_white(baruch_core.text.first_of(text, last)) { break }
+        result = last
+    }
+    result
+}
+
+/// Not empty, and any brackets in it are closed and hold none themselves.
+priv fn is_source(text: [u8]) -> bool {
+    let is_inside = false
+    for b in text {
+        if b == '[' {
+            if is_inside { return false }
+            is_inside = true
+        } else if b == ']' {
+            if !is_inside { return false }
+            is_inside = false
+        }
+    }
+    text.len() > 0 && !is_inside
+}
+
+priv fn first_characters(text: [u8], most: u64) -> str { baruch_core.text.text_of(text[..baruch_core.text.end_of(text, most)]) }
+
+@derive(bind.Pack)
+pub struct Excerpted {
+    pub text: str
+    /// Which excerpt it is from, from 0.
+    pub excerpt: u64
+}
+
+/// The same for files, where the source is the number of an excerpt. One that has no such number is dropped, so a file can't make up where
+/// something is from.
+pub fn facts_from_files(r: Reply, excerpts: u64) -> Vec<Excerpted> {
+    let result: Vec<Excerpted> = []
+    for fact in facts(r) {
+        if first_number(fact.source, excerpts) is .Some(number) { result.push(Excerpted { text: fact.text.clone(), excerpt: number - 1 }) }
+    }
+    result
+}
+
+/// The first number in the text that is from 1 to `most`.
+priv fn first_number(text: [u8], most: u64) -> Option<u64> {
+    let at = 0u64
+    while at < text.len() {
+        let number = 0u64
+        let has_digit = false
+        let is_plain = true
+        while at < text.len() {
+            let c = baruch_core.text.first_of(text, at)
+            if !baruch_core.text.is_number(c) { break }
+            has_digit = true
+            // Those of other scripts make it no number.
+            if c < 128 && number <= most { number = number * 10 + (c - '0').to_u64() } else if c >= 128 { is_plain = false }
+            at = baruch_core.text.character_end(text, at)
+        }
+        if has_digit {
+            if is_plain && number >= 1 && number <= most { return .Some(number) }
+        } else {
+            at = baruch_core.text.character_end(text, at)
+        }
+    }
+    .None
+}
+
+@derive(bind.Pack)
+pub struct Pair {
+    pub fact: baruch_core.prompts.Fact
+    pub other: baruch_core.prompts.Fact
+}
+
+/// Not part of where something was read.
+priv const MONTHS: [str; 14] = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec", "re", "fwd"]
+/// Words that don't make another query.
+priv const SMALL: [str; 16] = ["the", "a", "an", "of", "for", "in", "on", "at", "is", "are", "was", "were", "what", "של", "את", "מה"]
+
+/// Whether the other says the same, read in the same place: the same words in the same order. One other word can turn a fact around, in any
+/// language, and the same fact twice does less harm than one that is missing.
+pub fn is_covered(p: Pair) -> bool {
+    let here = place(p.fact.source)
+    let there = place(p.other.source)
+    if here.len() == 0 || there.len() == 0 || !(is_within(here, there) || is_within(there, here)) { return false }
+    let mine = plain_words(p.fact.text)
+    let theirs = plain_words(p.other.text)
+    if mine.len() == 0 || mine.len() != theirs.len() { return false }
+    for i in 0..mine.len() { if !baruch_core.text.same(mine[i], theirs[i]) { return false } }
+    true
+}
+
+/// The words of a source without dates, "Re" and such.
+priv fn place(source: str) -> Vec<str> {
+    let result: Vec<str> = []
+    for word in plain_words(source) { if !has_number(word) && !baruch_core.text.any_same(MONTHS, word) { result.push(word.clone()) } }
+    result
+}
+
+priv fn has_number(text: [u8]) -> bool {
+    let at = 0u64
+    while at < text.len() {
+        if baruch_core.text.is_number(baruch_core.text.first_of(text, at)) { return true }
+        at = baruch_core.text.character_end(text, at)
+    }
+    false
+}
+
+priv fn plain_words(text: str) -> Vec<str> {
+    let small = baruch_core.text.lower(text)
+    let result: Vec<str> = []
+    for (start, end) in baruch_core.text.pieces(small, .Mark) { result.push(baruch_core.text.text_of(small[start..end])) }
+    result
+}
+
+priv fn is_within(some: Vec<str>, all: Vec<str>) -> bool {
+    for word in some { if !baruch_core.text.any_same(all, word) { return false } }
+    true
+}
+
+/// Whether two queries ask for the same thing: the same words but for small ones. One other word can make it another question, such as
+/// "agreed with Rafi" for "agreed with Dana", and then the old fact would be a wrong answer.
+pub fn is_same_query(a: str, b: str) -> bool {
+    let first = [w.clone() for w in plain_words(a) if !baruch_core.text.any_same(SMALL, w)]
+    let second = [w.clone() for w in plain_words(b) if !baruch_core.text.any_same(SMALL, w)]
+    first.len() > 0 && is_within(first, second) && is_within(second, first)
+}
+
+// MARK: What to look up
+
+@derive(bind.Pack)
+pub struct Line {
+    pub text: str
+    pub most: u64
+}
+
+/// In one line, with one space between words, and at most so many characters.
+pub fn one_line(l: Line) -> str { first_characters(baruch_core.text.joined(l.text, baruch_core.text.pieces(l.text, .White), " "), l.most) }
+
+priv const OPERATORS: [str; 9] = ["site:", "inurl:", "intitle:", "allinurl:", "allintitle:", "filetype:", "ext:", "cache:", "related:"]
+
+/// Whether a query has what a search never needs: an address, a link, a search operator or a long number. Those are what a planted instruction
+/// would send out. Dates and years are fine: "rate decision 2026-12-16".
+pub fn is_private(query: str) -> bool {
+    if has_address(query) { return true }
+    for link in ["http:", "https:", "www."] { if baruch_core.text.find_any_case(query, baruch_core.text.without_case(link), 0) is .Some(_) { return true } }
+    has_operator(query) || has_long_number(query)
+}
+
+priv fn has_address(text: [u8]) -> bool {
+    let at = 0u64
+    let is_after_text = false
+    while at < text.len() {
+        let end = baruch_core.text.character_end(text, at)
+        if is_after_text && text[at..end] == b"@" && end < text.len() && !baruch_core.text.is_white(baruch_core.text.first_of(text, end)) { return true }
+        is_after_text = !baruch_core.text.is_white(baruch_core.text.first_of(text, at))
+        at = end
+    }
+    false
+}
+
+priv fn has_operator(text: str) -> bool {
+    let folder = baruch_core.text.Folder.new()
+    let folded: Vec<u8> = []
+    folder.fold(text, mut folded)
+    for operator in OPERATORS {
+        let size = operator.len()
+        let at = 0u64
+        while at + size <= folded.len() {
+            if is_equal(folded[at..at + size], operator) && !baruch_core.questions.joins_before(folder, folded, at) { return true }
+            at += 1
+        }
+    }
+    false
+}
+
+priv fn is_equal(a: [u8], b: [u8]) -> bool { a == b }
+
+/// Eight characters or more of digits, spaces and hyphens, that aren't one or two dates or years.
+priv fn has_long_number(text: [u8]) -> bool {
+    // Each character's code point, or 0 for one that can't be part of a number.
+    let codes: Vec<u32> = []
+    let at = 0u64
+    while at < text.len() {
+        let c = baruch_core.text.first_of(text, at)
+        codes.push(if c == ' ' || c == '-' || baruch_core.text.is_number(c) { c } else { 0 })
+        at = baruch_core.text.character_end(text, at)
+    }
+    let start = 0u64
+    while start < codes.len() {
+        if !is_digit_at(codes, start) {
+            start += 1
+            continue
+        }
+        let end = start
+        let last = start
+        while end < codes.len() && codes[end] != 0 {
+            if is_digit_at(codes, end) { last = end }
+            end += 1
+        }
+        if last - start >= 7 && !is_dates(codes[start..last + 1]) { return true }
+        start = end
+    }
+    false
+}
+
+priv fn is_digit_at(codes: [u32], at: u64) -> bool { at < codes.len() && codes[at] != 0 && codes[at] != ' ' && codes[at] != '-' }
+
+/// A date or a year, or two of them.
+priv fn is_dates(codes: [u32]) -> bool {
+    for end in date_ends(codes, 0) {
+        if end == codes.len() { return true }
+        let next = end
+        while next < codes.len() && !is_digit_at(codes, next) { next += 1 }
+        if next == end { continue }
+        for last in date_ends(codes, next) { if last == codes.len() { return true } }
+    }
+    false
+}
+
+/// Where a date that starts at `at` can end: 2026, 2026-12-16 or 16-12-2026.
+priv fn date_ends(codes: [u32], at: u64) -> Vec<u64> {
+    let ends: Vec<u64> = []
+    if is_year(codes, at) {
+        ends.push(at + 4)
+        for month in day_ends(codes, at + 4) { for day in day_ends(codes, month) { ends.push(day) } }
+    }
+    // The first number has no hyphen before it.
+    for size in 1u64..3 {
+        if !is_digit_at(codes, at) || !is_digit_at(codes, at + size - 1) { continue }
+        for month in day_ends(codes, at + size) { if month < codes.len() && codes[month] == '-' && is_year(codes, month + 1) { ends.push(month + 5) } }
+    }
+    ends
+}
+
+/// Where a hyphen and one or two digits end.
+priv fn day_ends(codes: [u32], at: u64) -> Vec<u64> {
+    let ends: Vec<u64> = []
+    if at < codes.len() && codes[at] == '-' && is_digit_at(codes, at + 1) {
+        ends.push(at + 2)
+        if is_digit_at(codes, at + 2) { ends.push(at + 3) }
+    }
+    ends
+}
+
+priv fn is_year(codes: [u32], at: u64) -> bool {
+    at + 4 <= codes.len() && ((codes[at] == '1' && codes[at + 1] == '9') || (codes[at] == '2' && codes[at + 1] == '0'))
+        && is_digit_at(codes, at + 2) && is_digit_at(codes, at + 3)
+}
+
+// MARK: What the call is about
+
+/// All that the side agent gets to know of the call.
+@derive(bind.Pack)
+pub struct Topic {
+    /// The history to look for.
+    pub query: str
+    /// The user has to present themselves.
+    pub wants_cv: bool
+    /// The other side by its public name, for a web search. Empty for none.
+    pub web: str
+}
+
+@derive(bind.Pack)
+pub struct Topics {
+    pub topic: Topic
+    pub earlier: Vec<Topic>
+}
+
+/// What of a topic is still to be looked up. The web or the CV may turn out to be wanted only after the rest was found.
+pub fn unseen(t: Topics) -> Option<Topic> {
+    let topic = t.topic.clone()
+    let same_web: Option<bool> = .None
+    let has_web = false
+    let has_cv = false
+    for earlier in t.earlier {
+        // The last of the same query counts.
+        if is_same_query(earlier.query, topic.query) { same_web = .Some(earlier.web.len() == 0) }
+        if is_same_query(earlier.web, topic.web) { has_web = true }
+        if earlier.wants_cv { has_cv = true }
+    }
+    let needs_web = topic.web.len() > 0 && (same_web ?? true) && !has_web
+    // Once a call: it would only bring the same again.
+    let needs_cv = topic.wants_cv && !has_cv
+    if !((topic.query.len() > 0 && same_web is .None) || needs_web || needs_cv) { return .None }
+    if topic.query.len() == 0 {
+        topic.query = if needs_web { topic.web.clone() } else if t.earlier.len() > 0 { t.earlier[t.earlier.len() - 1].query.clone() } else { "" }
+    }
+    if !needs_web { topic.web = "" }
+    topic.wants_cv = needs_cv
+    if topic.query.len() == 0 { .None } else { .Some(topic) }
+}
+
+/// Whether the side agent is sure that the name heard on the call is the right one to search the web for. Without its word it isn't: facts
+/// about another company of that name are worse than none.
+pub fn is_right_for_web(reply: str) -> bool {
+    let yes = baruch_core.text.lower(baruch_core.prompts.RIGHT_FOR_WEB)
+    for (start, end) in baruch_core.text.pieces(reply, .Newline) {
+        if baruch_core.text.same(baruch_core.text.lower(baruch_core.text.trimmed_blanks(baruch_core.text.bytes(reply)[start..end])), yes) { return true }
+    }
+    false
+}

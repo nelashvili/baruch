@@ -6,7 +6,7 @@ import Testing
 @MainActor
 struct RecordedRequests {
     @Test func recordedRequestsStillHold() async {
-        await #expect(processExitsWith: .success) { @MainActor in try await RecordedRequests.all().check("requests.jsonl", atLeast: 200) }
+        await #expect(processExitsWith: .success) { @MainActor in try await RecordedRequests.all().check("requests.jsonl", atLeast: 200, ported: ["family", "newest", "pick", "model", "agyModels", "pauses", "outcome", "limitInWords", "limitPhrase", "limit", "refuses", "limitSentence", "reason"]) }
     }
 
     struct Model: Codable {
