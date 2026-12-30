@@ -28,6 +28,8 @@ class Baruch(private val context: Context) {
     var unsaved by mutableStateOf<Set<String>>(emptySet()); private set
     var report by mutableStateOf<Report?>(null); private set
     var hasKey by mutableStateOf(secrets["claude"] != null); private set
+    /** Claude refused it when it was last asked. */
+    var isKeyRefused by mutableStateOf(false); private set
     /** Something to tell the user once. */
     var notice by mutableStateOf<String?>(null)
     var listening by mutableStateOf(Listening())
@@ -65,6 +67,8 @@ class Baruch(private val context: Context) {
 
     init {
         shared.onNews = ::receive
+        Usage.isInCall = { live?.isOn == true }
+        claude.onKeyRefused = { key -> android.os.Handler(android.os.Looper.getMainLooper()).post { if (key == secrets["claude"]) isKeyRefused = true } }
         shared.setUp(context.filesDir, settings())
     }
 
@@ -130,10 +134,13 @@ class Baruch(private val context: Context) {
         .put("hasKey", secrets["claude"] != null).put("keyNumber", keyNumber).put("accountTools", org.json.JSONArray(accounts.tools().map { it.name }))
 
     /** After any choice changed. */
-    fun choicesChanged() { inCall = InCall(choices.isProactive, choices.looksThingsUp, choices.searchesWeb); shared.send("settings", "settings" to settings()) }
+    fun choicesChanged() { inCall = inCall.after(InCall(choices.isProactive, choices.looksThingsUp, choices.searchesWeb), isOn = live?.isOn == true); tellInCall() }
 
     /** The switches in the window during a call, which change that call only. */
-    data class InCall(val isProactive: Boolean, val looksThingsUp: Boolean, val searchesWeb: Boolean)
+    data class InCall(val isProactive: Boolean, val looksThingsUp: Boolean, val searchesWeb: Boolean) {
+        /** What Settings says is for the next call: the one going on keeps its own. */
+        fun after(settings: InCall, isOn: Boolean) = if (isOn) this else settings
+    }
     fun forThisCall(new: InCall) {
         if (new.isProactive != inCall.isProactive) Usage.changed(UsageSetting.PROACTIVE, new.isProactive, duringCall = true)
         if (new.looksThingsUp != inCall.looksThingsUp) Usage.changed(UsageSetting.LOOKS_THINGS_UP, new.looksThingsUp, duringCall = true)
@@ -152,7 +159,7 @@ class Baruch(private val context: Context) {
     fun setKey(key: String?) {
         keyNumber++
         secrets["claude"] = key
-        hasKey = !key.isNullOrEmpty()
+        hasKey = !key.isNullOrEmpty(); isKeyRefused = false
         Usage.changed(UsageSetting.AI_KEY, hasKey)
         choicesChanged()
     }
@@ -161,7 +168,8 @@ class Baruch(private val context: Context) {
 
     fun begin(id: String, appName: String, app: UsageApp, microphoneOnly: Boolean) {
         secondsToStart = 0
-        choicesChanged()  // The last call may have had its own.
+        inCall = InCall(choices.isProactive, choices.looksThingsUp, choices.searchesWeb)  // The last call may have had its own.
+        tellInCall()
         val people = participants.split(',', '\n').map(String::trim).filter(String::isNotEmpty)
         shared.send("start", "start" to JSONObject().put("id", id).put("appName", appName).put("participants", org.json.JSONArray(people)).put("background", background.trim())
             .put("language", choices.language.takeIf { it != "automatic" } ?: JSONObject.NULL).put("microphoneOnly", microphoneOnly))

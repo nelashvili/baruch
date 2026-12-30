@@ -109,7 +109,9 @@ object Usage {
 
     fun tell(event: UsageEvent, vararg values: Pair<UsageKey, UsageValue>) = report(event.told, values.associate { (key, value) -> key.told to value })
     fun used(action: UsageAction) = tell(UsageEvent.REPORT_USED, UsageKey.ACTION to UsageValue.name(action))
-    fun changed(setting: UsageSetting, isOn: Boolean, duringCall: Boolean = false) =
+    /** Settings can be opened during a call too. */
+    @Volatile var isInCall: () -> Boolean = { false }
+    fun changed(setting: UsageSetting, isOn: Boolean, duringCall: Boolean = isInCall()) =
         tell(UsageEvent.SETTING_CHANGED, UsageKey.SETTING to UsageValue.name(setting), UsageKey.ON to UsageValue.flag(isOn), UsageKey.DURING_CALL to UsageValue.flag(duringCall))
 
     /** Before each call, so what failed in the last one counts again. */

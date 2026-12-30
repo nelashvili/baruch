@@ -64,7 +64,7 @@ import java.time.Instant
 
 enum class Tab(val label: String) { SUMMARY("Summary"), TRANSCRIPT("Transcript"), TRANSLATION("Translation") }
 
-@Composable fun LiveScreen() {
+@Composable fun LiveScreen(openSettings: () -> Unit) {
     val context = LocalContext.current; val baruch = context.app.baruch
     val live = baruch.live ?: return
     var picked by rememberSaveable { mutableStateOf(Tab.SUMMARY) }
@@ -74,14 +74,14 @@ enum class Tab(val label: String) { SUMMARY("Summary"), TRANSCRIPT("Transcript")
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
             Clock(live, Modifier.weight(1f))
             SmallButton("Stop", enabled = baruch.listening.state == Listening.State.ON) { CallService.stop(context) }
-            LiveMenu(live)
+            LiveMenu(live, openSettings)
         }
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
             Words("Proactive mode", Modifier.weight(1f))
             Switch(baruch.inCall.isProactive, { baruch.forThisCall(baruch.inCall.copy(isProactive = it)) }, Modifier.semantics { contentDescription = "Proactive mode" })
             if (baruch.inCall.looksThingsUp) SmallButton("Look it up", enabled = baruch.hasKey && !live.isLooking) { baruch.lookUp() }
         }
-        Warnings(live)
+        Warnings(live, openSettings)
         Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
             Tabs(Tab.entries.filter { it != Tab.TRANSLATION || live.showsTranslation }.map { it.label to it }, tab, Modifier.weight(1f, fill = false)) { picked = it }
             if (live.offersTranslation && live.translatesTo == null) Box {
@@ -178,22 +178,28 @@ fun beforeSummary(hasKey: Boolean, isProactive: Boolean, isUnsaved: Boolean) = w
     }
 }
 
-@Composable private fun Warnings(live: Live) {
-    val context = LocalContext.current; val baruch = context.app.baruch; val listening = baruch.listening
-    listening.endsAt?.let { end ->
+/** Also in Settings, where the user may be when the call ends. */
+@Composable fun CallIsOver() {
+    val context = LocalContext.current
+    context.app.baruch.listening.endsAt?.let { end ->
         val left by produceState(10L, end) { while (true) { value = maxOf(0, (end - System.currentTimeMillis() + 999) / 1000); delay(250) } }
         Banner("The call seems to be over", "Writing the notes in $left s", "Keep listening") { CallService.keepListening(context) }
     }
+}
+
+@Composable private fun Warnings(live: Live, openSettings: () -> Unit) {
+    val baruch = LocalContext.current.app.baruch; val listening = baruch.listening
+    CallIsOver()
     if (listening.isLoading) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) { Busy(); Note("Loading the speech models. Nothing is missed.") }
     if (listening.state == Listening.State.ENDING) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) { Busy(); Note("Writing down the last words…") }
     if (listening.isSilent) Banner("No sound from ${live.appName} yet", "If someone is talking, check that the call isn't muted.")
-    live.error?.let { Banner("Notes are paused", it.sentence()) }
+    live.error?.let { Banner("Notes are paused", it.sentence(), if (!baruch.hasKey) "Add key" else if (baruch.isKeyRefused) "Change key" else null, openSettings) }
     // Now there is still time to make room.
     if (baruch.unsaved.isNotEmpty()) baruch.libraryProblem?.let { Banner(it.title, it.why) }
     if (live.microphoneOnly) Note("Only the microphone is heard." + if (!live.knowsMyVoice) " Baruch doesn't know your voice yet, so suggested answers only come when you ask for one." else "")
 }
 
-@Composable private fun LiveMenu(live: Live) {
+@Composable private fun LiveMenu(live: Live, openSettings: () -> Unit) {
     val baruch = LocalContext.current.app.baruch; var isOpen by remember { mutableStateOf(false) }
     @Composable fun item(name: String, enabled: Boolean = true, isOn: Boolean? = null, act: () -> Unit) =
         DropdownMenuItem({ Text(name) }, { act(); isOpen = false }, enabled = enabled, trailingIcon = if (isOn == true) ({ Icon(Icons.Default.Check, "On") }) else null)
@@ -214,6 +220,8 @@ fun beforeSummary(hasKey: Boolean, isProactive: Boolean, isUnsaved: Boolean) = w
             item("Keep the recording", isOn = baruch.recordings.keepsNext) { baruch.recordings.keepsNext = !baruch.recordings.keepsNext }
             item("Look things up", isOn = set.looksThingsUp) { baruch.forThisCall(set.copy(looksThingsUp = !set.looksThingsUp)) }
             item("Search the web too", set.looksThingsUp, set.searchesWeb) { baruch.forThisCall(set.copy(searchesWeb = !set.searchesWeb)) }
+            Line()
+            item("Settings", act = openSettings)
         }
     }
 }

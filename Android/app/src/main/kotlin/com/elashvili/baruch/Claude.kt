@@ -47,6 +47,8 @@ class Claude(private val key: () -> String?, private val spending: Spending, pri
     private val runs = ConcurrentHashMap<Int, Run>()
     private val threads = Executors.newCachedThreadPool()
     private var client: Pair<String, AnthropicClient>? = null
+    /** With the key, which may be another one by then. From any thread. */
+    var onKeyRefused: (String) -> Unit = {}
     internal var connect: (String) -> AnthropicClient = { AnthropicOkHttpClient.builder().apiKey(it).maxRetries(1).build() }
 
     @Synchronized private fun client(key: String): AnthropicClient {
@@ -131,7 +133,7 @@ class Claude(private val key: () -> String?, private val spending: Spending, pri
         repeat(MOST_TURNS) {
             if (spending.isOver) throw Refused("limit")
             val left = Duration.ofNanos(maxOf(end - System.nanoTime(), 1_000_000_000))
-            val message = send(client(key), request.build(), left, run, onText)
+            val message = try { send(client(key), request.build(), left, run, onText) } catch (e: UnauthorizedException) { onKeyRefused(key); throw e }
             val usage = message.usage()
             val cached = usage.cacheCreationInputTokens().orElse(0) to usage.cacheReadInputTokens().orElse(0)
             val price = Spending.cost(message.model().asString(), usage.inputTokens(), cached.first, cached.second, usage.outputTokens(),

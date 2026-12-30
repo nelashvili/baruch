@@ -189,4 +189,14 @@ class HebrewTest {
         assertFalse(LiveTranscriber.wasInHebrew(2, 3)); assertFalse(LiveTranscriber.wasInHebrew(5, 100))
         assertTrue(LiveTranscriber.wasInHebrew(3, 12))
     }
+    @Test fun aSettingChangedDuringACallSaysSo() {
+        val told = mutableListOf<UsageValue?>()
+        Usage.report = { _, values -> told += values["during_call"] }
+        try {
+            Usage.changed(UsageSetting.AI_KEY, true)
+            Usage.isInCall = { true }
+            Usage.changed(UsageSetting.AI_KEY, true)
+            assertEquals(listOf(UsageValue.flag(false), UsageValue.flag(true)).map { it.toString() }, told.map { it.toString() })
+        } finally { Usage.report = { _, _ -> }; Usage.isInCall = { false } }
+    }
 }
