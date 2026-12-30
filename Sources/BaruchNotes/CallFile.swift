@@ -1,9 +1,11 @@
 #if os(macOS)
 import AppKit
+import BaruchBlood
 import NaturalLanguage
 import PDFKit
 import UniformTypeIdentifiers
 #else
+import BaruchBlood
 import Foundation
 #endif
 
@@ -34,8 +36,8 @@ public struct CallFile: Identifiable, Equatable, Sendable {
         /// Counted once: for a long file in Hebrew it takes a while, and every answer needs it.
         let length: Int
 
-        init(page: Int?, heading: String?, line: Int?, text: String) {
-            (self.page, self.heading, self.line, self.text, length) = (page, heading, line, text, text.count)
+        init(page: Int?, heading: String?, line: Int?, text: String, length: Int? = nil) {
+            (self.page, self.heading, self.line, self.text, self.length) = (page, heading, line, text, length ?? text.count)
         }
     }
 
@@ -65,14 +67,14 @@ public struct CallFile: Identifiable, Equatable, Sendable {
         guard size <= Self.maximumBytes else { throw .tooBig }
         guard let data = try? Data(contentsOf: url) else { throw .unreadable }
 
-        var blocks: [Block], pages: Int?, empty = 0
+        let content: Text, pages: Int?
+        var empty = 0
         switch type {
         #if os(macOS)
         case .pdf:
             guard let document = PDFDocument(data: data) else { throw .unreadable }
             guard !document.isLocked else { throw .locked }
-            (blocks, pages) = ([], document.pageCount)
-            var length = 0
+            var blocks: [Block] = [], length = 0
             for number in 0..<document.pageCount {
                 let text = autoreleasepool { document.page(at: number)?.string ?? "" }.trimmingCharacters(in: .whitespacesAndNewlines)
                 if text.isEmpty { empty += 1 }
@@ -82,19 +84,20 @@ public struct CallFile: Identifiable, Equatable, Sendable {
             }
             // A scan often has a page number or a stamp as text.
             guard length >= 20 || empty == 0 && length > 0 else { throw .scanned }
+            (content, pages) = (.blocks(blocks), document.pageCount)
         case .rich(let kind):
             // The type is named, never guessed: HTML, for one, could load things from the web.
             guard let text = try? NSAttributedString(data: data, options: [.documentType: kind], documentAttributes: nil) else { throw .unreadable }
             guard text.length <= Self.maximumCharacters else { throw .tooBig }
-            blocks = Self.blocks(text)
+            (content, pages) = (.blocks(Self.blocks(text)), nil)
         #endif
         case .plain:
             guard let text = Self.decode(data) else { throw .unreadable }
             guard text.count <= Self.maximumCharacters else { throw .tooBig }
-            blocks = Self.blocks(text, isMarkdown: ["md", "markdown"].contains(url.pathExtension.lowercased()))
+            (content, pages) = (.plain(text, isMarkdown: ["md", "markdown"].contains(url.pathExtension.lowercased())), nil)
         }
 
-        try self.init(id: id, name: link.lastPathComponent, blocks: blocks, pages: pages, pagesWithoutText: empty)
+        try self.init(id: id, name: link.lastPathComponent, content: content, pages: pages, pagesWithoutText: empty)
     }
 
     #if os(Android)
@@ -103,18 +106,21 @@ public struct CallFile: Identifiable, Equatable, Sendable {
         let length = pages.reduce(0) { $0 + $1.count }
         guard length <= Self.maximumCharacters else { throw .tooBig }
         guard isPaged else {
-            try self.init(id: UUID(), name: name, blocks: Self.blocks(pages.joined(separator: "\n"), isMarkdown: isMarkdown), pages: nil, pagesWithoutText: 0)
+            try self.init(id: UUID(), name: name, content: .plain(pages.joined(separator: "\n"), isMarkdown: isMarkdown), pages: nil, pagesWithoutText: 0)
             return
         }
         let texts = pages.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }, empty = texts.count(where: \.isEmpty)
         // A scan often has a page number or a stamp as text.
         guard length >= 20 || empty == 0 && length > 0 else { throw .scanned }
-        try self.init(id: UUID(), name: name, blocks: texts.enumerated().map { Block(page: $0 + 1, text: $1) }, pages: pages.count, pagesWithoutText: empty)
+        try self.init(id: UUID(), name: name, content: .blocks(texts.enumerated().map { Block(page: $0 + 1, text: $1) }), pages: pages.count, pagesWithoutText: empty)
     }
     #endif
 
-    private init(id: UUID, name link: String, blocks: [Block], pages: Int?, pagesWithoutText empty: Int) throws(Failure) {
-        let parts = blocks.flatMap(Self.split)
+    /// For tests: a file with only this in it.
+    init(name: String, text: String) throws(Failure) { try self.init(id: UUID(), name: name, content: .plain(text, isMarkdown: false), pages: nil, pagesWithoutText: 0) }
+
+    private init(id: UUID, name link: String, content: Text, pages: Int?, pagesWithoutText empty: Int) throws(Failure) {
+        let parts = Self.parts(content)
         guard !parts.isEmpty else { throw .noText }
         self.id = id
         // It is shown, sent and saved, so it stays one short line.
@@ -122,7 +128,7 @@ public struct CallFile: Identifiable, Equatable, Sendable {
         self.pages = pages
         pagesWithoutText = empty
         self.parts = parts
-        index = FileIndex(parts.map { [$0.heading, $0.text].compactMap { $0 }.joined(separator: " ") })
+        index = FileIndex { parts.map { [$0.heading, $0.text].compactMap { $0 }.joined(separator: " ") } }
         #if os(macOS)
         let recognizer = NLLanguageRecognizer()
         recognizer.processString(String(parts.prefix(8).map(\.text).joined(separator: "\n").prefix(4_000)))
@@ -194,28 +200,12 @@ public struct CallFile: Identifiable, Equatable, Sendable {
 
     // MARK: Parts
 
-    private struct Block { var page: Int? = nil, heading: String? = nil, line: Int? = nil, text: String }
-
-    private static func blocks(_ text: String, isMarkdown: Bool) -> [Block] {
-        var blocks: [Block] = [], heading: String?, lines: [Substring] = [], length = 0, start = 1, isCode = false
-        func close() {
-            blocks.append(Block(heading: heading, line: heading == nil ? start : nil, text: lines.joined(separator: "\n")))
-            (lines, length) = ([], 0)
-        }
-        for (number, line) in text.replacingOccurrences(of: "\r\n", with: "\n").split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
-            if isMarkdown, line.hasPrefix("```") { isCode.toggle() }
-            let title = isMarkdown && !isCode ? line.firstMatch(of: /^#{1,6}\s+(.+?)\s*#*$/)?.1 : nil
-            // Without headings, the line number is all that says where something is, so it has to be close.
-            let isEnough = heading == nil && (lines.count >= 40 || length > 900 || length > 600 && line.allSatisfy(\.isWhitespace))
-            if title != nil || isEnough {
-                close()
-                start = number + 1
-            }
-            if let title { heading = String(title.prefix(100)) } else { lines.append(line); length += line.count }
-        }
-        close()
-        return blocks
+    struct Block {
+        var page: Int?, heading: String?, line: Int?
+        var text: String
     }
+    /// What was read of a file: one text, or pieces that could be told apart.
+    enum Text { case plain(String, isMarkdown: Bool), blocks([Block]) }
 
     #if os(macOS)
     /// A short line that is bold, or bigger than most of the text, is a heading.
@@ -241,23 +231,36 @@ public struct CallFile: Identifiable, Equatable, Sendable {
     }
     #endif
 
-    /// At most this long, cut between paragraphs, lines or words.
-    static let partLength = 1_200
-
-    private static func split(_ block: Block) -> [Part] {
-        var rest = Substring(block.text.trimmingCharacters(in: .whitespacesAndNewlines)), parts: [Part] = []
-        while !rest.isEmpty {
-            var end = rest.index(rest.startIndex, offsetBy: partLength, limitedBy: rest.endIndex) ?? rest.endIndex
-            if end < rest.endIndex {
-                let half = rest.index(rest.startIndex, offsetBy: partLength / 2), later = rest[half..<end]
-                end = ["\n\n", "\n", ". ", " "].lazy.compactMap { later.range(of: $0, options: .backwards)?.upperBound }.first ?? end
-            }
-            let text = rest[..<end].trimmingCharacters(in: .whitespacesAndNewlines)
-            if !text.isEmpty { parts.append(Part(page: block.page, heading: block.heading, line: block.line, text: text)) }
-            rest = rest[end...]
+    /// In pieces of at most 1,200 characters, cut between paragraphs, lines or words. A line or a heading says where in a text each is.
+    static func parts(_ text: Text) -> [Part] {
+        let length = switch text {
+        case .plain(let text, _): text.utf8.count
+        case .blocks(let blocks): blocks.reduce(0) { $0 + $1.text.utf8.count + 64 }
         }
-        return parts
+        return CoreFunction.fileParts.ask(room: length + length / 4 + 1024) {
+            switch text {
+            case .plain(let text, let isMarkdown):
+                $0.put(count: 0)
+                $0.put(text)
+                $0.put(isMarkdown)
+            case .blocks(let blocks):
+                $0.put(count: 1)
+                $0.put(blocks) {
+                    $0.put($1.page)
+                    $0.put($1.heading)
+                    $0.put($1.line)
+                    $0.put($1.text)
+                }
+            }
+        } read: {
+            try $0.list {
+                Part(page: try $0.optional { try $0.number() }, heading: try $0.optional { try $0.text() }, line: try $0.optional { try $0.number() }, text: try $0.text(), length: try $0.count())
+            }
+        } orSwift: { partsInSwift(text) }
     }
+
+    /// The name without its ending.
+    var stem: String { (name as NSString).deletingPathExtension }
 
     /// Where a part is, for the user: the file, and the page, heading or line.
     func source(of part: Int) -> String {

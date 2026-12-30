@@ -1,0 +1,535 @@
+namespace baruch_core.files
+
+// The files the user gave for a call: their parts, and which of those go with a request. The host reads the files.
+
+// MARK: Parts
+
+/// A piece of a file with where it is.
+@derive(bind.Pack)
+pub struct Block {
+    pub page: Option<i64>
+    pub heading: Option<str>
+    pub line: Option<i64>
+    pub text: str
+}
+
+/// A piece short enough to send with others, and how many characters it has.
+@derive(bind.Pack)
+pub struct Part {
+    pub page: Option<i64>
+    pub heading: Option<str>
+    pub line: Option<i64>
+    pub text: str
+    pub length: u64
+}
+
+/// What was read of a file: one text, or pieces that the host could tell apart.
+@derive(bind.Pack)
+pub enum Source {
+    Text { text: str, is_markdown: bool }
+    Blocks(Vec<Block>)
+}
+
+pub fn parts(s: Source) -> Vec<Part> {
+    let result: Vec<Part> = []
+    match s {
+        .Text { text, is_markdown } => { for block in blocks(text, is_markdown) { split(block, mut result) } },
+        .Blocks(all) => { for block in all { split(block, mut result) } },
+    }
+    result
+}
+
+priv fn blocks(text: [u8], is_markdown: bool) -> Vec<Block> {
+    let result: Vec<Block> = []
+    let plain = with_plain_ends(text)
+    let heading: Option<str> = .None
+    // The lines that are in no block yet: how many, their characters, and which one was the first.
+    let lines: Vec<u8> = []
+    let count = 0u64
+    let length = 0u64
+    let start = 1i64
+    let is_code = false
+    let number = 0i64
+    let at = 0u64
+    while at <= plain.len() {
+        let end = line_end(plain, at)
+        let line = plain[at..end]
+        if is_markdown && baruch_core.text.has_prefix(line, "```") { is_code = !is_code }
+        let title: Option<(u64, u64)> = if is_markdown && !is_code { title_in(line) } else { Option.None }
+        let is_title = title is .Some(_)
+        // Without headings, the line number is all that says where something is, so it has to be close.
+        let is_enough = heading is .None && (count >= 40 || length > 900 || (length > 600 && baruch_core.text.pieces(line, .White).len() == 0))
+        if is_title || is_enough {
+            result.push(block(heading, start, lines))
+            lines.clear()
+            count = 0
+            length = 0
+            start = number + 1
+        }
+        if title is .Some((from, to)) {
+            let name = line[from..to]
+            heading = .Some(baruch_core.text.text_of(name[..baruch_core.text.end_of(name, 100)]))
+        } else {
+            if count > 0 { lines.push('\n') }
+            lines.push_bytes(line)
+            count += 1
+            length += baruch_core.text.count(line)
+        }
+        number += 1
+        at = end + 1
+    }
+    result.push(block(heading, start, lines))
+    result
+}
+
+priv fn block(heading: Option<str>, start: i64, lines: [u8]) -> Block {
+    Block { page: .None, heading: heading.clone(), line: if heading is .None { Option.Some(start) } else { Option.None }, text: baruch_core.text.text_of(lines) }
+}
+
+priv fn with_plain_ends(text: [u8]) -> Vec<u8> {
+    let result: Vec<u8> = Vec.with_capacity(text.len())
+    for i in 0..text.len() { if text[i] != '\r' || i + 1 == text.len() || text[i + 1] != '\n' { result.push(text[i]) } }
+    result
+}
+
+/// Where the line ends. A new line after a \r that is left is one character with it, and ends none.
+priv fn line_end(text: [u8], from: u64) -> u64 {
+    let at = from
+    while at < text.len() && (text[at] != '\n' || (at > 0 && text[at - 1] == '\r')) { at += 1 }
+    at
+}
+
+/// The title in a Markdown heading: `^#{1,6}\s+(.+?)\s*#*$`.
+priv fn title_in(line: [u8]) -> Option<(u64, u64)> {
+    let marks = 0u64
+    while marks < line.len() && is_mark(line, marks) { marks += 1 }
+    if marks == 0 || marks > 6 { return .None }
+    let start = marks
+    // The last white space that may be a title itself, when there is nothing else.
+    let blank: Option<(u64, u64)> = .None
+    while start < line.len() {
+        let c = baruch_core.text.first_of(line, start)
+        if !baruch_core.text.is_white(c) { break }
+        let end = baruch_core.text.character_end(line, start)
+        if start > marks && !baruch_core.text.is_newline(c) { blank = .Some((start, end)) }
+        start = end
+    }
+    if start == marks { return .None }
+    if start == line.len() { return blank }
+    let end = line.len()
+    while end > start && line[end - 1] == '#' { end -= 1 }
+    while end > start {
+        let before = baruch_core.text.character_before(line, end)
+        if !baruch_core.text.is_white(baruch_core.text.first_of(line, before)) { break }
+        end = before
+    }
+    if end == start { end = baruch_core.text.character_end(line, start) }
+    let at = start
+    while at < end {
+        if baruch_core.text.is_newline(baruch_core.text.first_of(line, at)) { return .None }
+        at = baruch_core.text.character_end(line, at)
+    }
+    .Some((start, end))
+}
+
+priv fn is_mark(line: [u8], at: u64) -> bool { line[at] == '#' && baruch_core.text.character_end(line, at) == at + 1 }
+
+/// At most this long, cut between paragraphs, lines or words.
+priv const PART_LENGTH: u64 = 1200
+
+priv fn split(b: Block, mut out: Vec<Part>) {
+    let text = baruch_core.text.trimmed(b.text)
+    let start = 0u64
+    while start < text.len() {
+        let end = start + baruch_core.text.end_of(text[start..], PART_LENGTH)
+        if end < text.len() { end = cut(text, start + baruch_core.text.end_of(text[start..], PART_LENGTH / 2), end) }
+        let part = baruch_core.text.trimmed(text[start..end])
+        if part.len() > 0 {
+            out.push(Part { page: b.page, heading: b.heading.clone(), line: b.line, text: baruch_core.text.text_of(part), length: baruch_core.text.count(part) })
+        }
+        start = end
+    }
+}
+
+/// The best place to cut between two others: after the last empty line there, or else line, sentence or word.
+priv fn cut(text: [u8], from: u64, end: u64) -> u64 {
+    let best: [u64; 4] = [0, 0, 0, 0]
+    let before = 0u8
+    let at = from
+    while at < end {
+        let next = baruch_core.text.character_end(text, at)
+        let c: u8 = if next == at + 1 { text[at] } else { 0 }
+        if c == '\n' {
+            if before == '\n' { best[0] = next }
+            best[1] = next
+        } else if c == ' ' {
+            if before == '.' { best[2] = next }
+            best[3] = next
+        }
+        before = c
+        at = next
+    }
+    for place in best { if place > 0 { return place } }
+    end
+}
+
+// MARK: Words
+
+pub fn words(text: [u8]) -> Vec<str> {
+    let result: Vec<str> = []
+    let word: Vec<u8> = []
+    let small = baruch_core.text.lower(text)
+    let at = 0u64
+    while at < small.len() {
+        let (c, size) = baruch_core.text.decode(small, at)
+        // Vowel points, which some files have and speech recognition never writes; and marks inside a word. U+05BE is the Hebrew hyphen.
+        let is_unseen = (c >= 0x591 && c <= 0x5c7 && c != 0x5be) || c == '\'' || c == '"' || c == 0x2019 || c == 0x5f3 || c == 0x5f4
+        if is_unseen {
+        } else if c != 0x5be && baruch_core.text.is_word(c) {
+            word.push_bytes(small[at..at + size])
+        } else if word.len() > 0 {
+            result.push(baruch_core.text.text_of(word))
+            word.clear()
+        }
+        at += size
+    }
+    if word.len() > 0 { result.push(baruch_core.text.text_of(word)) }
+    result
+}
+
+/// Those of a request that are worth looking for.
+pub fn search_words(text: str) -> Vec<str> { [w.clone() for w in words(text) if baruch_core.text.count(w) > 1 || has_number(w)] }
+
+priv fn has_number(word: [u8]) -> bool {
+    let at = 0u64
+    while at < word.len() {
+        if baruch_core.text.is_number(baruch_core.text.first_of(word, at)) { return true }
+        at = baruch_core.text.character_end(word, at)
+    }
+    false
+}
+
+priv const HEBREW_ENDINGS: [str; 3] = ["ים", "ות", "ה"]
+priv const FINAL_LETTERS: [(str, str); 5] = [("ם", "מ"), ("ן", "נ"), ("ץ", "צ"), ("ף", "פ"), ("ך", "כ")]
+priv const ENDINGS: [str; 11] = ["ments", "ment", "ings", "ing", "ied", "ies", "ed", "es", "s", "e", "y"]
+
+/// The word without its ending, and for Hebrew also without the letters for "and", "the", "in", "to" and such in front.
+pub fn forms(word: [u8]) -> Vec<str> {
+    if word.len() == 0 { return [] }
+    let first = baruch_core.text.first_of(word, 0)
+    let count = baruch_core.text.count(word)
+    if first >= 0x5d0 && first <= 0x5ea {
+        let result: Vec<str> = [hebrew_base(word, count)]
+        let start = 0u64
+        for _ in 0..3 {
+            let end = baruch_core.text.character_end(word, start)
+            if count <= 3 || !is_prefix(word[start..end]) { break }
+            start = end
+            count -= 1
+            let base = hebrew_base(word[start..], count)
+            if !baruch_core.text.any_same(result, base) { result.push(base) }
+        }
+        return result
+    }
+    for ending in ENDINGS {
+        let length = baruch_core.text.count(ending)
+        if count < length + 4 { continue }
+        let .Some(rest) = without_end(word, ending) else { continue }
+        if count - length > 4 && without_end(rest, "e") is .Some(shorter) { return [baruch_core.text.text_of(shorter)] }
+        return [baruch_core.text.text_of(rest)]
+    }
+    [baruch_core.text.text_of(word)]
+}
+
+priv fn is_prefix(character: [u8]) -> bool {
+    for letter in ["ו", "ה", "ב", "ל", "מ", "ש", "כ"] { if baruch_core.text.same(character, letter) { return true } }
+    false
+}
+
+priv fn hebrew_base(word: [u8], count: u64) -> str {
+    for ending in HEBREW_ENDINGS {
+        if count >= baruch_core.text.count(ending) + 3 && without_end(word, ending) is .Some(rest) { return baruch_core.text.text_of(rest) }
+    }
+    for (last, plain) in FINAL_LETTERS {
+        if without_end(word, last) is .Some(rest) {
+            let result = rest.to_vec()
+            result.push_bytes(plain)
+            return baruch_core.text.text_of(result)
+        }
+    }
+    baruch_core.text.text_of(word)
+}
+
+/// The word without these last characters, if it has them.
+priv fn without_end(word: [u8], ending: [u8]) -> Option<[u8]> {
+    let start = word.len()
+    for _ in 0..baruch_core.text.count(ending) {
+        if start == 0 { return .None }
+        start = baruch_core.text.character_before(word, start)
+    }
+    if baruch_core.text.same(word[start..], ending) { .Some(word[..start]) } else { .None }
+}
+
+/// Long enough to seem telling, and never so.
+priv const COMMON: str = """
+    about after again also another because been before being between both call check could does doing done down each even every find
+    first from going good have here into just know last like little look made make many maybe mean more most much need next okay only
+    other over people please point really right said same say should some something still such sure take talk tell than thank thanks
+    that their them then there these they thing things think this those time today tomorrow very want week well were what when where
+    which while will with work would yeah year your yesterday אבל אולי אותו אותה אחרי איזה איך אמר אנחנו אפשר בבקשה בסדר בעצם גם הזה
+    הזאת היה היום היתה הייתה הרבה הם זאת טוב יותר יודע יודעת יכול כדי כאן כמה כמו כרגע לפני לנו לעשות למה מאוד מה מחר מישהו מתי משהו
+    נראה עוד עכשיו עם על צריך צריכים רגע רוצה רק שלהם שלו שלי שלך שלנו תודה אתם אתמול כל
+    """
+
+// MARK: Where the words are
+
+/// Which words are in which part, to find the parts that matter without asking anyone.
+pub struct Index {
+    /// The number of its places for each form of a word.
+    known: Map<str, u64>
+    places: Vec<Vec<Place>>
+    common: Map<str, bool>
+    count: u64
+}
+
+@derive(Copy, bind.Pack)
+priv struct Place {
+    part: u32
+    times: u32
+}
+
+/// How well a part matches.
+@derive(Copy, bind.Pack)
+pub struct Score {
+    pub part: u64
+    pub score: f64
+}
+
+/// Equal for words that are equal to Swift.
+priv fn key(word: [u8]) -> str {
+    if baruch_core.text.is_ascii(word) { return baruch_core.text.text_of(word) }
+    let result = ""
+    for c in baruch_core.text.split_up(word) { result.push_char(std.text.Char(c)) }
+    result
+}
+
+pub fn Index.of(texts: Vec<str>) -> Index {
+    let common: Map<str, bool> = Map.new()
+    for word in words(COMMON) { common.insert(key(word), true) }
+    let known: Map<str, u64> = Map.new()
+    let places: Vec<Vec<Place>> = []
+    // Each word's forms are worked out once, and are numbers from then on.
+    let numbers: Map<str, Vec<u64>> = Map.new()
+    for part in 0..texts.len() {
+        for word in words(texts[part]) {
+            if !numbers.contains_str(word) {
+                let of_word: Vec<u64> = []
+                for form in forms(word) {
+                    let number = known.get_cloned(key(form)) ?? places.len()
+                    if number == places.len() {
+                        places.push([])
+                        known.insert(key(form), number)
+                    }
+                    of_word.push(number)
+                }
+                numbers.insert(word.clone(), of_word)
+            }
+            if numbers.get_view_str(word) is .Some(of_word) { for number in of_word { add(mut places[number], part.to_u32()) } }
+        }
+    }
+    Index { known, places, common, count: texts.len() }
+}
+
+priv fn add(mut places: Vec<Place>, part: u32) {
+    let n = places.len()
+    if n > 0 && places[n - 1].part == part { places[n - 1].times += 1 } else { places.push(Place { part, times: 1 }) }
+}
+
+/// Where a word is: as it is, or else without what Hebrew puts in front.
+priv fn Index.parts(x: Index, word: [u8]) -> Vec<Place> {
+    for form in forms(word) { if x.known.get_cloned(key(form)) is .Some(number) { return x.places[number].clone() } }
+    []
+}
+
+priv fn each_once(words: Vec<str>) -> Vec<str> {
+    let seen: Map<str, bool> = Map.new()
+    let result: Vec<str> = []
+    for word in words {
+        let k = key(word)
+        if seen.contains_str(k) { continue }
+        seen.insert(k, true)
+        result.push(word.clone())
+    }
+    result
+}
+
+/// How much each part has of the words, rare ones counting most (BM25, without the length: the parts are alike). In the order of the parts,
+/// and only those that have any.
+pub fn Index.scores(x: Index, words: Vec<str>) -> Vec<Score> {
+    let scores: Vec<f64> = [0.0 for _ in 0..x.count]
+    let is_in: Vec<bool> = [false for _ in 0..x.count]
+    for word in each_once(words) {
+        let found = x.parts(word)
+        let n = found.len().to_f64()
+        let weight = std.f64.ln(1.0 + (x.count.to_f64() - n + 0.5) / (n + 0.5))
+        for place in found {
+            let times = place.times.to_f64()
+            scores[place.part.to_u64()] += weight * times * 2.2 / (times + 1.2)
+            is_in[place.part.to_u64()] = true
+        }
+    }
+    [Score { part: i, score: scores[i] } for i in 0..x.count if is_in[i]]
+}
+
+/// Whether the word says something about this file: it is in it, but not all over it.
+pub fn Index.is_telling(x: Index, word: str) -> bool {
+    if (baruch_core.text.count(word) <= 3 && !has_number(word)) || x.common.contains_str(key(word)) { return false }
+    let found = x.parts(word).len()
+    found > 0 && (x.count < 6 || found * 4 <= x.count)
+}
+
+/// The most telling words that one part has together.
+pub fn Index.together(x: Index, words: Vec<str>) -> u64 {
+    let counts: Vec<u64> = [0u64 for _ in 0..x.count]
+    let most = 0u64
+    for word in each_once(words) {
+        if !x.is_telling(word) { continue }
+        for place in x.parts(word) {
+            let i = place.part.to_u64()
+            counts[i] += 1
+            if counts[i] > most { most = counts[i] }
+        }
+    }
+    most
+}
+
+@derive(bind.Pack)
+pub struct Touch {
+    /// The name of the file without its ending.
+    pub name: str
+    pub line: str
+}
+
+/// Whether a line touches on the file: it names it, or has several telling words that one part of it has too.
+pub fn Index.is_touched(x: Index, t: Touch) -> bool {
+    let said = words(t.line)
+    let named: Map<str, bool> = Map.new()
+    for word in words(t.name) {
+        if baruch_core.text.count(word) <= 3 || is_number(word) || x.common.contains_str(key(word)) { continue }
+        for form in forms(word) { named.insert(key(form), true) }
+    }
+    if !named.is_empty() { for word in said { for form in forms(word) { if named.contains_str(key(form)) { return true } } } }
+    x.together(said) >= 3
+}
+
+priv fn is_number(word: [u8]) -> bool {
+    let at = 0u64
+    while at < word.len() {
+        if !baruch_core.text.is_number(baruch_core.text.first_of(word, at)) { return false }
+        at = baruch_core.text.character_end(word, at)
+    }
+    true
+}
+
+@derive(bind.Pack)
+pub struct About {
+    pub name: str
+    pub pages: Option<i64>
+    pub language: Option<str>
+    /// What was said, oldest first.
+    pub talk: Vec<str>
+}
+
+/// A line for the choice of where to look: the name, and which words of the talk itself are in the file. Nothing else from inside it, because
+/// whatever that choice sees could end up in a web search.
+pub fn Index.overview(x: Index, a: About) -> str {
+    let said: Vec<str> = []
+    for i in 0..a.talk.len() { for word in words(a.talk[a.talk.len() - 1 - i]) { said.push(word.clone()) } }
+    let known: Vec<str> = []
+    for word in each_once(said) {
+        if known.len() == 10 { break }
+        if x.is_telling(word) { known.push(word.clone()) }
+    }
+    let facts: Vec<str> = []
+    if a.pages is .Some(n) { facts.push("$n pages") }
+    if a.language is .Some(l) { facts.push("in $l") }
+    let line = "- ${a.name}"
+    if facts.len() > 0 { line = "$line (${std.text.join(facts, ", ")})" }
+    if known.len() > 0 { line = "$line; words of the talk that are in it: ${std.text.join(known, ", ")}" }
+    line
+}
+
+// MARK: What goes with a request
+
+@derive(bind.Pack)
+pub struct Wanted {
+    /// The length of each part of each file.
+    pub lengths: Vec<Vec<u64>>
+    /// How well they match the words, by file.
+    pub scores: Vec<Vec<Score>>
+    pub length: i64
+    /// Whether to go on with the start of each file, where it says what it is.
+    pub fills: bool
+}
+
+@derive(Copy, Eq, bind.Pack)
+pub struct Chosen {
+    pub file: u64
+    pub part: u64
+}
+
+priv struct Choice {
+    lengths: Vec<Vec<u64>>
+    chosen: Vec<Chosen>
+    left: i64
+}
+
+/// With what goes around it.
+priv fn size(length: u64) -> i64 { length.to_i64() + 80 }
+
+priv fn Choice.add(mut c: Choice, file: u64, part: u64) {
+    if part >= c.lengths[file].len() { return }
+    let size = size(c.lengths[file][part])
+    if size > c.left { return }
+    for old in c.chosen { if old.file == file && old.part == part { return } }
+    c.chosen.push(Chosen { file, part })
+    c.left -= size
+}
+
+@derive(Copy)
+priv struct Ranked {
+    file: u64
+    part: u64
+    score: f64
+}
+
+/// Everything if it fits. Otherwise the parts that match best, and what still fits of the start. In the order they are in the files.
+pub fn choose(w: Wanted) -> Vec<Chosen> {
+    let total = 0i64
+    for file in w.lengths { for length in file { total += size(length) } }
+    let c = Choice { lengths: w.lengths.clone(), chosen: [], left: w.length }
+    if total <= w.length {
+        for file in 0..w.lengths.len() { for part in 0..w.lengths[file].len() { c.chosen.push(Chosen { file, part }) } }
+        return c.chosen.clone()
+    }
+    let ranked: Vec<Ranked> = []
+    for file in 0..w.scores.len() { for s in w.scores[file] { ranked.push(Ranked { file, part: s.part, score: s.score }) } }
+    ranked.sort_by { (a: Ranked, b: Ranked) -> Ordering =>
+        if a.score > b.score { .Less } else if a.score < b.score { .Greater } else if a.file != b.file { a.file.cmp(b.file) } else { a.part.cmp(b.part) }
+    }
+    // Beside an answer nobody asked for the file, and there a weak match is worse than none.
+    let best = if ranked.len() > 0 { ranked[0].score * 0.4 } else { 0.0 }
+    let least = if w.fills { 0.0 } else if best > 2.0 { best } else { 2.0 }
+    for rank in 0..ranked.len() {
+        if rank == 40 { break }
+        let found = ranked[rank]
+        if found.score <= least { continue }
+        c.add(found.file, found.part)
+        // What is asked for often starts in one part and goes on in the next.
+        if rank < 3 { c.add(found.file, found.part + 1) }
+        if rank < 3 && w.fills && found.part > 0 { c.add(found.file, found.part - 1) }
+    }
+    if w.fills { for part in 0u64..3 { for file in 0..w.lengths.len() { c.add(file, part) } } }
+    c.chosen.sort_by { (a: Chosen, b: Chosen) -> Ordering => if a.file != b.file { a.file.cmp(b.file) } else { a.part.cmp(b.part) } }
+    c.chosen.clone()
+}

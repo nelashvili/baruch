@@ -45,3 +45,4 @@ let raised = scalars.filter { $0.properties.uppercaseMapping.unicodeScalars.coun
     return [scalar.value] + capitals + Array(repeating: 0, count: 3 - capitals.count)
 }
 table("RAISED", "Scalars whose capital is several, each with those, filled up to three with zeros.", raised)
+table("EXTENDS", "Ranges of the marks that belong to the character before them, whatever it is.", ranges { $0.properties.isGraphemeExtend })

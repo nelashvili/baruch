@@ -1,0 +1,185 @@
+namespace baruch_core.text
+
+// Finding words in a text where neither case nor accents count, the way Foundation does (`range(of:options:)`, _StringCompareOptionsIterable).
+
+/// The words to find, ready for many texts.
+pub struct Query {
+    words: Vec<u8>
+    /// Each character with where it is and what is left of it.
+    characters: Vec<Plain>
+}
+
+priv struct Plain {
+    start: u64
+    end: u64
+    plain: Vec<u8>
+}
+
+pub fn Query.of(words: [u8]) -> Query {
+    let characters: Vec<Plain> = []
+    let at = 0u64
+    while at < words.len() {
+        let end = character_end(words, at)
+        characters.push(Plain { start: at, end, plain: plain(words[at..end]) })
+        at = end
+    }
+    Query { words: words.to_vec(), characters }
+}
+
+/// Where it is first. An empty query is nowhere.
+pub fn Query.place(q: Query, text: [u8]) -> Option<(u64, u64)> {
+    if q.characters.len() == 0 { return .None }
+    let first = q.characters[0].plain
+    let at = 0u64
+    while at < text.len() {
+        let end = character_end(text, at)
+        // Nearly always decided here: ASCII and plain Hebrew letters are what is left of themselves.
+        let is_ascii = end == at + 1 && text[at] < 128
+        let is_hebrew = end == at + 2 && text[at] == 0xd7 && text[at + 1] >= 0x90 && text[at + 1] <= 0xaa
+        let is_other = first.len() > 0 && if is_ascii {
+            first[0] < 128 && small(text[at]) != first[0]
+        } else {
+            is_hebrew && (first[0] != 0xd7 || (first.len() > 1 && first[1] != text[at + 1]))
+        }
+        if !is_other && q.end_at(text, at) is .Some(found) { return .Some((at, found)) }
+        at = end
+    }
+    .None
+}
+
+priv fn small(b: u8) -> u8 { if b >= 'A' && b <= 'Z' { b + 32 } else { b } }
+
+/// One of the two texts while they are compared: at a character of its own, or in what is left of one.
+priv struct Reader {
+    at: u64
+    left: Vec<u8>
+    left_at: u64
+    is_in_left: bool
+}
+
+priv fn Reader.open(mut r: Reader, move left: Vec<u8>) {
+    r.left = left
+    r.left_at = 0
+    r.is_in_left = true
+}
+
+/// Takes the next character of what is left.
+priv fn Reader.take(mut r: Reader) -> Vec<u8> {
+    let end = character_end(r.left, r.left_at)
+    let character = r.left[r.left_at..end].to_vec()
+    r.left_at = end
+    character
+}
+
+priv fn Reader.is_done(r: Reader) -> bool { r.left_at >= r.left.len() }
+
+/// Where the query ends if it starts at `from`.
+priv fn Query.end_at(q: Query, text: [u8], from: u64) -> Option<u64> {
+    let a = Reader { at: from, left: [], left_at: 0, is_in_left: false }
+    let b = Reader { at: 0, left: [], left_at: 0, is_in_left: false }
+    while b.at < q.characters.len() {
+        if !a.is_in_left && a.at == text.len() { break }
+        let wanted = q.characters[b.at]
+        let one = if a.is_in_left { a.take() } else { text[a.at..character_end(text, a.at)].to_vec() }
+        let other = if b.is_in_left { b.take() } else { q.words[wanted.start..wanted.end].to_vec() }
+        if !same(one, other) {
+            if !a.is_in_left {
+                let left = plain(one)
+                if left.len() > 0 {
+                    a.open(move left)
+                    one = a.take()
+                }
+            }
+            if !a.is_in_left && b.is_in_left { break }
+            if !b.is_in_left && (!a.is_in_left || !same(one, other)) && wanted.plain.len() > 0 {
+                b.open(wanted.plain.clone())
+                other = b.take()
+            }
+            if !same(one, other) { break }
+        }
+        if a.is_in_left && b.is_in_left {
+            let is_other = false
+            while !a.is_done() && !b.is_done() {
+                if !same(a.take(), b.take()) {
+                    is_other = true
+                    break
+                }
+            }
+            if is_other { break }
+        }
+        if a.is_in_left && a.is_done() { a.is_in_left = false }
+        if b.is_in_left && b.is_done() { b.is_in_left = false }
+        if !a.is_in_left { a.at = character_end(text, a.at) }
+        if !b.is_in_left { b.at += 1 }
+    }
+    if b.at < q.characters.len() { return .None }
+    let end = a.at
+    if a.is_in_left {
+        // Only a part of what is left was asked for.
+        while !a.is_done() {
+            let next = a.take()
+            if !is_marks(next) { return .None }
+        }
+        end = character_end(text, end)
+    }
+    while end < text.len() {
+        let next = character_end(text, end)
+        if !is_marks(text[end..next]) { break }
+        end = next
+    }
+    .Some(end)
+}
+
+/// Also the color of a hand.
+priv fn extends(c: u32) -> bool { c >= 128 && (in_ranges(EXTENDS, c) || (c >= 0x1f3fb && c <= 0x1f3ff)) }
+
+priv fn is_marks(character: [u8]) -> bool {
+    let at = 0u64
+    while at < character.len() {
+        let (c, size) = decode(character, at)
+        if !extends(c) { return false }
+        at += size
+    }
+    true
+}
+
+/// Whether an accent or another mark is there, which belongs to what is before it.
+pub fn has_mark_at(text: [u8], at: u64) -> bool {
+    if at >= text.len() || text[at] < 128 { return false }
+    let (c, _) = decode(text, at)
+    c != 0x200c && in_ranges(EXTENDS, c)
+}
+
+/// What is left of a character without case and accents. Accents that are part of a letter stay outside Latin, Greek and Cyrillic.
+priv fn plain(character: [u8]) -> Vec<u8> {
+    let result: Vec<u8> = []
+    if is_ascii(character) {
+        for b in character { result.push(small(b)) }
+        return result
+    }
+    let at = 0u64
+    while at < character.len() {
+        let (c, size) = decode(character, at)
+        at += size
+        if extends(c) { continue }
+        let parts: Vec<u32> = []
+        push_split(mut parts, c)
+        let base = if parts[0] < 0x510 { parts[0] } else { c }
+        if base == 0xdf || base == 0x1e9e {
+            result.push_bytes("ss")
+        } else if base == 0x149 {
+            result.push_bytes("ʼn")
+        } else if base == 0x587 {
+            result.push_bytes("եւ")
+        } else if base == 0x1e9a {
+            result.push_bytes("aʾ")
+        } else if base >= 0xfb00 && base <= 0xfb17 && fold_place(base) is .Some(i) {
+            let to = FOLDS[i * 2 + 1]
+            let from = (to >> 3 & 0xfffffff).to_u64()
+            for k in from..from + (to & 7).to_u64() { push_scalar(mut result, FOLDED[k]) }
+        } else {
+            push_scalar(mut result, std.text.fold_char(std.text.Char(base)))
+        }
+    }
+    result
+}

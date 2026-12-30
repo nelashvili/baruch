@@ -9,6 +9,8 @@ RECORD_FIXTURES=1 swift test --filter Recorded     # writes the files again, the
 
 What is ported is checked three times: in Blood, in Swift, and with a core that fails, when Swift has to give the same.
 
+`THOROUGH=1 swift test --filter BothLanguages` compares the two languages on many thousands of random texts, and a plain `swift test` on a few.
+
 Write them again only when the behavior was meant to change, and read the difference. To add a case, add it to the list in its test.
 
 ## The files
@@ -48,6 +50,7 @@ The two older files have an object with its own fields on each line, with `null`
 - **What the Mac does and the port would get as input:** the language of a file (`language` in the cases), the text of a PDF or Word file, other encodings than UTF-8, a file's permissions.
 - Texts that say when a limit ends, which are told from now, such as "It resets in 2 hours".
 - Numbers that no reply has, such as `1e+0000000001`, which Foundation refuses in JSON and the port reads.
+- A search that ends in ß or a ligature. Foundation takes the ß for any s and the ﬁ for any f, and the port wants all of it: "ß" finds "Straße" and "STRASSE", and not "Stadt".
 - What came out differently from one run to the next: see "Order".
 
 ## Traps

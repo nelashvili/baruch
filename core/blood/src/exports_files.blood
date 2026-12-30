@@ -1,0 +1,74 @@
+namespace baruch_core.c
+
+// The files of a call: see bridge.blood. What finds the words in a file is kept, and the others have its handle.
+
+@export("baruch_file_parts")
+pub fn file_parts(input: [u8], mut out: [u8]) -> i64 {
+    baruch_core.bridge.call(input, mut out) { (s: baruch_core.files.Source) -> Vec<baruch_core.files.Part> => baruch_core.files.parts(s) }
+}
+
+@export("baruch_file_words")
+pub fn file_words(input: [u8], mut out: [u8]) -> i64 {
+    baruch_core.bridge.call(input, mut out) { (text: str) -> Vec<str> => baruch_core.files.words(text) }
+}
+
+@export("baruch_file_search_words")
+pub fn file_search_words(input: [u8], mut out: [u8]) -> i64 {
+    baruch_core.bridge.call(input, mut out) { (text: str) -> Vec<str> => baruch_core.files.search_words(text) }
+}
+
+@export("baruch_file_forms")
+pub fn file_forms(input: [u8], mut out: [u8]) -> i64 {
+    baruch_core.bridge.call(input, mut out) { (word: str) -> Vec<str> => baruch_core.files.forms(word) }
+}
+
+@export("baruch_file_choose")
+pub fn file_choose(input: [u8], mut out: [u8]) -> i64 {
+    baruch_core.bridge.call(input, mut out) { (w: baruch_core.files.Wanted) -> Vec<baruch_core.files.Chosen> => baruch_core.files.choose(w) }
+}
+
+/// A handle to where the words are in these texts, a packed list, or 0.
+@export("baruch_file_index_new")
+pub fn file_index_new(input: [u8]) -> u64 {
+    let .Some(texts) = baruch_core.bridge.read<Vec<str>>(input) else { return 0 }
+    let index = baruch_core.files.Index.of(texts)
+    match std.hot.try_box_new_shared(move index) { .Ok(handle) => handle, .Err(_) => 0 }
+}
+
+@export("baruch_file_index_free")
+pub fn file_index_free(handle: u64) -> bool { std.hot.try_box_drop<baruch_core.files.Index>(handle) }
+
+@export("baruch_file_index_scores")
+pub fn file_index_scores(handle: u64, input: [u8], mut out: [u8]) -> i64 {
+    let .Some(words) = baruch_core.bridge.read<Vec<str>>(input) else { return -1 }
+    let packed = std.hot.try_with_box<baruch_core.files.Index, Vec<u8>>(handle) { x => baruch_core.bridge.packed<Vec<baruch_core.files.Score>>(x.scores(words)) }
+    if packed is .Some(p) { baruch_core.bridge.give(p, mut out) } else { -2 }
+}
+
+@export("baruch_file_index_is_telling")
+pub fn file_index_is_telling(handle: u64, input: [u8], mut out: [u8]) -> i64 {
+    let .Some(word) = baruch_core.bridge.read<str>(input) else { return -1 }
+    let packed = std.hot.try_with_box<baruch_core.files.Index, Vec<u8>>(handle) { x => baruch_core.bridge.packed<bool>(x.is_telling(word)) }
+    if packed is .Some(p) { baruch_core.bridge.give(p, mut out) } else { -2 }
+}
+
+@export("baruch_file_index_together")
+pub fn file_index_together(handle: u64, input: [u8], mut out: [u8]) -> i64 {
+    let .Some(words) = baruch_core.bridge.read<Vec<str>>(input) else { return -1 }
+    let packed = std.hot.try_with_box<baruch_core.files.Index, Vec<u8>>(handle) { x => baruch_core.bridge.packed<u64>(x.together(words)) }
+    if packed is .Some(p) { baruch_core.bridge.give(p, mut out) } else { -2 }
+}
+
+@export("baruch_file_index_is_touched")
+pub fn file_index_is_touched(handle: u64, input: [u8], mut out: [u8]) -> i64 {
+    let .Some(t) = baruch_core.bridge.read<baruch_core.files.Touch>(input) else { return -1 }
+    let packed = std.hot.try_with_box<baruch_core.files.Index, Vec<u8>>(handle) { x => baruch_core.bridge.packed<bool>(x.is_touched(t)) }
+    if packed is .Some(p) { baruch_core.bridge.give(p, mut out) } else { -2 }
+}
+
+@export("baruch_file_index_overview")
+pub fn file_index_overview(handle: u64, input: [u8], mut out: [u8]) -> i64 {
+    let .Some(a) = baruch_core.bridge.read<baruch_core.files.About>(input) else { return -1 }
+    let packed = std.hot.try_with_box<baruch_core.files.Index, Vec<u8>>(handle) { x => baruch_core.bridge.packed<str>(x.overview(a)) }
+    if packed is .Some(p) { baruch_core.bridge.give(p, mut out) } else { -2 }
+}

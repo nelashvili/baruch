@@ -1,0 +1,53 @@
+namespace baruch_core.c
+
+// A saved call as it is shown, searched and shared: see bridge.blood.
+
+@export("baruch_call_readable")
+pub fn call_readable(input: [u8], mut out: [u8]) -> i64 {
+    baruch_core.bridge.call(input, mut out) { (t: baruch_core.calls.Transcript) -> Vec<baruch_core.calls.Joined> => baruch_core.calls.readable(t) }
+}
+
+@export("baruch_call_find")
+pub fn call_find(input: [u8], mut out: [u8]) -> i64 {
+    baruch_core.bridge.call(input, mut out) { (s: baruch_core.calls.Search) -> Option<str> => baruch_core.calls.found(s) }
+}
+
+@export("baruch_call_names_in_text")
+pub fn call_names_in_text(input: [u8], mut out: [u8]) -> i64 {
+    baruch_core.bridge.call(input, mut out) { (r: baruch_core.calls.Renamed) -> Vec<str> => baruch_core.calls.names_in_text(r) }
+}
+
+@export("baruch_call_markdown")
+pub fn call_markdown(input: [u8], mut out: [u8]) -> i64 {
+    baruch_core.bridge.call(input, mut out) { (d: baruch_core.calls.Document) -> str => baruch_core.calls.markdown(d) }
+}
+
+@export("baruch_call_without_links")
+pub fn call_without_links(input: [u8], mut out: [u8]) -> i64 {
+    baruch_core.bridge.call(input, mut out) { (text: str) -> str => baruch_core.calls.without_links(text) }
+}
+
+@export("baruch_call_plain_text")
+pub fn call_plain_text(input: [u8], mut out: [u8]) -> i64 {
+    baruch_core.bridge.call(input, mut out) { (s: baruch_core.calls.Shared) -> str => baruch_core.calls.plain_text(s) }
+}
+
+@export("baruch_call_html")
+pub fn call_html(input: [u8], mut out: [u8]) -> i64 {
+    baruch_core.bridge.call(input, mut out) { (s: baruch_core.calls.Shared) -> str => baruch_core.calls.html(s) }
+}
+
+@export("baruch_call_email")
+pub fn call_email(input: [u8], mut out: [u8]) -> i64 {
+    baruch_core.bridge.call(input, mut out) { (m: baruch_core.calls.Mail) -> str => baruch_core.calls.email(m) }
+}
+
+@export("baruch_call_file_name")
+pub fn call_file_name(input: [u8], mut out: [u8]) -> i64 {
+    baruch_core.bridge.call(input, mut out) { (n: baruch_core.calls.Named) -> str => baruch_core.calls.file_name(n) }
+}
+
+@export("baruch_call_described")
+pub fn call_described(input: [u8], mut out: [u8]) -> i64 {
+    baruch_core.bridge.call(input, mut out) { (e: baruch_core.calls.Earlier) -> str => baruch_core.calls.described(e) }
+}

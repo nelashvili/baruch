@@ -1,3 +1,4 @@
+import BaruchBlood
 import BaruchNotes
 import Foundation
 
@@ -122,9 +123,10 @@ extension Renaming {
     static func inText(_ was: String, to name: String, of names: [String]) -> [Renaming] {
         guard was != GivenNames.them, was != TranscriptLine.someone else { return [] }
         let others = Set(names).subtracting([was])
-        // "Speaker 3 · Board Room" is often just "Speaker 3" there.
-        let person = was.components(separatedBy: " · ").first ?? was
-        let parts = person == was || others.contains(where: { $0.components(separatedBy: " · ").first == person }) ? [was] : [was, person]
+        let parts = CoreFunction.namesInText.ask {
+            $0.put(was)
+            $0.put(Array(others))
+        } read: { try $0.texts() } orSwift: { SavedCall.namesInTextInSwift(was, others: others) }
         return parts.map { Renaming(was: $0, name: name, others: others) }
     }
 }
@@ -143,18 +145,16 @@ extension SavedCall {
     /// The transcript as it is shown: misheard words put right, and one side's lines joined until it pauses
     /// or changes language: a line with a translation is never joined to one without.
     public var readable: [Line] {
-        let fixes = (final?.corrections ?? []).map { Correction(heard: $0.heard, meant: $0.meant) }
-        var result: [Line] = [], lastTime = Date.distantPast
-        for var line in transcript {
-            line.text = fixes.reduce(line.text) { $1.applied(to: $0) }
-            if let last = result.last, last.isMe == line.isMe, last.name == line.name, line.time.timeIntervalSince(lastTime) < 12, last.text.count < 350,
-               (last.translation == nil) == (line.translation == nil) {
-                if let before = last.translation, let translation = line.translation { result[result.count - 1].translation = before + " " + translation }
-                result[result.count - 1].text += " " + line.text
-            } else { result.append(line) }
-            lastTime = line.time
-        }
-        return result
+        CoreFunction.readable.ask(room: transcript.reduce(1024) { $0 + $1.text.utf8.count + 32 }) { $0.putTranscript(of: self) } read: {
+            try $0.list {
+                let first = try $0.count()
+                guard transcript.indices.contains(first) else { throw CoreError.unreadable }
+                var line = transcript[first]
+                line.text = try $0.text()
+                line.translation = try $0.optional { try $0.text() }
+                return line
+            }
+        } orSwift: { readableInSwift }
     }
 
     /// Everyone shown as `was`, in the transcript and the notes. False when nobody is.
@@ -189,138 +189,134 @@ extension SavedCall {
 
     /// Nil if the call doesn't contain `query`. Otherwise the text it was found in, or "" when that is the title.
     func match(_ query: String) -> String? {
-        func has(_ text: String) -> Bool { text.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
-        if has(title) { return "" }
-        let summary = final?.summary ?? notes.summary
-        let decisions = final?.decisions ?? notes.decisions
+        // In the order in which they are searched. The transcript is long, so it goes along only if the rest before it doesn't have it.
         let tasks = final?.actionItems.map { [$0.task, $0.owner, $0.due].compactMap { $0 }.joined(separator: " · ") } ?? []
-        let found = (lookups ?? []).flatMap { [$0.query] + $0.facts.map(\.text) }
-        return ([appName, participants.joined(separator: ", ")] + [summary] + decisions + tasks + readable.map(\.text) + found + (files ?? []) + [background])
-            .first(where: has).map { Self.excerpt($0, around: query) }
+        let before = [appName, participants.joined(separator: ", "), final?.summary ?? notes.summary] + (final?.decisions ?? notes.decisions) + tasks
+        let after = (lookups ?? []).flatMap { [$0.query] + $0.facts.map(\.text) } + (files ?? []) + [background]
+        return find(query, title: title, before: before) ?? find(query, title: "", isInTranscript: true, after: after)
     }
 
-    /// Long text starts shortly before the match, so a two-line snippet shows it.
-    private static func excerpt(_ text: String, around query: String) -> String {
-        guard let range = text.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]),
-              text.distance(from: text.startIndex, to: range.lowerBound) > 40 else { return text }
-        let near = text.index(range.lowerBound, offsetBy: -30)
-        let start = text[near..<range.lowerBound].firstIndex(where: \.isWhitespace).map(text.index(after:)) ?? near
-        return "…" + text[start...]
+    private func find(_ query: String, title: String, before: [String] = [], isInTranscript: Bool = false, after: [String] = []) -> String? {
+        CoreFunction.findInCall.ask(room: 4096) {
+            $0.put(query)
+            $0.put(title)
+            $0.put(before)
+            if isInTranscript { $0.putTranscript(of: self) } else { $0.putNoTranscript() }
+            $0.put(after)
+        } read: { try $0.optional { try $0.text() } } orSwift: { matchInSwift(query) }
     }
 
     // MARK: Markdown
 
     /// Everything about the call as one document, in the language of its notes.
     public var markdown: String {
-        let locale = notesLanguage.locale, words = CallWords(notesLanguage)
-        func list(_ items: [String], none: String) -> String { items.isEmpty ? none : items.map { "- \($0)" }.joined(separator: "\n") }
-
+        let locale = notesLanguage.locale
         let minutes = Duration.seconds(max(60, duration)).formatted(.units(allowed: [.hours, .minutes], width: .abbreviated).locale(locale))
-        var parts = [
-            "# \(title)",
-            [began.formatted(.dateTime.day().month(.wide).year().hour().minute().locale(locale)), minutes, appName].joined(separator: " · "),
-        ]
-        if !participants.isEmpty { parts.append("\(words.with): \(participants.joined(separator: ", "))") }
-        if let final {
-            parts += ["## \(words.summary)", final.summary.isEmpty ? words.notEnough : final.summary]
-            parts += ["## \(words.decisions)", list(final.decisions, none: words.noDecisions)]
-            let tasks = final.actionItems.map { item in
-                let details = [item.owner, item.due].compactMap { $0 }.joined(separator: ", ")
-                return "[ ] \(item.task)" + (details.isEmpty ? "" : " (\(details))")
+        let lines = readable
+        return CoreFunction.markdown.ask(room: lines.reduce(8192) { $0 + $1.text.utf8.count + 64 }) {
+            $0.putNotes(of: self)
+            $0.put(began.formatted(.dateTime.day().month(.wide).year().hour().minute().locale(locale)))
+            $0.put(minutes)
+            $0.put(lines) {
+                $0.put($1.isMe)
+                $0.put($1.name)
+                $0.put($1.time.formatted(.dateTime.hour().minute().second().locale(locale)))
+                $0.put($1.text)
             }
-            parts += ["## \(words.actionItems)", list(tasks, none: words.noActionItems)]
-        } else if !notes.summary.isEmpty {
-            parts += ["## \(words.liveSummary)", notes.summary]
-            if !notes.decisions.isEmpty { parts += ["## \(words.decisions)", list(notes.decisions, none: "")] }
-        }
-        if let files, !files.isEmpty { parts += ["## \(words.files)", list(files, none: "")] }
-        if let lookups, !lookups.isEmpty {
-            parts.append("## \(words.lookedUp)")
-            parts += lookups.map { lookup in
-                "**\(lookup.query)**\n\n" + lookup.facts.map { "- \($0.text) (\($0.source))" }.joined(separator: "\n")
-            }
-        }
-        parts.append("## \(words.transcript)")
-        parts += readable.map { line in
-            let speaker = line.isMe ? line.name.map { "\($0) (\(words.inTheRoom))" } ?? words.me
-                : line.name ?? words.them
-            return "**\(speaker)** (\(line.time.formatted(.dateTime.hour().minute().second().locale(locale)))): \(line.text)"
-        }
-        return Self.withoutLinks(parts.joined(separator: "\n\n"))
+        } read: { try $0.text() } orSwift: { markdownInSwift }
     }
 
     /// What the notes are in, which older files don't say.
-    private var notesLanguage: NotesLanguage { language ?? (isHebrew ? .hebrew : .english) }
+    var notesLanguage: NotesLanguage { language ?? (isHebrew ? .hebrew : .english) }
 
     /// Nothing said on a call may become a link, an image or HTML in the file.
     static func withoutLinks(_ markdown: String) -> String {
-        markdown
-            .replacingOccurrences(of: "](", with: "] (")
-            .replacingOccurrences(of: "][", with: "] [")
-            .replacingOccurrences(of: "]:", with: "] :")
-            .replacingOccurrences(of: "[[", with: "[ [")
-            .replacingOccurrences(of: "<", with: "&lt;") + "\n"
+        CoreFunction.withoutLinks.ask(room: 2 * markdown.utf8.count + 64) { $0.put(markdown) } read: { try $0.text() } orSwift: { withoutLinksInSwift(markdown) }
     }
 
     // MARK: Sharing
 
-    /// The notes without the transcript: what someone else would want to get.
-    private var sections: [(title: String?, lines: [String])] {
-        let words = CallWords(notesLanguage)
-        let summary = (final?.summary ?? notes.summary).split(whereSeparator: \.isNewline).map(String.init)
-        let tasks = (final?.actionItems ?? []).map { item in
-            // "Me" means nothing to whoever gets it.
-            let isMine = ["Me", "אני"].contains(item.owner ?? "") && !userName.isEmpty
-            let details = [isMine ? userName : item.owner, item.due].compactMap { $0 }.joined(separator: ", ")
-            return "- \(item.task)" + (details.isEmpty ? "" : " (\(details))")
-        }
-        return [
-            (nil, [began.formatted(.dateTime.day().month(.wide).year().locale(notesLanguage.locale))]),
-            (nil, summary),
-            (words.actionItems, tasks),
-            (words.decisions, (final?.decisions ?? notes.decisions).map { "- \($0)" }),
-        ].filter { !$0.1.isEmpty }
+    private func share(_ function: CoreFunction, orSwift swift: () -> String) -> String {
+        function.ask(room: 8192) {
+            $0.putNotes(of: self)
+            $0.put(began.formatted(.dateTime.day().month(.wide).year().locale(notesLanguage.locale)))
+        } read: { try $0.text() } orSwift: { swift() }
     }
 
-    var plainText: String {
-        ([title] + sections.map { ($0.title.map { [$0] } ?? []).joined() + ($0.title == nil ? "" : "\n") + $0.lines.joined(separator: "\n") })
-            .joined(separator: "\n\n").replacingOccurrences(of: "\n- ", with: "\n• ") + "\n"
-    }
+    /// The notes without the transcript: what someone else would want to get.
+    var plainText: String { share(.plainText) { plainTextInSwift } }
 
     /// The same with headings and lists, for pasting into an email or document.
-    var html: String {
-        let safe = { (text: String) in
-            text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
-        }
-        let body = sections.map { section in
-            var html = section.title.map { "<h3>\(safe($0))</h3>" } ?? "", isList = false
-            for line in section.lines {
-                let isPoint = line.hasPrefix("- ")
-                if isPoint != isList { html += isPoint ? "<ul>" : "</ul>" }
-                isList = isPoint
-                html += isPoint ? "<li>\(safe(String(line.dropFirst(2))))</li>" : "<p>\(safe(line))</p>"
-            }
-            return html + (isList ? "</ul>" : "")
-        }.joined()
-        return "<meta charset=\"utf-8\"><div dir=\"\(isHebrew ? "rtl" : "ltr")\"><h2>\(safe(title))</h2>\(body)</div>"
-    }
+    var html: String { share(.html) { htmlInSwift } }
 
     /// Opens a new message in whatever app the Mac uses for email. Nil if it can't be written as a link.
     var email: URL? { Self.email(title, plainText) }
 
     static func email(_ title: String, _ text: String) -> URL? {
         // Everything but letters and digits is escaped, so nothing said on a call can add a recipient.
-        let allowed = CharacterSet(charactersIn: "a"..."z").union(.init(charactersIn: "A"..."Z")).union(.init(charactersIn: "0"..."9"))
-        func escaped(_ text: String) -> String? { text.addingPercentEncoding(withAllowedCharacters: allowed) }
-        guard let subject = escaped(title), let body = escaped(text.replacingOccurrences(of: "\n", with: "\r\n")) else { return nil }
-        return URL(string: "mailto:?subject=\(subject)&body=\(body)")
+        let link: String? = CoreFunction.email.ask(room: 3 * (title.utf8.count + text.utf8.count) + 1024) {
+            $0.put(title)
+            $0.put(text)
+        } read: { try $0.text() } orSwift: { emailInSwift(title, text) }
+        return link.flatMap(URL.init(string:))
     }
 
     /// A name for the exported file.
     var fileName: String { Self.fileName(title, began) }
 
     static func fileName(_ title: String, _ date: Date) -> String {
-        let safe = title.map { $0 == "/" || $0 == ":" || $0.isNewline ? "-" : $0 }
-        return "\(String(safe).prefix(80)) \(date.formatted(Date.ISO8601FormatStyle(timeZone: .current).year().month().day())).md"
+        let day = date.formatted(Date.ISO8601FormatStyle(timeZone: .current).year().month().day())
+        return CoreFunction.callFileName.ask {
+            $0.put(title)
+            $0.put(day)
+        } read: { try $0.text() } orSwift: { fileNameInSwift(title, day) }
+    }
+}
+
+// What saved_calls.blood reads of a call.
+extension Packer {
+    fileprivate mutating func putTranscript(of call: SavedCall) {
+        put(call.transcript) {
+            $0.put($1.isMe)
+            $0.put($1.name)
+            $0.put($1.time.timeIntervalSinceReferenceDate)
+            $0.put($1.text)
+            $0.put($1.translation)
+        }
+        put(call.final?.corrections ?? []) {
+            $0.put($1.heard)
+            $0.put($1.meant)
+        }
+    }
+
+    fileprivate mutating func putNoTranscript() {
+        put(count: 0)
+        put(count: 0)
+    }
+
+    fileprivate mutating func putNotes(of call: SavedCall) {
+        put(call.notesLanguage)
+        put(call.isHebrew)
+        put(call.title)
+        put(call.appName)
+        put(call.userName)
+        put(call.participants)
+        put(call.final?.summary ?? call.notes.summary)
+        put(call.final?.decisions ?? call.notes.decisions)
+        put(call.final?.actionItems) {
+            $0.put($1) {
+                $0.put($1.task)
+                $0.put($1.owner)
+                $0.put($1.due)
+            }
+        }
+        put(call.files ?? [])
+        put(call.lookups ?? []) {
+            $0.put($1.query)
+            $0.put($1.facts) {
+                $0.put($1.text)
+                $0.put($1.source)
+            }
+        }
     }
 }
