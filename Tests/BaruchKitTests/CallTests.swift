@@ -13,6 +13,8 @@ struct CallTests {
         struct Broken: LocalizedError { var errorDescription: String? { "the store is locked" } }
         let saved: Mutex<[UUID: SavedCall]>
         let isBroken = Mutex(false)
+        /// How often a call was to be saved.
+        let tries = Mutex(0)
         let problem: String?
 
         init(_ calls: [SavedCall] = [], problem: String? = nil) {
@@ -22,6 +24,7 @@ struct CallTests {
 
         func load() async -> (calls: [SavedCall], problem: String?) { (saved.withLock { Array($0.values) }, problem) }
         func save(_ call: SavedCall) throws {
+            tries.withLock { $0 += 1 }
             if isBroken.withLock({ $0 }) { throw Broken() }
             saved.withLock { $0[call.id] = call }
         }
@@ -75,6 +78,74 @@ struct CallTests {
         let new = call("New", at: 2)
         library.save(new)
         #expect(library.calls == [new, kept] && library.problem?.contains("the store is locked") == true)
+    }
+
+    @Test func aCallThatCouldNotBeSavedIsSavedLaterByItself() async throws {
+        let store = FakeStore(), library = CallLibrary(store: store) { throw ClaudeError.notInstalled }, session = CallSession(library: library)
+        library.retryInterval = .milliseconds(200)
+        session.takesNotes = false
+        store.isBroken.withLock { $0 = true }
+        session.beginCall()
+        let id = try #require(session.callID)
+        say("We start on Monday.", .them, in: session)
+        await session.stop()
+        library.rename(id, to: "The newest title")
+        #expect(library.problem?.contains("the store is locked") == true)
+        let tries = store.tries.withLock { $0 }
+        try await Task.sleep(for: .seconds(1))
+        #expect((1...6).contains(store.tries.withLock { $0 } - tries))
+        store.isBroken.withLock { $0 = false }
+        #expect(await eventually { library.problem == nil })
+        #expect(store.saved.withLock { $0[id]?.title == "The newest title" && $0[id]?.transcript.map(\.text) == ["We start on Monday."] })
+        // Once is enough.
+        let all = store.tries.withLock { $0 }
+        try await Task.sleep(for: .milliseconds(600))
+        #expect(store.tries.withLock { $0 } == all)
+    }
+
+    @Test func aCallThatGoesOnIsSavedAgainThoughNothingNewWasSaid() async throws {
+        let store = FakeStore(), library = CallLibrary(store: store) { throw ClaudeError.notInstalled }, session = CallSession(library: library)
+        session.takesNotes = false
+        session.beginCall()
+        let id = try #require(session.callID)
+        say("We start on Monday.", .them, in: session)
+        store.isBroken.withLock { $0 = true }
+        session.save()
+        store.isBroken.withLock { $0 = false }
+        session.save()
+        #expect(store.saved.withLock { $0[id] } != nil && library.problem == nil)
+        let tries = store.tries.withLock { $0 }
+        session.save()
+        #expect(store.tries.withLock { $0 } == tries)
+        await session.stop()
+    }
+
+    @Test func openingItOrQuittingTriesAtOnce() {
+        for quits in [false, true] {
+            let store = FakeStore(), library = CallLibrary(store: store) { throw ClaudeError.notInstalled }
+            let model = AppModel(session: CallSession(library: library), library: library), lost = call("Lost", at: 2), other = call("Other", at: 1)
+            library.save(other)
+            store.isBroken.withLock { $0 = true }
+            library.save(lost)
+            store.isBroken.withLock { $0 = false }
+            library.rename(other.id, to: "Renamed")
+            #expect(library.problem != nil)  // The other one still isn't saved.
+            if quits { model.willQuit() } else { model.selection = lost.id }
+            #expect(store.saved.withLock { $0[lost.id] } == lost && library.problem == nil)
+        }
+    }
+
+    @Test func aDeletedCallIsNotSavedAgain() async throws {
+        let store = FakeStore(), library = CallLibrary(store: store) { throw ClaudeError.notInstalled }, lost = call("Lost", at: 1)
+        library.retryInterval = .milliseconds(50)
+        store.isBroken.withLock { $0 = true }
+        library.save(lost)
+        store.isBroken.withLock { $0 = false }
+        library.delete([lost.id])
+        #expect(library.problem == nil)
+        library.saveAgain()
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(store.saved.withLock { $0.isEmpty } && library.calls.isEmpty)
     }
 
     @Test func aCallFromTheFirstQuestionToTheNotes() async throws {

@@ -296,7 +296,7 @@ final class PhoneCall {
             call.lookups = found.isEmpty ? nil : found
         }
         call.files = files.isEmpty ? nil : files.map(\.name)
-        guard call != old || state == .stopping else { return }
+        guard call != old || state == .stopping || library.isUnsaved(callID) else { return }
         call.duration = Date().timeIntervalSince(began)
         library.save(call)
     }

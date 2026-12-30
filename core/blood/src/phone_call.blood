@@ -241,7 +241,7 @@ pub fn Session.save(mut s: Session, mut w: World) {
         call.lookups = if found.len() > 0 { .Some(found) } else { .None }
     }
     call.files = if s.files.len() > 0 { .Some([f.name.clone() for f in s.files]) } else { .None }
-    if s.stage != .Stopping && old is .Some(before) && before.written() == call.written() { return }
+    if s.stage != .Stopping && !w.is_unsaved(s.call) && old is .Some(before) && before.written() == call.written() { return }
     call.duration = w.date - began
     w.save(call)
 }

@@ -167,6 +167,10 @@ pub struct World {
     pub is_loaded: bool
     pub unreadable: u64
     pub problem: Option<str>
+    /// Calls whose last write failed. What is here is newer than their files, or all there is of them.
+    pub unsaved: Vec<str>
+    /// When they are written again by themselves, by `ms`.
+    pub saves_again_at: Option<i64>
     pub failures: Vec<Failed>
     pub writings: Vec<Writing>
     pub my_voice: Option<MyVoice>

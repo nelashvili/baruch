@@ -22,7 +22,8 @@ sends it. Only phone_asks.blood can make one, and one that searches the web only
 - **Blood**: the call going on, calls that still wait for their final notes, and every saved call as it is on disk.
 - **C** (Android/core/phone.c): nothing. It copies bytes between Java arrays and the core, and checks for exceptions and traps.
 - **Kotlin**: PhoneCore.kt has the handle and the files, CallCore.kt the thread and the timer. Each file is written under another name, brought
-  to the disk and then renamed. A saved call that can't be read is counted, told of and never touched.
+  to the disk and then renamed. A saved call that can't be read is counted, told of and never touched. One that couldn't be written is in
+  `World.unsaved`, and is written again as it is then: every 30 seconds, when it is opened or changed, and with each save while the call goes on.
 
 ## Threads
 

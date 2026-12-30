@@ -53,6 +53,7 @@ public final class AppModel {
         didSet {
             guard selected != oldValue else { return }
             deleteProblem = nil
+            if let selection { library.saveAgain(selection) }
         }
     }
     /// Why what is selected is still there after the user deleted it.
@@ -589,9 +590,10 @@ public final class AppModel {
         if selection == session.callID { selection = nil }
     }
 
-    /// Saves the call. Baruch may end right after, so the call counts as ended now. Can be called more than once.
+    /// Saves the call, and those that couldn't be saved before. Baruch may end right after, so the call counts as ended now. Can be called more than once.
     public func willQuit() {
         session.save()
+        library.saveAgain()
         session.stopWaitingPrograms()
         if isLive { tellCallEnded(.baruchQuit) }
     }

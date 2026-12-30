@@ -212,7 +212,9 @@ extension UsageValue: Encodable {
             call.library.delete(ids)
         case .writeNotes:
             if let id = command.id { Task { await call.writeNotes(for: id) } }
-        case .open: shown.open = command.id
+        case .open:
+            shown.open = command.id
+            if let id = command.id { call.library.saveAgain(id) }
         case .search: shown.query = (command.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         case .share:
             guard let id = command.id, let saved = call.library.call(id) else { return }

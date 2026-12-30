@@ -583,7 +583,7 @@ public final class CallSession {
         if new != backlog { backlog = new }
     }
 
-    /// Writes the call to disk if there is anything new. Nothing is kept of a call in which nobody spoke.
+    /// Writes the call to disk if there is anything new, or if that failed the last time. Nothing is kept of a call in which nobody spoke.
     public func save() {
         guard state != .idle, let callID, let began, !lines.isEmpty else { return }
         let old = library.call(callID)
@@ -603,7 +603,7 @@ public final class CallSession {
             call.lookups = found.isEmpty ? nil : found
         }
         call.files = files.isEmpty ? nil : files.map(\.name)
-        guard call != old || state == .stopping else { return }
+        guard call != old || state == .stopping || library.isUnsaved(callID) else { return }
         call.duration = Date().timeIntervalSince(began)
         library.save(call)
     }

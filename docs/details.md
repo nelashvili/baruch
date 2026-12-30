@@ -45,6 +45,10 @@ The banner says which limit it is, if the AI told, and what is paused. No line i
 
 The final notes are tried a second time by themselves if the first try took too long or didn't get through. A long call gets more time: from 4 up to 10 minutes. After that, **Retry** writes them from the saved transcript.
 
+### When a call can't be saved
+
+A call is saved every two seconds while it goes on. If that fails, for example because the disk is full, Baruch says so and keeps the call in memory. It tries again every 30 seconds, also after the call, and at once when you open or change the call; on the Mac also when Baruch quits. The message goes away once everything is saved. A call that still can't be saved when Baruch ends is lost from its last save on.
+
 ## Languages
 
 English and Hebrew, both transcribed on your Mac. Baruch recognizes which one is spoken, also when it changes during a call. The language you pick is what the notes are written in: with **Hebrew** or **English** always that one, and with **Automatic** the one most of the call is in. Suggested answers and questions are always in the language being spoken, since you say them aloud.

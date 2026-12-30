@@ -11,7 +11,7 @@ final class CallLibrary {
     private(set) var writing: Set<SavedCall.ID> = []
     /// Why the last attempt at final notes failed.
     private(set) var failures: [SavedCall.ID: ClaudeError] = [:]
-    /// Saving or reading went wrong. Cleared by the next save that works.
+    /// Saving or reading went wrong. Cleared by the next save that works, once every call is saved.
     private(set) var problem: String?
 
     /// Nil keeps calls in memory only, which is what test runs of the app do.
@@ -47,13 +47,51 @@ final class CallLibrary {
         } else {
             calls.insert(call, at: calls.firstIndex { $0.began <= call.began } ?? calls.endIndex)
         }
+        write(call)
+    }
+
+    /// Calls whose last write failed. What is in `calls` is newer than their files, or all there is of them.
+    @ObservationIgnored private var unsaved: Set<SavedCall.ID> = []
+    /// Between tries to write them. A call that goes on is also tried each time it is saved. Shorter in tests.
+    @ObservationIgnored var retryInterval = Duration.seconds(30)
+    @ObservationIgnored private var retry: Task<Void, Never>?
+
+    func isUnsaved(_ id: SavedCall.ID) -> Bool { unsaved.contains(id) }
+
+    /// Writes the call as it is now, if its last write failed. Without an id all of them.
+    func saveAgain(_ id: SavedCall.ID? = nil) {
+        for call in calls where unsaved.contains(call.id) && (id == nil || id == call.id) { write(call) }
+    }
+
+    private func write(_ call: SavedCall) {
         guard let store else { return }
         do {
             try store.save(call)
-            problem = nil
+            isSettled(call.id)
+            if unsaved.isEmpty { problem = nil }
         } catch {
             Usage.problem(.saving, .callNotSaved)
             problem = String(localized: "This call couldn't be saved: \(error.localizedDescription)")
+            unsaved.insert(call.id)
+            saveAgainLater()
+        }
+    }
+
+    /// It is written, or deleted.
+    private func isSettled(_ id: SavedCall.ID) {
+        guard unsaved.remove(id) != nil, unsaved.isEmpty else { return }
+        problem = nil
+        retry?.cancel()
+        retry = nil
+    }
+
+    /// Unless that is on its way already.
+    private func saveAgainLater() {
+        guard retry == nil else { return }
+        retry = Task { [weak self, retryInterval] in
+            do { try await Task.sleep(for: retryInterval) } catch { return }
+            self?.retry = nil
+            self?.saveAgain()
         }
     }
 
@@ -69,6 +107,7 @@ final class CallLibrary {
                 continue
             }
             calls.removeAll { $0.id == id }
+            isSettled(id)
             failures[id] = nil
             runs[id]?.cancel()
         }

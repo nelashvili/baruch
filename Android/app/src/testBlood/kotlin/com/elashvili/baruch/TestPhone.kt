@@ -29,9 +29,10 @@ class TestPhone(files: Map<String, String> = emptyMap(), settings: JSONObject = 
     fun perform(kind: String, vararg values: Pair<String, Any?>) = perform(JSONObject().put("kind", kind).apply { for ((name, value) in values) put(name, value) })
     fun reply(id: Int, reply: JSONObject) = core.reply(id, reply.toString().toByteArray())
 
-    fun until(time: Long) {
+    fun until(time: Long, each: () -> Unit = {}) {
         while (true) {
             val wait = core.pass()
+            each()
             if (wait == null || ms + wait > time) break
             ms += wait
         }

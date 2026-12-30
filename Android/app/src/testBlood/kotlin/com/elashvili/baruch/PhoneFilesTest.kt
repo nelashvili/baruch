@@ -73,6 +73,63 @@ class PhoneFilesTest {
         }
     }
 
+    private fun TestPhone.mayWrite(may: Boolean) { Files.setPosixFilePermissions(calls.toPath(), PosixFilePermissions.fromString(if (may) "rwx------" else "r-x------")) }
+    private fun TestPhone.problem() = last("calls").optString("problem")
+
+    @Test fun aCallThatCouldNotBeSavedIsSavedLaterByItself() {
+        TestPhone().use { phone ->
+            phone.load(); phone.calls.mkdirs(); phone.mayWrite(false)
+            phone.start(); phone.say("One."); phone.rest(3000)
+            assertTrue(phone.problem(), phone.problem().startsWith("This call couldn't be saved"))
+            phone.mayWrite(true); phone.rest(3000)
+            assertEquals("Nothing new was said", listOf("One."), phone.transcript())
+            assertEquals("", phone.problem())
+            // Full again until after the end.
+            phone.mayWrite(false)
+            phone.say("Two."); phone.perform("stop", "text" to "user"); phone.rest(100_000)
+            assertEquals(listOf("One."), phone.transcript())
+            phone.perform("renameCall", "id" to TestPhone.CALL, "name" to "The newest title"); phone.rest(1000)
+            assertTrue(phone.problem().isNotEmpty())
+            phone.mayWrite(true); phone.rest(31_000)
+            assertEquals(listOf("One.", "Two."), phone.transcript())
+            assertEquals("The newest title", phone.saved().getString("title"))
+            assertEquals("", phone.problem())
+            // Once is enough.
+            File(phone.calls, "${TestPhone.CALL}.json").writeText("as it is"); phone.rest(200_000)
+            assertEquals("as it is", File(phone.calls, "${TestPhone.CALL}.json").readText())
+        }
+    }
+
+    @Test fun openingItTriesAtOnceAndOtherCallsDoNotHideTheProblem() {
+        val good = examples.last { it.reads }
+        TestPhone(mapOf(name(good.id) to good.written, "calls/broken.json" to "{ no call")).use { phone ->
+            phone.load(); phone.mayWrite(false)
+            phone.start(); phone.say("One."); phone.perform("stop", "text" to "user"); phone.rest(3000)
+            phone.mayWrite(true)
+            phone.rewrite(good.id); phone.rest(1000)
+            assertTrue("The other one still isn't saved", phone.problem().startsWith("This call couldn't be saved"))
+            phone.perform("open", "id" to TestPhone.CALL); phone.rest(1000)
+            assertEquals(listOf("One."), phone.transcript())
+            assertEquals("", phone.problem())
+            assertEquals("{ no call", File(phone.calls, "broken.json").readText())
+        }
+    }
+
+    @Test fun aDeletedCallDoesNotComeBackAndItIsNotTriedAllTheTime() {
+        TestPhone().use { phone ->
+            phone.load(); phone.calls.mkdirs(); phone.mayWrite(false)
+            phone.start(); phone.say("One."); phone.perform("stop", "text" to "user"); phone.rest(60_000)
+            // How often the time comes with nothing else to do.
+            var times = 0; val end = phone.ms + 600_000
+            phone.until(end) { times++ }
+            assertTrue("$times times in ten minutes", times in 10..100)
+            phone.perform("delete", "ids" to JSONArray(listOf(TestPhone.CALL))); phone.rest(1000)
+            assertEquals("", phone.problem())
+            phone.mayWrite(true); phone.rest(200_000)
+            assertEquals(emptyList<String>(), phone.calls.list()!!.toList())
+        }
+    }
+
     /** Not every failure of a file is an IOException. Here the path itself is refused. */
     @Test fun whateverGoesWrongWithAFileIsToldAndTheCallGoesOn() {
         val told = mutableListOf<Pair<String, JSONObject>>()
