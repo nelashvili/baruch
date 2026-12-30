@@ -1,0 +1,18 @@
+import Foundation
+
+// core-check fixtures <folder>    compares both languages with the recorded cases
+// core-check random [count]       compares them with each other on made-up text and voices, and on every code point
+// core-check trap                 forces a trap and goes on
+// core-check bench <folder>       times both, and prints JSON
+// core-check memory <folder>      what 100,000 calls leave behind, in JSON
+// core-check cold swift|blood     what the first call costs, in this process
+let arguments = CommandLine.arguments
+switch arguments.dropFirst().first {
+case "fixtures" where arguments.count > 2: exit(try checkFixtures(in: URL(filePath: arguments[2])) ? 0 : 1)
+case "random": exit(try checkRandom(count: arguments.count > 2 ? Int(arguments[2])! : 200_000) ? 0 : 1)
+case "trap": exit(try checkTrap() ? 0 : 1)
+case "bench" where arguments.count > 2: try bench(with: URL(filePath: arguments[2]))
+case "memory" where arguments.count > 2: try memory(with: URL(filePath: arguments[2]))
+case "cold" where arguments.count > 2: try cold(arguments[2])
+default: print("see main.swift for what to pass"); exit(2)
+}
