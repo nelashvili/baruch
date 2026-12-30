@@ -5,8 +5,7 @@ import Synchronization
 
 // A two-hour call through CallNotes, with an AI made up here that replies at once. Nothing is started or sent.
 // usage: notes-bench TALK   (core-bench writes that file and runs this)
-// Measures the time from a finished line to the request it leads to, how long adding a line holds up the main thread,
-// and memory.
+// Measures the time from a finished line to the request it leads to, and how long adding a line holds up the main thread.
 
 /// When the last request for an answer reached the AI.
 let reached = Mutex<UInt64>(0)
@@ -25,7 +24,6 @@ let assistant = HostAssistant { request in
     let lines = try twoHours(from: talk)
     let configuration = CallNotes.Configuration(language: .english, background: "We sell planning software.", userName: "Sam Reyes",
                                                 participants: ["Dana Levi", "Omri Katz"])
-    var watch = MemoryWatch()
     let call = CallNotes(assistant: assistant, configuration: configuration)
     var asked = false
     call.trace = { if case .asked = $0 { asked = true } }
@@ -53,12 +51,10 @@ let assistant = HostAssistant { request in
             await call.updateNotes()
             nextNotes += 120
         }
-        watch.look()
     }
     var metrics = summary("notes_line_to_request", asking).merging(summary("notes_add_line", adding)) { $1 }
     metrics["notes_lines"] = Double(adding.count)
     metrics["notes_requests"] = Double(asking.count)
-    metrics.merge(watch.metrics("memory_notes")) { $1 }
     call.cancel()
     return metrics
 }

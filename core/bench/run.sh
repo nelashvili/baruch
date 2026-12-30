@@ -1,6 +1,6 @@
 #!/bin/bash
-# Measures the shared Swift on this Mac and writes swift-mac.json. Takes a few minutes; best with little else running.
-# usage: core/bench/run.sh [--runs 5] [--quiet-load 4]
+# Measures the shared Swift on this Mac and writes swift-mac.json. Takes about a minute once built.
+# usage: core/bench/run.sh [--runs 3]
 set -euo pipefail
 cd "$(dirname "$0")"
 swift build -c release

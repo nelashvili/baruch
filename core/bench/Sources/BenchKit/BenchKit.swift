@@ -56,14 +56,16 @@ public func memory() -> (now: Double, most: Double) {
 
 public typealias Metrics = [String: Double]
 
-/// Median, slowest 1% and slowest, in microseconds, of times in nanoseconds.
+/// Median, slowest 1% (if there are enough) and slowest, in microseconds, of times in nanoseconds.
 public func summary(_ name: String, _ times: [UInt64]) -> Metrics {
     let sorted = times.sorted()
     func at(_ part: Double) -> Double { Double(sorted[Int(Double(sorted.count - 1) * part)]) / 1000 }
-    return ["\(name).median_us": at(0.5), "\(name).p99_us": at(0.99), "\(name).max_us": at(1)]
+    var metrics = ["\(name).median_us": at(0.5), "\(name).max_us": at(1)]
+    if times.count >= 100 { metrics["\(name).p99_us"] = at(0.99) }
+    return metrics
 }
 
-/// What memory did while a made-up call went on, in KB beyond what it was before.
+/// What memory did while work went on, in KB beyond what it was before.
 public struct MemoryWatch {
     private let before = memory().now
     private var most = 0.0

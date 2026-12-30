@@ -1,0 +1,269 @@
+{
+  "about" : {
+    "cases" : "3594 questions, 105 voice scenarios, all as recorded",
+    "commit" : "934a2cf",
+    "date" : "2026-12-29",
+    "machine" : "Apple M1, 16 GB",
+    "os" : "macOS 27.2.1 (26B131)",
+    "swift" : "Swift version 6.4.2 (swiftlang-6.4.2.1.9)"
+  },
+  "memory" : {
+    "memory_core.peak_growth_kb" : 1776,
+    "memory_core.process_peak_kb" : 4032.4921875,
+    "memory_core.settled_growth_kb" : 1360
+  },
+  "runs" : [
+    {
+      "loadAfter" : 16.150390625,
+      "loadBefore" : 15.95361328125,
+      "metrics" : {
+        "first_english.max_us" : 14315.583,
+        "first_english.median_us" : 11358.625,
+        "first_hebrew.max_us" : 19994.041,
+        "first_hebrew.median_us" : 15651.125,
+        "long_lines.max_us" : 152853.083,
+        "long_lines.median_us" : 73047.417,
+        "notes_add_line.max_us" : 53034.125,
+        "notes_add_line.median_us" : 2031.834,
+        "notes_add_line.p99_us" : 19699.334,
+        "notes_line_to_request.max_us" : 45515.458,
+        "notes_line_to_request.median_us" : 2594,
+        "notes_line_to_request.p99_us" : 24497.75,
+        "notes_lines" : 1010,
+        "notes_requests" : 663,
+        "questions.max_us" : 17369.709,
+        "questions.median_us" : 356.292,
+        "questions.p99_us" : 5198.958,
+        "second_english.max_us" : 678.125,
+        "second_english.median_us" : 412.375,
+        "second_hebrew.max_us" : 1651.916,
+        "second_hebrew.median_us" : 761.5,
+        "start_up.max_us" : 10611.125,
+        "start_up.median_us" : 7180.875,
+        "voices_full.max_us" : 205.416,
+        "voices_full.median_us" : 70.458,
+        "voices_full.p99_us" : 139,
+        "voices_two_hours.max_us" : 110.334,
+        "voices_two_hours.median_us" : 18.834,
+        "voices_two_hours.p99_us" : 44.75
+      }
+    },
+    {
+      "loadAfter" : 14.0732421875,
+      "loadBefore" : 16.150390625,
+      "metrics" : {
+        "first_english.max_us" : 10466.125,
+        "first_english.median_us" : 9643.584,
+        "first_hebrew.max_us" : 19554.959,
+        "first_hebrew.median_us" : 17191.292,
+        "long_lines.max_us" : 275998.625,
+        "long_lines.median_us" : 71810.791,
+        "notes_add_line.max_us" : 167971.875,
+        "notes_add_line.median_us" : 1672.083,
+        "notes_add_line.p99_us" : 13375.583,
+        "notes_line_to_request.max_us" : 168362.5,
+        "notes_line_to_request.median_us" : 2045.292,
+        "notes_line_to_request.p99_us" : 15707.375,
+        "notes_lines" : 1010,
+        "notes_requests" : 678,
+        "questions.max_us" : 176291.917,
+        "questions.median_us" : 499.375,
+        "questions.p99_us" : 8548.833,
+        "second_english.max_us" : 886.75,
+        "second_english.median_us" : 387.75,
+        "second_hebrew.max_us" : 743.417,
+        "second_hebrew.median_us" : 724,
+        "start_up.max_us" : 17996.125,
+        "start_up.median_us" : 7805.541,
+        "voices_full.max_us" : 153.542,
+        "voices_full.median_us" : 70.416,
+        "voices_full.p99_us" : 145.708,
+        "voices_two_hours.max_us" : 465.042,
+        "voices_two_hours.median_us" : 17.541,
+        "voices_two_hours.p99_us" : 62.625
+      }
+    },
+    {
+      "loadAfter" : 13.06494140625,
+      "loadBefore" : 14.0732421875,
+      "metrics" : {
+        "first_english.max_us" : 11884.5,
+        "first_english.median_us" : 9212.541,
+        "first_hebrew.max_us" : 21304.459,
+        "first_hebrew.median_us" : 16857.833,
+        "long_lines.max_us" : 147722.417,
+        "long_lines.median_us" : 63889.875,
+        "notes_add_line.max_us" : 16731.667,
+        "notes_add_line.median_us" : 1756.209,
+        "notes_add_line.p99_us" : 10556.875,
+        "notes_line_to_request.max_us" : 16825.333,
+        "notes_line_to_request.median_us" : 2174.791,
+        "notes_line_to_request.p99_us" : 11474.125,
+        "notes_lines" : 1010,
+        "notes_requests" : 684,
+        "questions.max_us" : 10095.25,
+        "questions.median_us" : 379.958,
+        "questions.p99_us" : 4161.792,
+        "second_english.max_us" : 714.667,
+        "second_english.median_us" : 410.625,
+        "second_hebrew.max_us" : 800.458,
+        "second_hebrew.median_us" : 742.5,
+        "start_up.max_us" : 10276.042,
+        "start_up.median_us" : 9211.167,
+        "voices_full.max_us" : 149.583,
+        "voices_full.median_us" : 70.417,
+        "voices_full.p99_us" : 101.792,
+        "voices_two_hours.max_us" : 60.292,
+        "voices_two_hours.median_us" : 18.708,
+        "voices_two_hours.p99_us" : 42.292
+      }
+    }
+  ],
+  "summary" : {
+    "first_english.max_us" : {
+      "highest" : 14315.583,
+      "lowest" : 10466.125,
+      "median" : 11884.5
+    },
+    "first_english.median_us" : {
+      "highest" : 11358.625,
+      "lowest" : 9212.541,
+      "median" : 9643.584
+    },
+    "first_hebrew.max_us" : {
+      "highest" : 21304.459,
+      "lowest" : 19554.959,
+      "median" : 19994.041
+    },
+    "first_hebrew.median_us" : {
+      "highest" : 17191.292,
+      "lowest" : 15651.125,
+      "median" : 16857.833
+    },
+    "long_lines.max_us" : {
+      "highest" : 275998.625,
+      "lowest" : 147722.417,
+      "median" : 152853.083
+    },
+    "long_lines.median_us" : {
+      "highest" : 73047.417,
+      "lowest" : 63889.875,
+      "median" : 71810.791
+    },
+    "notes_add_line.max_us" : {
+      "highest" : 167971.875,
+      "lowest" : 16731.667,
+      "median" : 53034.125
+    },
+    "notes_add_line.median_us" : {
+      "highest" : 2031.834,
+      "lowest" : 1672.083,
+      "median" : 1756.209
+    },
+    "notes_add_line.p99_us" : {
+      "highest" : 19699.334,
+      "lowest" : 10556.875,
+      "median" : 13375.583
+    },
+    "notes_line_to_request.max_us" : {
+      "highest" : 168362.5,
+      "lowest" : 16825.333,
+      "median" : 45515.458
+    },
+    "notes_line_to_request.median_us" : {
+      "highest" : 2594,
+      "lowest" : 2045.292,
+      "median" : 2174.791
+    },
+    "notes_line_to_request.p99_us" : {
+      "highest" : 24497.75,
+      "lowest" : 11474.125,
+      "median" : 15707.375
+    },
+    "notes_lines" : {
+      "highest" : 1010,
+      "lowest" : 1010,
+      "median" : 1010
+    },
+    "notes_requests" : {
+      "highest" : 684,
+      "lowest" : 663,
+      "median" : 678
+    },
+    "questions.max_us" : {
+      "highest" : 176291.917,
+      "lowest" : 10095.25,
+      "median" : 17369.709
+    },
+    "questions.median_us" : {
+      "highest" : 499.375,
+      "lowest" : 356.292,
+      "median" : 379.958
+    },
+    "questions.p99_us" : {
+      "highest" : 8548.833,
+      "lowest" : 4161.792,
+      "median" : 5198.958
+    },
+    "second_english.max_us" : {
+      "highest" : 886.75,
+      "lowest" : 678.125,
+      "median" : 714.667
+    },
+    "second_english.median_us" : {
+      "highest" : 412.375,
+      "lowest" : 387.75,
+      "median" : 410.625
+    },
+    "second_hebrew.max_us" : {
+      "highest" : 1651.916,
+      "lowest" : 743.417,
+      "median" : 800.458
+    },
+    "second_hebrew.median_us" : {
+      "highest" : 761.5,
+      "lowest" : 724,
+      "median" : 742.5
+    },
+    "start_up.max_us" : {
+      "highest" : 17996.125,
+      "lowest" : 10276.042,
+      "median" : 10611.125
+    },
+    "start_up.median_us" : {
+      "highest" : 9211.167,
+      "lowest" : 7180.875,
+      "median" : 7805.541
+    },
+    "voices_full.max_us" : {
+      "highest" : 205.416,
+      "lowest" : 149.583,
+      "median" : 153.542
+    },
+    "voices_full.median_us" : {
+      "highest" : 70.458,
+      "lowest" : 70.416,
+      "median" : 70.417
+    },
+    "voices_full.p99_us" : {
+      "highest" : 145.708,
+      "lowest" : 101.792,
+      "median" : 139
+    },
+    "voices_two_hours.max_us" : {
+      "highest" : 465.042,
+      "lowest" : 60.292,
+      "median" : 110.334
+    },
+    "voices_two_hours.median_us" : {
+      "highest" : 18.834,
+      "lowest" : 17.541,
+      "median" : 18.708
+    },
+    "voices_two_hours.p99_us" : {
+      "highest" : 62.625,
+      "lowest" : 42.292,
+      "median" : 44.75
+    }
+  }
+}
