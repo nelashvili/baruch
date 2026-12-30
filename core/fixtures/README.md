@@ -22,6 +22,7 @@ Write them again only when the behavior was meant to change, and read the differ
 | `lookups.jsonl` | 701 | `RecordedLookups` | Facts, decisions, topics, cues, private queries, the briefing, translated lines |
 | `files.jsonl` | 224 | `RecordedFiles` | `CallFile`, `CallFiles`, `FileIndex` |
 | `requests.jsonl` | 555 | `RecordedRequests` | Models, limits, failures, `RequestPauses`, `RequestTally` |
+| `notes-flow.jsonl` | 64 | `RecordedFlows` | `NotesFlow`: whole calls as the events that `CallNotes` tells it, and what it says to do after each. 24 are of one situation each, and 40 are made up at random |
 | `usage.jsonl` | 81 | `RecordedUsage` | What `Usage` and `CallTally` tell. The word `SECRET` is in what goes in and must never be in what comes out |
 | `saved-calls.jsonl` | 271 | `RecordedCalls` | Saved calls: every older version of the file, writing, names, search, sharing, `EarlierCall`, `CallLibrary` |
 | `question-detector.jsonl` | 3,594 | `RecordedQuestions` | `QuestionDetector`, in a format of its own |
@@ -36,7 +37,7 @@ One case on each line: `{"call":"wordCount","in":…,"out":…}`. `call` is what
 - A UUID is its number: line 7 is `00000000-0000-0000-0000-000000000007`, or in `speaker-labels.jsonl` just `7`. A voice there is `them:2` or `me:1`.
 - An error is `{"kind":"failed","reason":"overloaded","words":…}`, and for a limit also `reset` and `limit`.
 - `zone` is the time zone of the Mac for that case. Without it, it is Asia/Jerusalem. The region is always `en_US`, and the interface English.
-- A case of `pauses`, `given`, `spokenNames`, `library` and `problems` is a series of steps on one object, with what came of each.
+- A case of `notesFlow`, `pauses`, `given`, `spokenNames`, `library` and `problems` is a series of steps on one object, with what came of each.
 
 Compare bytes, not strings: in Swift é is equal to e + ◌́.
 

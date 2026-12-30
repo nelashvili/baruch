@@ -157,16 +157,20 @@ struct CallMemoryTests {
     }
 
     @Test func aNewNameReachesTheMemory() async throws {
-        let fake = Fake { request, _ in request.job == .notes ? Self.notes(#"["Them (Speaker 2): signs"]"#) : "34." }
-        let call = call(fake)
+        let ai = HeldAssistant()
+        let call = CallNotes(assistant: ai, configuration: .init(language: .english, answersAutomatically: false))
         talk(0..<5, in: call)
         let update = Task { await call.updateNotes() }
-        while !call.isUpdatingNotes { await Task.yield() }
+        let notes = try await ai.next(.notes)
         call.rename(.init(was: "Speaker 2", name: "Dana"))
+        notes.reply(json: Self.notes(#"["Them (Speaker 2): signs"]"#))
         await update.value
-        #expect(section("memory", try await answer(call, fake)).contains("Them (Dana): signs"))
+        call.answerNow("How many boats?")
+        #expect(section("memory", try await ai.next(.answer).request.prompt).contains("Them (Dana): signs"))
         call.rename(.init(was: "Dana", name: "Dina"))
-        #expect(section("memory", try await answer(call, fake)).contains("Them (Dina): signs"))
+        call.answerNow("How many boats?")
+        #expect(section("memory", try await ai.next(.answer, 2).request.prompt).contains("Them (Dina): signs"))
+        call.cancel()
     }
 
     @Test func staysCompact() {

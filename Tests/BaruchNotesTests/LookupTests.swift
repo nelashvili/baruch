@@ -386,10 +386,8 @@ struct LookupTests {
         let fake = FakeLookups(decisions: [price], found: reply)
         let call = call(fake)
         call.add(line(.them, "What did we agree on pricing?"))
-        #expect(await eventually { fake.runs(.accounts).count == 1 })
-        try? await Task.sleep(for: .milliseconds(100))
+        #expect(await eventually { call.lookups.ended.values.map(\.kind) == [.accounts] })  // It counts all the same.
         #expect(call.lookups.shown.isEmpty)
-        #expect(call.lookups.ended.values.map(\.kind) == [.accounts])  // It counts all the same.
         call.lookups.lookUpNow()
         #expect(call.lookups.isLooking)
         #expect(await eventually { call.lookups.shown.last?.state == (reply == "FAIL" ? .failed(.failed("Overloaded")) : .nothing) })
