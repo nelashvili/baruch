@@ -88,3 +88,45 @@ pub fn clips_may_try(waiting: u64, uses_whisper: bool, other_speaks: bool) -> bo
 
 @export("baruch_clips_free")
 pub fn clips_free(handle: u64) -> bool { std.hot.try_box_drop<baruch_core.clips.Cutter>(handle) }
+
+/// A handle to a new timeline of both sides' sound, or 0. See `Settings` in echo.blood.
+@export("baruch_echo_new")
+pub fn echo_new(hold: f64, before: f64, after: f64, silence: f32) -> u64 {
+    let settings = baruch_core.echo.Settings { hold, before, after, silence }
+    match std.hot.try_box_new_shared(baruch_core.echo.Timeline.new(settings)) { .Ok(handle) => handle, .Err(_) => 0 }
+}
+
+/// Notes a bit of either side's sound, also a silent one. `level` is its root mean square. Returns 0.
+@export("baruch_echo_heard")
+pub fn echo_heard(handle: u64, is_them: bool, began: f64, ended: f64, level: f32) -> i64 {
+    std.hot.try_with_box_mut<baruch_core.echo.Timeline, i64>(handle) { mut t =>
+        t.heard(is_them, began, ended, level)
+        0
+    } ?? -1
+}
+
+/// What to do with a finished line of the user: 1 to hand it on at once, 2 to hand it on after a last look for an echo in
+/// the words, 3 to ask again at `until`, 4 to wait for its voice until then. 0 is a trap: do as for 3, for the full hold.
+/// `began` and `ended` are NaN if the engine doesn't tell.
+@export("baruch_echo_decide")
+pub fn echo_decide(handle: u64, began: f64, ended: f64, finished: f64, now: f64, microphone_only: bool, mut until: f64) -> i64 {
+    until = now
+    let line = baruch_core.echo.Line { spoken: .Some((began, ended)), finished }
+    let found = std.hot.try_with_box<baruch_core.echo.Timeline, baruch_core.echo.Verdict>(handle) { t => t.decide(line, now, microphone_only) }
+    match found {
+        .Some(.NoEcho) => 1,
+        .Some(.HandOn) => 2,
+        .Some(.Hold { until: at }) => {
+            until = at
+            3
+        }
+        .Some(.WaitForVoice { until: at }) => {
+            until = at
+            4
+        }
+        .None => -1,
+    }
+}
+
+@export("baruch_echo_free")
+pub fn echo_free(handle: u64) -> bool { std.hot.try_box_drop<baruch_core.echo.Timeline>(handle) }

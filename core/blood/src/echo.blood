@@ -1,0 +1,136 @@
+namespace baruch_core.echo
+
+/// Whether a finished line of the user can be handed on now, or must wait because it may be an echo: the other side,
+/// heard by the microphone from the speakers. An echo must not look like the user answering.
+///
+/// Without this, every line of the user waits for `hold`. If the other side made no sound around the line, it can't be an
+/// echo and needn't wait. Whatever isn't known counts as sound. All times are in seconds on one clock of the caller's.
+@derive(Copy)
+pub struct Settings {
+    /// As long as the apps have always waited: by then the other side's own line is there to compare the words with.
+    pub hold: f64 = 3.0
+    /// How long the other side must have been silent before the line. The microphone hears them later than the recording
+    /// does: by hundredths of a second from a Mac's own speakers, by up to about 2 s from AirPlay ones. A line's time begins
+    /// up to 0.4 s before its first word (`LEAD_IN` in clip_cutter.blood), which is to spare. The Mac stamps both sides as they
+    /// arrive on one queue, so their clocks agree. Android's sides can be 2 s apart: it needs more, here and in `after`.
+    pub before: f64 = 2.0
+    /// And after it. Echoes don't come early, but their recording can arrive a little later than the microphone's.
+    /// Most lines end with 0.3 s of quiet or more, which is to spare too.
+    pub after: f64 = 0.5
+    /// Up to this loudness (root mean square) is silence: -66 dBFS, what the Mac app takes for no sound at all.
+    /// `ClipCutter` does find words in recordings this quiet, but no speaker makes them loud enough to come back.
+    pub silence: f32 = 0.0005
+}
+
+/// Missing sound up to this long is only how it arrives: in bits, not quite evenly.
+const JITTER: f64 = 0.3
+/// Seconds of sound to remember. An older line waits.
+const MEMORY: f64 = 300.0
+/// How long after something is due to look again.
+const PATIENCE: f64 = 0.1
+
+@derive(Copy, Eq, Show)
+pub enum Verdict {
+    /// The other side was silent. Hand it on at once.
+    NoEcho
+    /// It has waited long enough. Compare the words a last time, then hand it on.
+    HandOn
+    /// Ask again then. The other side's own line can still come first and show that it is an echo.
+    Hold { until: f64 }
+    /// With only the microphone there are no echoes. The line waits for its voice, but not longer than this.
+    WaitForVoice { until: f64 }
+}
+
+@derive(Copy)
+pub struct Line {
+    /// When it was said. None if the engine doesn't tell.
+    pub spoken: Option<(f64, f64)>
+    /// When its text was there.
+    pub finished: f64
+}
+
+@derive(Copy)
+priv struct Span {
+    began: f64
+    ended: f64
+}
+
+pub struct Timeline {
+    settings: Settings
+    /// When each side's sound was there, silent or not.
+    mine: Vec<Span>
+    theirs: Vec<Span>
+    /// When the other side's wasn't silent.
+    loud: Vec<Span>
+}
+
+pub fn Timeline.new(settings: Settings) -> Timeline { Timeline { settings, mine: [], theirs: [], loud: [] } }
+
+/// Notes a bit of sound, also a silent one: without those nobody knows that it was silent.
+pub fn Timeline.heard(mut t: Timeline, is_them: bool, began: f64, ended: f64, level: f32) {
+    if !std.f64.is_finite(began) || !std.f64.is_finite(ended) || !(began < ended) { return }
+    // Someone set the clock back.
+    if ended < newest_of(if is_them { t.theirs } else { t.mine }) - 1.0 { t.forget() }
+    if is_them {
+        extend(mut t.theirs, began, ended, JITTER)
+        if !(level <= t.settings.silence) { extend(mut t.loud, began, ended, PATIENCE) }
+    } else {
+        extend(mut t.mine, began, ended, JITTER)
+    }
+}
+
+pub fn Timeline.decide(t: Timeline, line: Line, now: f64, microphone_only: bool) -> Verdict {
+    let s = t.settings
+    // The clock may have been set back since.
+    let deadline = (if line.finished <= now { line.finished } else { now }) + s.hold
+    if !(now < deadline) { return .HandOn }
+    if microphone_only { return .WaitForVoice { until: deadline } }
+    let .Some(spoken) = line.spoken else { return .Hold { until: deadline } }
+    let (began, ended) = spoken
+    if !std.f64.is_finite(began) || !std.f64.is_finite(ended) || !(began < ended) { return .Hold { until: deadline } }
+    let from = began - s.before
+    let to = ended + s.after
+    for span in t.loud {
+        if span.began < to && span.ended > from { return .Hold { until: deadline } }
+    }
+    // A gap in the user's own sound puts the line's times in doubt.
+    if !(reach(t.mine, began) >= ended) { return .Hold { until: deadline } }
+    let known = reach(t.theirs, from)
+    if known >= to { return .NoEcho }
+    // Silent as far as it is known, and the rest is still to come.
+    if known > from && known == newest_of(t.theirs) {
+        let soon = std.f64.max(to, now) + PATIENCE
+        if soon < deadline { return .Hold { until: soon } }
+    }
+    .Hold { until: deadline }
+}
+
+priv fn Timeline.forget(mut t: Timeline) {
+    t.mine.clear()
+    t.theirs.clear()
+    t.loud.clear()
+}
+
+priv fn newest_of(spans: Vec<Span>) -> f64 {
+    let count = spans.len()
+    if count == 0 { std.f64.NEG_INFINITY } else { spans[count - 1].ended }
+}
+
+/// Until when there is sound without a gap from `at` on. Less than `at` if there is none then.
+priv fn reach(spans: Vec<Span>, at: f64) -> f64 {
+    for span in spans {
+        if span.began <= at && span.ended >= at { return span.ended }
+    }
+    std.f64.NEG_INFINITY
+}
+
+priv fn extend(mut spans: Vec<Span>, began: f64, ended: f64, gap: f64) {
+    let count = spans.len()
+    if count > 0 && began <= spans[count - 1].ended + gap {
+        if ended > spans[count - 1].ended { spans[count - 1].ended = ended }
+        if began < spans[count - 1].began { spans[count - 1].began = began }
+        return
+    }
+    spans.retain { span => span.ended > ended - MEMORY }
+    spans.push(Span { began, ended })
+}
