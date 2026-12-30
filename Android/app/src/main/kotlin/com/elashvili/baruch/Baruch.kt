@@ -23,7 +23,9 @@ class Baruch(private val context: Context) {
     var live by mutableStateOf<Live?>(null); private set
     var lines by mutableStateOf<List<Said>>(emptyList()); private set
     var calls by mutableStateOf<List<PastCall>>(emptyList()); private set
-    var libraryProblem by mutableStateOf<String?>(null); private set
+    var libraryProblem by mutableStateOf<LibraryProblem?>(null); private set
+    /** Calls whose last save failed. They are only in memory, or newer there, and lost if Baruch ends. */
+    var unsaved by mutableStateOf<Set<String>>(emptySet()); private set
     var report by mutableStateOf<Report?>(null); private set
     var hasKey by mutableStateOf(secrets["claude"] != null); private set
     /** Something to tell the user once. */
@@ -54,8 +56,10 @@ class Baruch(private val context: Context) {
     }
 
     private var onShared: (JSONObject) -> Unit = {}
-    /** Called when a call is over: its id, whether anything of it is saved, and whether its notes are written. */
+    /** Called when a call is over: its id, whether anything of it is kept (`unsaved` says if that isn't on the disk), and whether its notes are written. */
     var onDone: (String, Boolean, Boolean) -> Unit = { _, _, _ -> }
+    /** Called when `unsaved` has changed. */
+    var onUnsaved: () -> Unit = {}
     /** For checks: all news as it comes. */
     var spy: (String, JSONObject) -> Unit = { _, _ -> }
 
@@ -73,13 +77,19 @@ class Baruch(private val context: Context) {
                 UsageKey.HEBREW_MODEL to UsageValue.flag(context.app.models.hasHebrew), UsageKey.SECONDS_TO_START to UsageValue.number(secondsToStart),
                 // Roughly those of both: the shared code tells only its range.
                 UsageKey.PROBLEMS to (UsageValue.shared(json.getJSONObject("values").optString("problems").takeIf { it != "0" }) ?: amount(Usage.problemCount))))
-            "calls" -> { calls = json.list("calls", ::PastCall); isWriting = json.getBoolean("isWriting"); libraryProblem = json.text("problem"); isLoaded = json.getBoolean("isLoaded"); savedCalls = if (json.getString("query").isEmpty()) calls.size else savedCalls; tellOpened() }
+            "calls" -> { calls = json.list("calls", ::PastCall); isWriting = json.getBoolean("isWriting"); libraryProblem = LibraryProblem.of(json); isLoaded = json.getBoolean("isLoaded"); savedCalls = if (json.getString("query").isEmpty()) calls.size else savedCalls; tellOpened(); tellUnsaved(json.texts("unsaved").toSet()) }
             "report" -> report = Report(json)
             "shared" -> onShared(json)
             "fileProblem" -> notice = "${json.getString("name")}: ${json.getString("why")}"
-            "done" -> onDone(json.getString("id"), json.getBoolean("isSaved"), json.getBoolean("isWritten"))
+            "done" -> {
+                val id = json.getString("id")
+                tellUnsaved(if (json.optBoolean("isUnsaved")) unsaved + id else unsaved - id)
+                onDone(id, json.getBoolean("isSaved"), json.getBoolean("isWritten"))
+            }
         }
     }
+
+    private fun tellUnsaved(new: Set<String>) { if (new != unsaved) { unsaved = new; onUnsaved() } }
 
     // MARK: For `Usage`
 
@@ -189,7 +199,11 @@ class Baruch(private val context: Context) {
     fun rename(id: String, title: String) { shared.send("renameCall", "id" to id, "name" to title.trim()) }
     fun renameSpeaker(call: String, was: String, name: String) { shared.send("renameSpeaker", "id" to call, "was" to was, "name" to name.trim()) }
     fun writeNotes(id: String) { Usage.used(UsageAction.RETRY); shared.send("writeNotes", "id" to id) }
-    fun delete(ids: List<String>) { Usage.used(UsageAction.DELETE); shared.send("delete", "ids" to ids); ids.forEach(recordings::delete) }
+    /** Those that couldn't be saved. They are also tried every half minute. */
+    fun saveAgain() = shared.send("saveAgain")
+    /** Since the start. */
+    val deleted = mutableSetOf<String>()
+    fun delete(ids: List<String>) { Usage.used(UsageAction.DELETE); deleted += ids; shared.send("delete", "ids" to ids); ids.forEach(recordings::delete) }
     /** The notes as text, for other apps: plain, html, markdown, title and fileName. */
     fun export(id: String, onReady: (JSONObject) -> Unit) { onShared = onReady; shared.send("share", "id" to id) }
 }

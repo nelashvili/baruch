@@ -29,6 +29,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -75,7 +76,7 @@ import java.time.format.FormatStyle
         (context.app.updater.state as? Updater.State.Ready)?.let { item(key = "update") { UpdateBanner(it.version) } }
         if (context.app.updater.state == Updater.State.Installing) item(key = "installing") { Banner("Updating Baruch…", "It closes when the new version is in place.") }
         item(key = "form") { StartForm() }
-        baruch.libraryProblem?.let { item(key = "problem") { Banner("Some calls can't be shown", it) } }
+        baruch.libraryProblem?.let { item(key = "problem") { Banner(it.title, it.why) } }
         item(key = "calls") {
             if (chosen.isEmpty()) Row(Modifier.fillMaxWidth().padding(top = 12.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
                 Field(search, "Search calls", Modifier.weight(1f)) { search = it; baruch.search(it) }
@@ -114,6 +115,15 @@ import java.time.format.FormatStyle
 @Composable fun DeleteDialog(count: Int, close: () -> Unit, delete: () -> Unit) = AlertDialog(close, title = { Text(if (count == 1) "Delete this call?" else "Delete $count calls?") },
     text = { Text("Its transcript, notes and any recording are gone for good.".let { if (count == 1) it else it.replace("Its", "Their") }) }, containerColor = theme.card,
     confirmButton = { TextButton({ close(); delete() }) { Text("Delete", color = theme.red) } }, dismissButton = { TextButton(close) { Text("Cancel") } })
+
+/** When the user wants an update while a call can't be saved. */
+@Composable fun LossDialog() {
+    val updater = LocalContext.current.app.updater; val baruch = LocalContext.current.app.baruch
+    LaunchedEffect(baruch.unsaved.isEmpty()) { if (baruch.unsaved.isEmpty()) updater.asksAboutLoss = false }
+    if (updater.asksAboutLoss) AlertDialog({ updater.asksAboutLoss = false }, title = { Text("Update and lose a call?") }, containerColor = theme.card,
+        text = { Text(listOfNotNull(baruch.libraryProblem?.why?.sentence(), "Baruch keeps trying for as long as it runs. The update closes it, and what isn't saved is lost.").joinToString("\n\n")) },
+        confirmButton = { TextButton(updater::installAnyway) { Text("Update and lose it", color = theme.red) } }, dismissButton = { TextButton({ updater.asksAboutLoss = false }) { Text("Cancel") } })
+}
 
 @Composable private fun StartForm() {
     val context = LocalContext.current; val app = context.app; val baruch = app.baruch; val choices = baruch.choices

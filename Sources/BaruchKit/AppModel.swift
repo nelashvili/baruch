@@ -53,6 +53,7 @@ public final class AppModel {
         didSet {
             guard selected != oldValue else { return }
             deleteProblem = nil
+            if let selection { library.saveAgain(selection) }
         }
     }
     /// Why what is selected is still there after the user deleted it.
@@ -381,6 +382,16 @@ public final class AppModel {
         return session.state != .idle || isWaiting || !library.writing.isEmpty || isDownloading
     }
 
+    /// A call whose last save failed is only in memory. Not part of `isBusy`: it may stay so for long, and what the user asks for goes on.
+    package var hasUnsaved: Bool { library.hasUnsaved }
+
+    /// Tries it once more. Why it still isn't saved, or nil if everything is.
+    package func saveAll() -> String? {
+        session.save()
+        library.saveAgain()
+        return library.hasUnsaved ? library.problem ?? "" : nil
+    }
+
     /// Whether something was typed or added for the next call. It isn't saved anywhere.
     package var hasDraft: Bool { !setup.background.isEmpty || !shelf.shown.isEmpty }
 
@@ -589,9 +600,9 @@ public final class AppModel {
         if selection == session.callID { selection = nil }
     }
 
-    /// Saves the call. Baruch may end right after, so the call counts as ended now. Can be called more than once.
+    /// Saves the call, and those that couldn't be saved before. Baruch may end right after, so the call counts as ended now. Can be called more than once.
     public func willQuit() {
-        session.save()
+        _ = saveAll()
         session.stopWaitingPrograms()
         if isLive { tellCallEnded(.baruchQuit) }
     }
@@ -667,6 +678,7 @@ public final class AppModel {
             .init(id: lookup.id, query: lookup.query, place: lookup.isAboutCall == true ? .call : lookup.isFile == true ? .files : lookup.isWeb ? .web : .accounts, facts: lookup.facts.map { .init(text: $0.text, source: $0.source) })
         }
         report.files = call.files ?? []
+        report.isUnsaved = library.isUnsaved(id)
         return report
     }
 

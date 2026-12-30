@@ -138,6 +138,13 @@ pub struct Failed {
     pub failure: Failure
 }
 
+/// A call that is over: `World.done`.
+pub struct Over {
+    pub id: str
+    pub is_saved: bool
+    pub is_written: bool
+}
+
 // MARK: The world
 
 pub struct World {
@@ -167,6 +174,12 @@ pub struct World {
     pub is_loaded: bool
     pub unreadable: u64
     pub problem: Option<str>
+    /// Calls whose last write failed. What is here is newer than their files, or all there is of them.
+    pub unsaved: Vec<str>
+    /// When they are written again by themselves, by `ms`.
+    pub saves_again_at: Option<i64>
+    /// Over, with a file still to be written before that is told.
+    pub overs: Vec<Over>
     pub failures: Vec<Failed>
     pub writings: Vec<Writing>
     pub my_voice: Option<MyVoice>
@@ -452,8 +465,6 @@ pub struct Session {
     pub is_automatic: bool = false
     pub is_quiet: bool = false
     pub is_over: bool = false
-    /// Ended without a key. Nothing more is asked for it once another call is on screen.
-    pub is_left: bool = false
     pub notes: baruch_core.prompts.Notes
     pub is_updating: bool = false
     pub notes_error: Option<Failure> = .None

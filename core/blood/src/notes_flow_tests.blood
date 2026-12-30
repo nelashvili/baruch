@@ -56,6 +56,20 @@ test "the final notes end once, also from what was saved" {
     assert again.step(.FinalCame { request: 1 }, at(40)).is_empty()
 }
 
+test "after the end only an answer on its way is finished" {
+    let f = started()
+    let answer = asked(f.step(says(0, .Them, 0, true), at(0)))
+    let _ = f.step(.Update { by_itself: false }, at(10))
+    assert f.step(.Ended, at(70000)) == [Action.Cancel { request: 3 }, Action.UpdateEnded, Action.Over]
+    assert f.wake_at() is .None
+    assert f.step(.Update { by_itself: false }, at(70010)).is_empty()
+    assert f.step(.Tick, at(200000)).is_empty()
+    assert f.step(.Replied { request: answer, text: "- In May\n- After the beta" }, at(200010)).len() > 0
+    // Its hints have no talk to follow any more.
+    assert f.hints() == .Nothing
+    assert f.step(.Finish { retry_after: 5000 }, at(200020)) == [Action.Over, Action.AskFinal { request: 4, seconds: 240 }]
+}
+
 test "what isn't a saved call is refused" {
     assert Flow.load([]) is .None
     let saved = started().save()

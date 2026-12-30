@@ -145,6 +145,7 @@ pub fn Session.stop(mut s: Session, mut w: World, ending: str) {
     s.update_names()
     s.learn_my_voice(mut w)
     s.save(mut w)
+    if s.has_notes { s.tell_flow(mut w, .Ended) }  // An answer that is on its way still comes.
     s.count_up(mut w)
     let is_kept = w.has_call(s.call)
     w.tell("usage", s.ended_for_usage(w, ending, is_kept))
@@ -152,10 +153,7 @@ pub fn Session.stop(mut s: Session, mut w: World, ending: str) {
     s.stage = .Idle
     s.translates_until = .Some(w.ms + 5000)
     if !is_kept { return w.done(s.call, false, false) }  // Nobody spoke, so nothing is kept.
-    if !w.settings.has_key {
-        s.is_left = true  // An answer that is on its way still comes.
-        return w.done(s.call, true, false)
-    }
+    if !w.settings.has_key { return w.done(s.call, true, false) }
     s.write_final(mut w, true)
 }
 
@@ -243,7 +241,7 @@ pub fn Session.save(mut s: Session, mut w: World) {
         call.lookups = if found.len() > 0 { .Some(found) } else { .None }
     }
     call.files = if s.files.len() > 0 { .Some([f.name.clone() for f in s.files]) } else { .None }
-    if s.stage != .Stopping && old is .Some(before) && before.written() == call.written() { return }
+    if s.stage != .Stopping && !w.is_unsaved(s.call) && old is .Some(before) && before.written() == call.written() { return }
     call.duration = w.date - began
     w.save(call)
 }

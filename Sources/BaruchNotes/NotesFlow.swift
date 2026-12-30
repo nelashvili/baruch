@@ -53,7 +53,7 @@ struct NotesFlow: Equatable, Sendable {
 
     enum Event: Equatable, Sendable, Codable {
         case start
-        /// The call is over.
+        /// The call is over, with everything that goes on for it.
         case stop
         /// Write the final notes. After a failure that may pass they are tried once more, that many milliseconds later.
         case finish(retryAfter: Int)
@@ -81,6 +81,8 @@ struct NotesFlow: Equatable, Sendable {
         case failed(request: Int, Problem)
         /// Only the time.
         case tick
+        /// The call is over, and its final notes come later or not at all. Only answers on their way are finished.
+        case ended
     }
 
     /// Lines next to each other, by their places in the order they were said.
@@ -249,7 +251,7 @@ struct NotesFlow: Equatable, Sendable {
         var out: [Action] = []
         // First what the time brings. But nothing is asked for only to be called off.
         switch event {
-        case .stop, .finish, .leaveFinal, .quiet(true): break
+        case .stop, .finish, .leaveFinal, .ended, .quiet(true): break
         default: pass(now, &out)
         }
         switch event {
@@ -304,6 +306,10 @@ struct NotesFlow: Equatable, Sendable {
             out.append(.finalDone(request: request))
         case .failed(let request, let problem): failed(request, problem, now, &out)
         case .tick: break
+        case .ended:
+            endNotes(&out)
+            stopFollowing(&out)
+            out.append(.over)
         }
         return out
     }
@@ -327,7 +333,8 @@ struct NotesFlow: Equatable, Sendable {
         if settings.keepsReady, !isOver { out.append(.getReady(answers: settings.isAutomatic, hints: followed != nil)) }
     }
 
-    private mutating func stop(_ out: inout [Action]) {
+    /// Nothing new begins after this.
+    private mutating func endNotes(_ out: inout [Action]) {
         isOver = true
         timer = .off
         if let notesRun {
@@ -335,6 +342,10 @@ struct NotesFlow: Equatable, Sendable {
             self.notesRun = nil
             out.append(.updateEnded)
         }
+    }
+
+    private mutating func stop(_ out: inout [Action]) {
+        endNotes(&out)
         for run in answerRuns { discard(run.answer, &out) }
         stopFollowing(&out)
         out.append(.over)

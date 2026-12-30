@@ -75,7 +75,7 @@ final class Updater {
             let isNew = .now - start < .seconds(60)
             if isAutomatic, let staged, UserDefaults.standard.string(forKey: Self.triedKey) != staged.version.description {
                 func may(isOnCall: Bool) -> Bool {
-                    Self.mayRestart(isBusy: model.isBusy, isOnCall: isOnCall, hasDraft: model.hasDraft,
+                    Self.mayRestart(isBusy: model.isBusy, isUnsaved: model.hasUnsaved, isOnCall: isOnCall, hasDraft: model.hasDraft,
                                     isUntouched: isNew && model.setup == setup && model.selection == nil, hasWindow: hasWindow)
                 }
                 // Asked last, because it takes a moment, in which the user can do something.
@@ -105,9 +105,9 @@ final class Updater {
     private var hasWindow: Bool { NSApp.isHidden || NSApp.windows.contains { $0.canBecomeMain && $0.isVisible || $0.isMiniaturized } }
 
     /// Someone on a call is about to press Start, and must find Baruch there. A draft is what was typed or added for the next call,
-    /// which is lost when Baruch ends, also when its window is closed.
-    nonisolated static func mayRestart(isBusy: Bool, isOnCall: Bool, hasDraft: Bool, isUntouched: Bool, hasWindow: Bool) -> Bool {
-        !isBusy && !isOnCall && !hasDraft && (isUntouched || !hasWindow)
+    /// which is lost when Baruch ends, also when its window is closed. So is a call that couldn't be saved.
+    nonisolated static func mayRestart(isBusy: Bool, isUnsaved: Bool, isOnCall: Bool, hasDraft: Bool, isUntouched: Bool, hasWindow: Bool) -> Bool {
+        !isBusy && !isUnsaved && !isOnCall && !hasDraft && (isUntouched || !hasWindow)
     }
 
     // MARK: Getting it
@@ -260,7 +260,7 @@ final class Updater {
 
     // MARK: Putting it in place
 
-    /// Asked for by the user. A draft goes only if they say so. A call can begin while they are asked.
+    /// Asked for by the user. A draft goes only if they say so, and as when quitting, so does a call that can't be saved. A call can begin while they are asked.
     func restart(_ model: AppModel) {
         isWanted = true
         guard !model.hasDraft || confirmsLoss(), !model.isBusy else { return }

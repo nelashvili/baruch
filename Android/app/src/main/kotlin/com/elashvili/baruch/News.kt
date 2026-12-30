@@ -63,6 +63,13 @@ class PastCall(json: JSONObject) {
     val status = json.text("status")
 }
 
+/** What is wrong with the saved calls. */
+class LibraryProblem(val title: String, val why: String) {
+    companion object {
+        fun of(calls: JSONObject) = calls.text("problem")?.let { LibraryProblem(if (calls.texts("unsaved").isEmpty()) "Some calls can't be shown" else "A call isn't saved yet", it) }
+    }
+}
+
 class Task(val task: String, val owner: String?, val due: String?)
 
 class Report(json: JSONObject) {

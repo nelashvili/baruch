@@ -11,6 +11,7 @@ import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Log
 import androidx.lifecycle.LifecycleService
 import com.elashvili.baruch.Baruch.Listening
@@ -21,8 +22,8 @@ import kotlin.math.log10
 import kotlin.math.sqrt
 
 /**
- * Listens to a call, also with the app closed, and stays until its notes are written, so that Android lets them finish. The
- * next call can begin meanwhile. Nothing runs in between.
+ * Listens to a call, also with the app closed, and stays until its notes are written, so that Android lets them finish,
+ * and for a while until the call is saved (AfterCall.kt). The next call can begin meanwhile. Nothing runs in between.
  */
 class CallService : LifecycleService() {
     private val main = Handler(Looper.getMainLooper())
@@ -37,8 +38,9 @@ class CallService : LifecycleService() {
     private var next: Boolean? = null
     /** What went wrong in the last call is told, so nothing more is said about it being empty. */
     private var hadProblem = false
-    /** Calls whose notes are being written. */
-    private val writing = mutableSetOf<String>()
+    private val after = AfterCall()
+    /** Those that were told of as not saved, and whether their notes are written. */
+    private val unsaved = mutableMapOf<String, Boolean>()
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
@@ -59,7 +61,7 @@ class CallService : LifecycleService() {
     }
 
     private fun begin(roomOnly: Boolean) {
-        isRunning = true; baruch.isInCall = true; isStopped = false; ending = Baruch.Ending.USER; end = CallEnd(); next = null
+        isRunning = true; baruch.isInCall = true; isStopped = false; ending = Baruch.Ending.USER; end = CallEnd(); next = null; after.begin(); main.removeCallbacks(restLater)
         Usage.forgetProblems()
         getSystemService(NotificationManager::class.java).apply {
             createNotificationChannel(NotificationChannel(CHANNEL, "During a call", NotificationManager.IMPORTANCE_LOW))
@@ -68,17 +70,22 @@ class CallService : LifecycleService() {
         startForeground(NOTE, note("Getting ready…"), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         awake.acquire(6 * 3_600_000L)
         baruch.onDone = ::finished
+        baruch.onUnsaved = ::savedMore
         baruch.listening = Listening(Listening.State.STARTING)
         thread(name = "call") { listen(roomOnly) }
     }
 
     /** Ends when there is nothing left to do. */
     private fun rest() {
-        if (isRunning || writing.isNotEmpty()) return
+        val stage = after.next(isRunning, baruch.unsaved.isNotEmpty(), SystemClock.uptimeMillis())
+        if (stage == AfterCall.Next.WORK) return
         if (awake.isHeld) awake.release()
         baruch.isInCall = false
-        stopSelf()
+        if (stage == AfterCall.Next.REST) return stopSelf()
+        update("A call isn't saved yet", canStop = false)
+        if (!main.hasCallbacks(restLater)) main.postDelayed(restLater, AfterCall.LONGEST)
     }
+    private val restLater = Runnable(::rest)
 
     private fun show(listening: Listening) = main.post { baruch.listening = listening }
 
@@ -132,14 +139,14 @@ class CallService : LifecycleService() {
         val isWhole = recorder.finish()
         // Whatever happened, or the next call would be taken for more of this one.
         main.post {
-            writing += id
+            after.writing += id
             hadProblem = problem != null
             if (!isWhole) Usage.problem(UsageArea.SAVING, UsageCode.RECORDING_NOT_SAVED)
             if (!baruch.recordings.settle(id, isWhole)) tell("The recording couldn't be saved. The phone may be full.")
             update("Writing the notes", canStop = false)
             baruch.end(ending)
             // In case no answer ever comes. Names and notes together give up sooner than this.
-            main.postDelayed({ if (writing.remove(id)) rest() }, 5 * 60_000L)
+            main.postDelayed({ if (after.writing.remove(id)) rest() }, 5 * 60_000L)
         }
         return problem
     }
@@ -208,7 +215,7 @@ class CallService : LifecycleService() {
                 if (isStopped) break
                 if (++failures > 5) {
                     Usage.problem(UsageArea.SOUND, UsageCode.RECORDING_STOPPED, goesOn = false); ending = Baruch.Ending.PROBLEM
-                    return "Baruch lost the sound of the call. What was said until then is saved."
+                    return "Baruch lost the sound of the call." + if (baruch.unsaved.isEmpty()) " What was said until then is saved." else ""
                 }
                 Thread.sleep(300)
                 app.helper.ensureRunning()
@@ -225,10 +232,25 @@ class CallService : LifecycleService() {
     }
 
     private fun finished(id: String, isSaved: Boolean, isWritten: Boolean) {
-        writing -= id
-        if (isSaved) notify(if (isWritten) "Your notes are ready" else "The transcript is saved", listOfNotNull(if (isWritten || !baruch.hasKey) null else "The notes couldn't be written yet.",
-            baruch.recordings[id]?.until?.let { "The recording is deleted ${Recordings.length(baruch.choices.keepsSoundFor)} after the call unless you keep it." }).joinToString(" ").ifEmpty { null }, id)
+        after.writing -= id
+        if (isSaved) tellOver(id, isWritten)
         else { baruch.recordings.delete(id); if (!hadProblem) tell("Baruch heard nobody speak, so there are no notes.") }
+        rest()
+    }
+
+    private fun tellOver(id: String, isWritten: Boolean) {
+        val isUnsaved = id in baruch.unsaved
+        if (isUnsaved) unsaved[id] = isWritten else unsaved -= id
+        val (title, text) = AfterCall.told(isWritten, isUnsaved, baruch.hasKey, baruch.recordings[id]?.until?.let { "The recording is deleted ${Recordings.length(baruch.choices.keepsSoundFor)} after the call unless you keep it." })
+        notify(title, text, id)
+    }
+
+    /** Or less. What was said of a call that is saved by now isn't true any more. */
+    private fun savedMore() {
+        for ((id, isWritten) in unsaved.filterKeys { it !in baruch.unsaved }) {
+            unsaved -= id
+            if (id in baruch.deleted) getSystemService(NotificationManager::class.java).cancel(id, DONE_NOTE) else tellOver(id, isWritten)
+        }
         rest()
     }
 

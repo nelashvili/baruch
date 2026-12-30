@@ -159,14 +159,14 @@ public struct CallReportView: View {
         case .writing:
             HStack(spacing: 10) {
                 ProgressView().controlSize(.small)
-                Text("Writing up the call. The transcript is already saved.").font(.system(size: 13)).foregroundStyle(Theme.body)
+                Text(report.isUnsaved ? "Writing up the call. The transcript isn't saved yet." : "Writing up the call. The transcript is already saved.").font(.system(size: 13)).foregroundStyle(Theme.body)
             }
             .padding(16).frame(maxWidth: .infinity, alignment: .leading).card()
             draft
         case .failed(let problem):
             VStack(alignment: .leading, spacing: 10) {
                 ProblemBanner(afterCall: problem, onFix: actions.fix)
-                writeNow("The transcript is saved.")
+                writeNow(report.isUnsaved ? "The transcript isn't saved yet." : "The transcript is saved.")
             }
             draft
         case .notWritten:

@@ -560,6 +560,8 @@ public struct CallReport: Identifiable, Equatable, Sendable {
     public var lookups: [LookedUp] = []
     /// The names of the files the user gave.
     public var files: [String] = []
+    /// The last save failed.
+    public var isUnsaved = false
 
     var hasTranslation: Bool { transcript.contains { $0.translation != nil && TranscriptLine.isSurelyAnotherLanguage($0.text) } }
 

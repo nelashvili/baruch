@@ -25,6 +25,7 @@ struct BaruchApp: App {
         let session = model.session
         session.readsAnyTab = AutomatedRun.readsAnyTab
         CleanExit.willQuit = { model.willQuit() }
+        CleanExit.saveAll = { model.saveAll() }
         CleanExit.timeLeft = { session.secondsBehind }
         // Not tied to the window: macOS may not open one when the app starts in the background.
         Task { await AutomatedRun.runIfRequested(session) }

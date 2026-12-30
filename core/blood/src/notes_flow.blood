@@ -64,6 +64,7 @@ pub enum Event {
     FinalCame { request: i64 }
     Failed { request: i64, problem: Problem }
     Tick
+    Ended
 }
 
 @derive(Copy, Eq, Show, bind.Pack)
@@ -243,7 +244,7 @@ pub fn Flow.wake_at(f: Flow) -> Option<i64> {
 pub fn Flow.step(mut f: Flow, event: Event, now: Moment) -> Vec<Action> {
     let out: Vec<Action> = []
     // First what the time brings. But nothing is asked for only to be called off.
-    let calls_off = match event { .Stop | .Finish { .. } | .LeaveFinal => true, .Quiet(is_on) => is_on, _ => false }
+    let calls_off = match event { .Stop | .Finish { .. } | .LeaveFinal | .Ended => true, .Quiet(is_on) => is_on, _ => false }
     if !calls_off { f.pass(now, mut out) }
     match event {
         .Start => if !f.is_over {
@@ -298,6 +299,11 @@ pub fn Flow.step(mut f: Flow, event: Event, now: Moment) -> Vec<Action> {
         },
         .Failed { request, problem } => f.failed(request, problem, now, mut out),
         .Tick => {}
+        .Ended => {
+            f.end_notes(mut out)
+            f.stop_following(mut out)
+            out.push(.Over)
+        }
     }
     out
 }
@@ -322,13 +328,18 @@ priv fn Flow.get_ready(f: Flow, mut out: Vec<Action>) {
     if f.settings.keeps_ready && !f.is_over { out.push(.GetReady { answers: f.settings.is_automatic, hints: f.followed is .Some(_) }) }
 }
 
-priv fn Flow.stop(mut f: Flow, mut out: Vec<Action>) {
+/// Nothing new begins after this.
+priv fn Flow.end_notes(mut f: Flow, mut out: Vec<Action>) {
     f.is_over = true
     f.timer = .Off
     if std.mem.replace(mut f.notes_run, .None) is .Some(run) {
         out.push(.Cancel { request: run.request })
         out.push(.UpdateEnded)
     }
+}
+
+priv fn Flow.stop(mut f: Flow, mut out: Vec<Action>) {
+    f.end_notes(mut out)
     for answer in [run.answer for run in f.answer_runs] { f.discard(answer, mut out) }
     f.stop_following(mut out)
     out.push(.Over)

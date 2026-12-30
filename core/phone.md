@@ -22,7 +22,9 @@ sends it. Only phone_asks.blood can make one, and one that searches the web only
 - **Blood**: the call going on, calls that still wait for their final notes, and every saved call as it is on disk.
 - **C** (Android/core/phone.c): nothing. It copies bytes between Java arrays and the core, and checks for exceptions and traps.
 - **Kotlin**: PhoneCore.kt has the handle and the files, CallCore.kt the thread and the timer. Each file is written under another name, brought
-  to the disk and then renamed. A saved call that can't be read is counted, told of and never touched.
+  to the disk and then renamed. A saved call that can't be read is counted, told of and never touched. One that couldn't be written is in
+  `World.unsaved`, and is written again as it is then: every 30 seconds, when it is opened or changed, and with each save while the call goes on.
+  Or with the command `saveAgain`. The `calls` news lists them as `unsaved`, and `done` waits for the last write and says `isUnsaved` if that failed.
 
 ## Threads
 
@@ -48,10 +50,11 @@ After that the event is skipped. What a trapped step had allocated is lost until
 
 `Android/shared/record` runs the Swift bridge on a Mac with a made-up AI and clock, and records whole calls: `core/fixtures/phone-calls.jsonl`,
 or as many as you like made up by chance. `PhoneCallsTest` does them again with the real core and compares everything that comes out. Of 900 more made
-up by chance, 870 came out the same. What differs:
+up by chance, about 855 came out the same. A few of the others are different ones each time Swift is recorded, because its order within an instant is
+chance. What differs:
 
 - The order of things that are due in the same millisecond, and what follows from it.
-- A call that ends without a key, or has its final notes already: Swift went on asking for its live notes even when the next call had begun.
+- Whether the recorder still found the transcript that an `ask` names, before Swift deleted it.
 - When the next call begins or the time is up, Swift sometimes asked for names and called that off at once. Blood doesn't ask.
 - The phone's own time zone counts. What a problem in the log or a failed write says is worded differently.
 

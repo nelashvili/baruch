@@ -62,6 +62,7 @@ class MainActivity : ComponentActivity() {
                         isLive -> LiveScreen()
                         else -> HomeScreen(now, { look(); repairs = step != null }, { showsSettings = true }) { open(it) }
                     }
+                    LossDialog()
                     SnackbarHost(messages, Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(8.dp))
                 }
             }

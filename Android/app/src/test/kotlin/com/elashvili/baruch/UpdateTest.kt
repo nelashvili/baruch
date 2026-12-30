@@ -20,9 +20,9 @@ class UpdateTest {
     @Test fun theHighestForAndroidIsTaken() = assertEquals("0.10",
         newest(release("Baruch-0.11-update.zip", "Baruch-0.11.apk"), release("Baruch-0.4-update.apk"), release("Baruch-0.10.apk", "Baruch-0.10-update.apk")))
     @Test fun itNeverInstallsUnderSomeone() {
-        fun may(automatic: Boolean = true, front: Boolean = false, draft: Boolean = false, call: Boolean = false, asked: Boolean = false) = Updater.mayInstallQuietly(automatic, front, draft, call, asked)
+        fun may(automatic: Boolean = true, front: Boolean = false, draft: Boolean = false, unsaved: Boolean = false, call: Boolean = false, asked: Boolean = false) = Updater.mayInstallQuietly(automatic, front, draft, unsaved, call, asked)
         assertTrue(may())
-        assertTrue(listOf(may(automatic = false), may(front = true), may(draft = true), may(call = true), may(asked = true)).none { it })
+        assertTrue(listOf(may(automatic = false), may(front = true), may(draft = true), may(unsaved = true), may(call = true), may(asked = true)).none { it })
     }
     @Test fun workInProgressAndNoWifiStandInTheWay() {
         assertEquals(null, Updater.obstacle(isWorking = false, isFetchingModels = false, hasWifi = true))

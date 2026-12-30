@@ -1,7 +1,7 @@
 namespace baruch_core.phone
 
 // Every saved call, and the writing of final notes: CallLibrary.swift. A call is written to its file whenever it changes. One whose file can't
-// be read is counted and told of, and its file is never written or deleted.
+// be read is counted and told of, and its file is never written or deleted. One that couldn't be written is written again until it is.
 
 pub fn place_of_call(id: str) -> str { "calls/$id.json" }
 
@@ -46,6 +46,26 @@ pub fn World.save(mut w: World, call: SavedCall) {
     w.out.push(.Write { place: place_of_call(call.id), body: call.written() })
 }
 
+/// Between tries to write what couldn't be written. A call that goes on is also tried each time it is saved.
+priv const SAVES_AGAIN: i64 = 30000
+
+pub fn World.is_unsaved(w: World, id: str) -> bool { w.unsaved.contains(id) }
+
+/// Writes the call as it is now, if its last write failed. Without an id all of them.
+pub fn World.save_again(mut w: World, id: Option<str>) {
+    if id is .None { w.saves_again_at = .None }
+    for one in w.unsaved.clone() {
+        if id is .Some(only) && only != one { continue }
+        if w.call(one) is .Some(call) { w.out.push(.Write { place: place_of_call(one), body: call.written() }) }
+    }
+    w.save_again_later()
+}
+
+/// Unless that is on its way already.
+pub fn World.save_again_later(mut w: World) {
+    if w.unsaved.is_empty() { w.saves_again_at = .None } else if w.saves_again_at is .None { w.saves_again_at = .Some(w.ms + SAVES_AGAIN) }
+}
+
 /// One from disk, as the app starts.
 pub fn World.load(mut w: World, file: [u8]) {
     let call = try { SavedCall.read(file)? } catch { _ => {
@@ -65,11 +85,19 @@ pub fn World.loaded(mut w: World) {
 }
 
 pub fn World.wrote(mut w: World, place: str, why_not: Option<str>) {
-    if call_in(place).len() == 0 { return }
+    let id = call_in(place)
+    if id.len() == 0 { return }
+    let was_unsaved = w.is_unsaved(id)
+    w.unsaved.retain { u => u != id }
     if why_not is .Some(why) {
-        w.trouble(.Saving, .CallNotSaved, true)
+        // Told once until it is saved, not at every try.
+        if !was_unsaved { w.trouble(.Saving, .CallNotSaved, true) }
         w.problem = .Some("This call couldn't be saved: $why")
-    } else { w.problem = .None }
+        if w.has_call(id) { w.unsaved.push(id.clone()) }
+    } else if w.unsaved.is_empty() { w.problem = .None }
+    w.save_again_later()
+    for one in w.overs { if one.id == id { w.tell_done(one) } }
+    w.overs.retain { o => o.id != id }
 }
 
 pub fn World.delete(mut w: World, id: str) { w.out.push(.Delete { place: place_of_call(id) }) }
@@ -86,6 +114,11 @@ pub fn World.deleted(mut w: World, place: str, is_gone: bool) -> u64 {
         w.entries.retain { e => e.id != id }
     }
     w.failures.retain { f => f.id != id }
+    if w.is_unsaved(id) {
+        w.unsaved.retain { u => u != id }
+        if w.unsaved.is_empty() { w.problem = .None }
+        w.save_again_later()
+    }
     for i in 0..w.writings.len() {
         if w.writings[i].id != id || w.writings[i].session == 0 || w.writings[i].is_written is .Some(_) { continue }
         w.writings[i].is_written = .Some(false)
@@ -209,12 +242,21 @@ pub fn World.final_failed(mut w: World, session: u64, failure: Failure) {
     w.failed(.Notes, failure, false)
 }
 
+/// The call is over. `is_saved` is whether anything of it is kept. Told once it is known whether that is on disk too.
 pub fn World.done(mut w: World, id: str, is_saved: bool, is_written: bool) {
+    let one = Over { id: id.clone(), is_saved, is_written }
+    let file = place_of_call(id)
+    for o in w.out { if o is .Write { place, body: _ } && place == file { return w.overs.push(one) } }
+    w.tell_done(one)
+}
+
+priv fn World.tell_done(mut w: World, one: Over) {
     let told = Writer.new()
     told.open()
-    told.put_text("id", id)
-    told.put_flag("isSaved", is_saved)
-    told.put_flag("isWritten", is_written)
+    told.put_text("id", one.id)
+    told.put_flag("isSaved", one.is_saved)
+    told.put_flag("isWritten", one.is_written)
+    if w.is_unsaved(one.id) { told.put_flag("isUnsaved", true) }
     told.close()
     w.tell("done", told.text())
 }

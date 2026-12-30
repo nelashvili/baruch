@@ -228,6 +228,7 @@ final class PhoneCall {
         updateNames()
         learnMyVoice()
         save()
+        notes?.end()
         countUp()
         var values = tally.values(ending: ending, began: began, isKept: library.call(id) != nil)
         values[.fellBehind] = nil  // Nothing measures that on the phone.
@@ -295,7 +296,7 @@ final class PhoneCall {
             call.lookups = found.isEmpty ? nil : found
         }
         call.files = files.isEmpty ? nil : files.map(\.name)
-        guard call != old || state == .stopping else { return }
+        guard call != old || state == .stopping || library.isUnsaved(callID) else { return }
         call.duration = Date().timeIntervalSince(began)
         library.save(call)
     }

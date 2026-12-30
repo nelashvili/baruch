@@ -36,7 +36,7 @@ pub const CAREFUL: u64 = 2
 pub fn Phone.new(up: SetUp, ms: i64, date: f64) -> Phone {
     let world = World {
         settings: up.settings.clone(), ms, date, zone: up.zone.clone(), seed: up.seed, made: 0, folder: up.folder.clone(), transcripts: up.transcripts.clone(), last_request: 0,
-        last_session: 0, current: 1, open: [], queue: [], out: [], left_over: [], files_left_over: [], told: Told.new(), entries: [], is_loaded: false, unreadable: 0, problem: .None,
+        last_session: 0, current: 1, open: [], queue: [], out: [], left_over: [], files_left_over: [], told: Told.new(), entries: [], is_loaded: false, unreadable: 0, problem: .None, unsaved: [], saves_again_at: .None, overs: [],
         failures: [], writings: [], my_voice: .None, has_my_voice: false, finders: Finders.none(), level: 0, is_careful: false,
     }
     let first = Session.new(mut world, "")
@@ -166,6 +166,7 @@ priv enum Due {
     Names { session: u64 }
     /// The last translations of a call that is over. `go_on` sees to it.
     LastWords
+    Unsaved
 }
 
 priv fn sooner(mut best: Option<(i64, Due)>, at: Option<i64>, due: Due) {
@@ -183,7 +184,7 @@ priv fn Phone.next_due(p: Phone) -> Option<(i64, Due)> {
         sooner(mut best, s.keeps_up_at, .KeepUp { session: s.key })
         sooner(mut best, s.first_notes_at, .FirstNotes { session: s.key })
         for line in s.lines { sooner(mut best, line.held_until, .Held { session: s.key, line: line.n }) }
-        if s.has_notes && (!s.is_left || i == p.sessions.len() - 1) {
+        if s.has_notes {
             sooner(mut best, s.flow.wake_at(), .Notes { session: s.key })
             sooner(mut best, s.lookups.wake_at(baruch_core.lookups.Settings {}), .Lookup { session: s.key })
             sooner(mut best, s.topics.wake_at(baruch_core.topics.Settings {}), .Topic { session: s.key })
@@ -192,6 +193,7 @@ priv fn Phone.next_due(p: Phone) -> Option<(i64, Due)> {
         sooner(mut best, if s.last_look is .Some(look) { .Some(look.by) } else { .None }, .Names { session: s.key })
         sooner(mut best, s.translates_until, .LastWords)
     }
+    sooner(mut best, p.world.saves_again_at, .Unsaved)
     best
 }
 
@@ -207,6 +209,10 @@ priv fn Phone.pass_time(mut p: Phone, level: u64) {
         p.rests_until = p.world.ms + 2000
         p.news_at = .Some(p.world.ms + 2000)
         for i in 0..p.sessions.len() { if p.sessions[i].keeps_up_at is .Some(_) { p.sessions[i].keep_up(mut p.world) } }
+        if p.world.saves_again_at is .Some(at) && at <= p.world.ms {
+            p.world.saves_again_at = .None
+            if level == CAREFUL { p.world.save_again(.None) } else { p.world.save_again_later() }
+        }
         return
     }
     for _ in 0..1000 {
@@ -230,6 +236,7 @@ priv fn Phone.pass_time(mut p: Phone, level: u64) {
             .Translation { session } => p.with(session) { mut s, mut w => s.tell_translations(mut w, .Tick) },
             .Names { session } => p.with(session) { mut s, mut w => s.give_up_last_look(mut w) },
             .LastWords => {}
+            .Unsaved => p.world.save_again(.None),
         }
         p.go_on()
     }
@@ -349,9 +356,9 @@ priv struct Command {
     line: Option<Heard>
 }
 
-priv const COMMANDS: [str; 19] = [
+priv const COMMANDS: [str; 20] = [
     "setUp", "settings", "start", "line", "stop", "answerNow", "updateNotes", "lookUp", "renameSpeaker", "renameCall", "delete", "writeNotes", "open", "search", "share", "addFile",
-    "removeFile", "forgetVoice", "translate",
+    "removeFile", "forgetVoice", "translate", "saveAgain",
 ]
 
 priv fn command_in(json: [u8]) -> Command fails { Unreadable } {
@@ -404,6 +411,9 @@ priv fn Phone.do_command(mut p: Phone, c: Command) {
         p.query = baruch_core.text.text_of(baruch_core.text.trimmed(c.text ?? ""))
     } else if c.kind == "open" {
         p.open = c.id.clone()
+        if !is_careful && c.id is .Some(id) { p.world.save_again(.Some(id.clone())) }
+    } else if c.kind == "saveAgain" {
+        p.world.save_again(.None)
     } else if c.kind == "delete" {
         for i in 0..c.ids.len() {
             let id = c.ids[i].clone()
