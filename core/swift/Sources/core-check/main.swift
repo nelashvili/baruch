@@ -4,7 +4,7 @@ import Foundation
 // core-check random [count]       compares them with each other on made-up text and voices, and on every code point
 // core-check trap                 forces a trap and goes on
 // core-check bench <folder>       times both, and prints JSON
-// core-check memory <folder>      what 100,000 calls leave behind, in JSON
+// core-check memory <folder>      what 20,000 calls leave behind, in JSON
 // core-check cold swift|blood     what the first call costs, in this process
 let arguments = CommandLine.arguments
 switch arguments.dropFirst().first {

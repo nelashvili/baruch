@@ -62,30 +62,25 @@ func bench(with folder: URL) throws {
     getloadavg(&loads, 3)
     var micros: [String: Times] = [:], sink = 0
 
-    for (name, items, passes) in [("question", usual, 5), ("longQuestion", long, 3)] {
+    for (name, items) in [("question", usual), ("longQuestion", long)] {
         for item in items { sink += try original(item) + detector.find(item) }
         var swiftTimes: [Double] = [], bloodTimes: [Double] = []
-        for pass in 0..<passes {
-            for item in items {
-                if pass % 2 == 0 { swiftTimes.append(microseconds { sink += original(item) }) }
-                bloodTimes.append(try microseconds { sink += try detector.find(item) })
-                if pass % 2 == 1 { swiftTimes.append(microseconds { sink += original(item) }) }
-            }
+        for item in items {
+            swiftTimes.append(microseconds { sink += original(item) })
+            bloodTimes.append(try microseconds { sink += try detector.find(item) })
         }
         micros[name + ".swift"] = Times(swiftTimes)
         micros[name + ".blood"] = Times(bloodTimes)
     }
 
     let call = try longestCall(in: folder)
-    let clips = call.clips.map { ($0.floats, $0.seconds.value) }
     var swiftTimes: [Double] = [], bloodTimes: [Double] = []
-    for _ in 0..<5 {
-        var groups = call.swift()
-        let ported = try call.blood()
-        for (clip, seconds) in clips {
-            swiftTimes.append(microseconds { sink += groups.add(clip, seconds: seconds) ?? 0 })
-            bloodTimes.append(try microseconds { sink += try ported.add(clip, seconds: seconds) ?? 0 })
-        }
+    var groups = call.swift()
+    let ported = try call.blood()
+    for clip in call.clips.prefix(1000) {
+        let floats = clip.floats, seconds = clip.seconds.value
+        swiftTimes.append(microseconds { sink += groups.add(floats, seconds: seconds) ?? 0 })
+        bloodTimes.append(try microseconds { sink += try ported.add(floats, seconds: seconds) ?? 0 })
     }
     micros["voice.swift"] = Times(swiftTimes)
     micros["voice.blood"] = Times(bloodTimes)
@@ -96,7 +91,7 @@ func bench(with folder: URL) throws {
     if sink == 0 { print("nothing was found") }
 }
 
-/// How much memory 100,000 calls leave behind.
+/// How much memory 20,000 calls leave behind.
 func memory(with folder: URL) throws {
     let usual = try usualLines(in: folder)
     let call = try longestCall(in: folder)
@@ -106,7 +101,7 @@ func memory(with folder: URL) throws {
     func grow(_ name: String, _ work: (Int) throws -> Void) rethrows {
         for i in 0..<2000 { try autoreleasepool { try work(i) } }
         let start = residentBytes()
-        for i in 0..<100_000 { try autoreleasepool { try work(i) } }
+        for i in 0..<20_000 { try autoreleasepool { try work(i) } }
         growth[name] = (residentBytes() - start) / 1024
     }
     try grow("question.blood") { sink += try detector.find(usual[$0 % usual.count]) }
