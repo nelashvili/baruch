@@ -174,7 +174,7 @@ public final class CallNotes {
                 characters += lines[start].text.count
             }
             return .init(language: self.configuration.language, background: self.configuration.background, userName: self.configuration.userName,
-                         participants: self.configuration.participants, recent: Array(lines[start...]), microphoneOnly: self.configuration.microphoneOnly)
+                         briefing: self.briefing, participants: self.configuration.participants, recent: Array(lines[start...]), microphoneOnly: self.configuration.microphoneOnly)
         }
         lookups.onUsage = { [weak self] in self?.usage += $0 }
         changed.tell = { [weak self] in

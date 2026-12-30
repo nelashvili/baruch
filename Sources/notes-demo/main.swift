@@ -257,7 +257,9 @@ do {
             if lookup.isAboutCall { looksAbout = nil }
             let result: [String: Any?] = ["seconds": seconds, "facts": lookup.facts.map { "\($0.text) [\($0.source)]" }, "tools": tools, "web_queries": reply?.webQueries]
                 .merging(tokens(reply?.usage, hasPrices: hasPrices)) { a, _ in a }
-            if lookup.isAboutCall {
+            if lookup.isAboutCall, picked == nil {  // The accounts part was logged before.
+                log.write("topic_web", ["query": lookup.query, "state": word(lookup.state)].merging(result) { a, _ in a })
+            } else if lookup.isAboutCall {
                 logTopic(word(lookup.state), result)
             } else {
                 log.write("lookup", ["query": lookup.query, "kind": lookup.kind?.rawValue, "state": word(lookup.state)].merging(result) { a, _ in a })

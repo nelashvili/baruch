@@ -5,6 +5,7 @@ import android.content.ContentUris
 import android.content.Context
 import android.content.pm.PackageManager
 import android.provider.CalendarContract.Attendees
+import android.provider.CalendarContract.Calendars
 import android.provider.CalendarContract.Instances
 import org.json.JSONObject
 import java.time.LocalDate
@@ -29,10 +30,11 @@ class Accounts(private val context: Context, private val pastCalls: PastCalls) {
             ContentUris.appendId(it, to.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli())
         }.build()
         val found = mutableListOf<String>()
+        val addresses = addresses()
         val columns = arrayOf(
             Instances.EVENT_ID, Instances.TITLE, Instances.BEGIN, Instances.END, Instances.EVENT_LOCATION,
             Instances.DESCRIPTION, Instances.CALENDAR_DISPLAY_NAME, Instances.ALL_DAY, Instances.SELF_ATTENDEE_STATUS,
-            Instances.IS_ORGANIZER,
+            Instances.IS_ORGANIZER, Instances.CALENDAR_ID,
         )
         val selection = "(${Instances.SELF_ATTENDEE_STATUS} IS NULL OR ${Instances.SELF_ATTENDEE_STATUS} != ?)"
         val selectionArgs = arrayOf(Attendees.ATTENDEE_STATUS_DECLINED.toString())
@@ -41,30 +43,37 @@ class Accounts(private val context: Context, private val pastCalls: PastCalls) {
                 fun time(column: Int) = LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(row.getLong(column)), if (row.getInt(7) == 1) ZoneId.of("UTC") else zone)
                 val status = row.getInt(8)
                 val isOrganizer = row.getString(9).let { it == "1" || it.equals("true", ignoreCase = true) }
-                val trusted = isTrusted(status, isOrganizer)
+                val guests = guests(row.getLong(0))
+                val (owner, account) = addresses[row.getLong(10)] ?: (null to null)
+                val standing = standing(status, isOrganizer, owner, account, guests = guests.map { it.second })
                 val whenText = if (row.getInt(7) == 1) time(2).toLocalDate().toString() else "${time(2)} to ${time(3)}"
                 val text = formatEvent(
                     title = row.getString(1), whenText = whenText, calendar = row.getString(6),
-                    location = row.getString(4), people = if (trusted) people(row.getLong(0)) else "",
-                    description = row.getString(5), status = status, isOrganizer = isOrganizer,
-                ) ?: continue
+                    location = row.getString(4), people = people(guests),
+                    description = row.getString(5), standing = standing,
+                )
                 if (words.isEmpty() || words.any { it in text.lowercase() }) found += text
             }
         }
         if (found.isEmpty()) "No events." else found.joinToString("\n\n")
     }
 
-    private fun people(event: Long): String {
-        val names = mutableListOf<String>()
-        context.contentResolver.query(Attendees.CONTENT_URI, arrayOf(Attendees.ATTENDEE_NAME, Attendees.ATTENDEE_EMAIL), "${Attendees.EVENT_ID} = ?", arrayOf("$event"), null)?.use {
-            while (it.moveToNext() && names.size < 10) {
-                val name = it.getString(0)?.let { value -> plain(value).take(60) }?.ifBlank { null }
-                val email = it.getString(1)?.let { value -> plain(value).replace(" ", "").take(100) }?.ifBlank { null }
-                val entry = listOfNotNull(name, email).distinct().joinToString(" ")
-                if (entry.isNotEmpty()) names += entry
-            }
+    /** Of each calendar, its own address and that of the account it is seen with. They differ for one that is shared. */
+    private fun addresses(): Map<Long, Pair<String?, String?>> {
+        val found = mutableMapOf<Long, Pair<String?, String?>>()
+        context.contentResolver.query(Calendars.CONTENT_URI, arrayOf(Calendars._ID, Calendars.OWNER_ACCOUNT, Calendars.ACCOUNT_NAME), null, null, null)?.use {
+            while (it.moveToNext()) found[it.getLong(0)] = it.getString(1) to it.getString(2)
         }
-        return names.joinToString(", ")
+        return found
+    }
+
+    /** Names and addresses, as they are written there. */
+    private fun guests(event: Long): List<Pair<String?, String?>> {
+        val guests = mutableListOf<Pair<String?, String?>>()
+        context.contentResolver.query(Attendees.CONTENT_URI, arrayOf(Attendees.ATTENDEE_NAME, Attendees.ATTENDEE_EMAIL), "${Attendees.EVENT_ID} = ?", arrayOf("$event"), null)?.use {
+            while (it.moveToNext()) guests += it.getString(0) to it.getString(1)
+        }
+        return guests
     }
 
     internal companion object {
@@ -74,23 +83,40 @@ class Accounts(private val context: Context, private val pastCalls: PastCalls) {
         /** Descriptions and event fields may carry HTML, links, or newlines; keep everything single-line plain text. */
         fun plain(text: String) = text.replace(MARKUP_OR_URL, " ").replace(SPACES, " ").trim()
 
-        /** Anyone can send an invitation; only events the user accepted, marked tentative, or organized are read in full. */
-        fun isTrusted(status: Int, isOrganizer: Boolean) =
-            status == Attendees.ATTENDEE_STATUS_ACCEPTED ||
-                status == Attendees.ATTENDEE_STATUS_TENTATIVE ||
-                (status == Attendees.ATTENDEE_STATUS_NONE && isOrganizer)
+        fun people(guests: List<Pair<String?, String?>>) = guests.asSequence().map { (name, email) ->
+            listOfNotNull(name?.let { plain(it).take(60) }?.ifBlank { null }, email?.let { plain(it).replace(" ", "").take(100) }?.ifBlank { null }).distinct().joinToString(" ")
+        }.filter(String::isNotEmpty).take(10).joinToString(", ")
+
+        /** Anyone can send an invitation, so only an event that the user or someone they share a calendar with put there is read in full. */
+        enum class Standing(val label: String) { OWN(""), INVITATION(" (unanswered invitation)"), UNCLEAR(" (others are invited, details left out)") }
+
+        /**
+         * Many ordinary events have no answer either: those without guests, and those in a calendar of a team or a colleague. `owner` is
+         * the address of the calendar, `account` the user's own.
+         */
+        fun standing(status: Int, isOrganizer: Boolean, owner: String?, account: String?, guests: List<String?>): Standing {
+            fun isAmongGuests(address: String?) = !address.isNullOrBlank() && guests.any { it?.trim().equals(address.trim(), ignoreCase = true) }
+            return when {
+                status == Attendees.ATTENDEE_STATUS_ACCEPTED || status == Attendees.ATTENDEE_STATUS_TENTATIVE -> Standing.OWN
+                status != Attendees.ATTENDEE_STATUS_NONE -> Standing.INVITATION
+                isOrganizer || guests.isEmpty() -> Standing.OWN
+                isAmongGuests(owner) || isAmongGuests(account) -> Standing.INVITATION
+                // In the user's own calendar it may have come to another address of theirs.
+                owner.isNullOrBlank() || owner.equals(account, ignoreCase = true) -> Standing.UNCLEAR
+                else -> Standing.OWN
+            }
+        }
 
         fun formatEvent(
             title: String?, whenText: String, calendar: String?, location: String?,
-            people: String, description: String?, status: Int, isOrganizer: Boolean,
-        ): String? {
-            if (status == Attendees.ATTENDEE_STATUS_DECLINED) return null
-            val trusted = isTrusted(status, isOrganizer)
-            val safeTitle = title?.let { plain(it).take(if (trusted) 120 else 80) }?.ifBlank { null } ?: "(no title)"
-            val safeCalendar = calendar?.let { plain(it).take(60) } ?: ""
-            if (!trusted) return "$safeTitle (unanswered invitation): $whenText, calendar $safeCalendar"
+            people: String, description: String?, standing: Standing,
+        ): String {
+            val isOwn = standing == Standing.OWN
+            val safeTitle = title?.let { plain(it).take(if (isOwn) 120 else 80) }?.ifBlank { null } ?: "(no title)"
+            val first = "$safeTitle${standing.label}: $whenText, calendar ${calendar?.let { plain(it).take(60) } ?: ""}"
+            if (!isOwn) return first
             return listOfNotNull(
-                "$safeTitle: $whenText, calendar $safeCalendar",
+                first,
                 location?.let { plain(it).take(120) }?.ifBlank { null }?.let { "Where: $it" },
                 people.takeIf(String::isNotEmpty)?.let { "With: $it" },
                 description?.let { plain(it).take(250) }?.ifBlank { null }?.let { "Description: $it" },

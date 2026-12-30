@@ -53,9 +53,9 @@ struct MatterTests {
         #expect(fake.runs(.accounts).isEmpty && fake.runs(.sideAgent).count == 1 && fake.runs(.web).count == 1)
         guard let run = fake.runs(.sideAgent).first else { return }
         // Web search runs separately so nothing read from accounts can leave in a query.
-        #expect(!run.searchesWeb && run.prompt.contains("Peter, Northwind") && !run.prompt.contains("Northwind platform company") && run.prompt.contains("<cv_wanted>"))
+        #expect(!run.searchesWeb && run.prompt.contains("Peter, Northwind") && run.prompt.contains("<online>\nNorthwind platform company") && run.prompt.contains("<cv_wanted>"))
         #expect(!run.prompt.contains("second floor") && !run.prompt.contains("private summary"))
-        #expect(fake.runs(.web).first?.prompt.contains("Northwind platform company") == true)
+        #expect(fake.runs(.web).first?.prompt == Prompts.webPrompt("Northwind platform company"))
         call.cancel()
     }
 
@@ -436,15 +436,89 @@ struct MatterTests {
         call.cancel()
     }
 
-    @Test func whoItTurnedOutToBeGoesToTheNextCheck() async {
-        let fake = FakeLookups(decisions: [Self.about("Peter, north wind"), Self.about("")], found: "WHO: Peter Lang, Northwind\n- The offer comes Monday [Mail: Offer]")
+    /// The next check writes web queries too.
+    @Test func whatWasFoundStaysOutOfTheNextCheck() async {
+        let fake = FakeLookups(decisions: [Self.about("Peter, north wind", web: "Northwind"), Self.about("")], found: "WHO: Peter Lang, HERON\n- The offer comes HERON [Mail: Offer]")
+        let call = call(fake)
+        await check(call, fake, times: 2)
+        #expect(call.lookups.shown.first?.facts.map(\.text) == ["The offer comes HERON"])
+        #expect(fake.runs(.decision).last?.prompt.contains("Peter, north wind (looked up on the web: Northwind)") == true)
+        #expect((fake.runs(.decision) + fake.runs(.web)).allSatisfy { !$0.prompt.contains("HERON") })
+        call.cancel()
+    }
+
+    // MARK: The web after the accounts
+
+    private static let four = (1...4).map { "- Fact \($0) [Mail: Offer]" }.joined(separator: "\n")
+    private static let online = (1...3).map { "- News \($0) [northwind.example]" }.joined(separator: "\n")
+
+    @Test func theWebHasPlacesOfItsOwn() async {
+        let fake = FakeLookups(decisions: [Self.about("Peter, Northwind", web: "Northwind")], found: Self.four)
+        fake.foundOnline.withLock { $0 = Self.online }
+        let call = call(fake)
+        await check(call, fake, times: 1)
+        #expect(call.lookups.shown.map { $0.facts.map(\.text) } == [["Fact 1", "Fact 2", "Fact 3", "Fact 4", "News 1", "News 2"]])
+        call.cancel()
+    }
+
+    @Test func withNothingInTheAccountsTheWebIsShownAlone() async {
+        let fake = FakeLookups(decisions: [Self.about("Peter, Northwind", web: "Northwind")], found: "[nothing]")
+        fake.foundOnline.withLock { $0 = Self.online }
+        let call = call(fake)
+        await check(call, fake, times: 1)
+        #expect(call.lookups.shown.map { $0.facts.count } == [2] && call.lookups.ended.values.map(\.state) == [.found])
+        call.cancel()
+    }
+
+    @Test func aNameTheAccountsDontConfirmIsNotSearchedFor() async {
+        let topic = Self.about("Peter, Northwind", web: "Northwind")
+        let fake = FakeLookups(decisions: [topic])
+        fake.isRightForWeb.withLock { $0 = false }
+        let call = call(fake)
+        await check(call, fake, times: 4)
+        #expect(fake.runs(.web).isEmpty && fake.runs(.sideAgent).count == 1 && call.lookups.shown.first?.facts.count == 1)
+        call.cancel()
+    }
+
+    @Test(arguments: [1, 9]) func onlyTheWebIsTriedAgainAndOnce(failures: Int) async {
+        let fake = FakeLookups(decisions: [Self.about("Peter, Northwind", web: "Northwind")], found: Self.four)
+        fake.foundOnline.withLock { $0 = Self.online }
+        fake.webFailures.withLock { $0 = failures }
+        let call = call(fake)
+        await check(call, fake, times: 5)
+        #expect(fake.runs(.sideAgent).count == 1 && fake.runs(.web).count == 2)
+        // On the same card.
+        #expect(call.lookups.shown.map { $0.facts.count } == [failures == 1 ? 6 : 4])
+        call.cancel()
+    }
+
+    @Test func whatTheAccountsHadIsShownBeforeTheWebIsSearchedAndStays() async {
+        let fake = FakeLookups(decisions: [Self.about("Peter, Northwind", web: "Northwind"), Self.about("")], found: Self.four)
+        fake.foundOnline.withLock { $0 = Self.online }
+        fake.hold(.web)
         let call = call(fake)
         say(call)
-        #expect(await eventually { call.lookups.shown.count == 1 && !call.lookups.isFollowing })
-        #expect(call.lookups.shown.first?.facts.map(\.text) == ["The offer comes Monday"])
-        say(call)
-        #expect(await eventually { fake.runs(.decision).count == 2 })
-        #expect(fake.runs(.decision).last?.prompt.contains("Peter, north wind (it is with: Peter Lang, Northwind)") == true)
+        #expect(await eventually { fake.runs(.web).count == 1 })
+        #expect(call.lookups.shown.first?.facts.count == 4 && call.lookups.isFollowing)
+        call.lookups.allowed = [.accounts]
+        #expect(!call.lookups.isFollowing && call.lookups.shown.first?.facts.count == 4)
+        fake.hold()
+        await check(call, fake, times: 2)
+        #expect(fake.runs(.sideAgent).count == 1 && fake.runs(.web).count == 1)
+        call.lookups.allowed = [.accounts, .web]
+        await check(call, fake, times: 2)
+        #expect(fake.runs(.sideAgent).count == 1 && fake.runs(.web).count == 2 && call.lookups.shown.map { $0.facts.count } == [6])
+        call.cancel()
+    }
+
+    @Test func theSideAgentKnowsTheBriefingAndItIsNotShownAgain() async {
+        let fake = FakeLookups(decisions: [Self.about("Dana, renewal", web: "Northwind")], found: "- Offer sent Dec 3 [Gmail: Renewal]\n- Dana signs Monday [Gmail: Renewal]")
+        let call = call(fake)
+        call.addBriefing("- Offer sent Dec 3 [Gmail: Renewal]")
+        await check(call, fake, times: 1)
+        #expect(fake.runs(.sideAgent).first?.prompt.contains("<already_shown>\n- Offer sent Dec 3") == true)
+        #expect((fake.runs(.decision) + fake.runs(.web)).allSatisfy { !$0.prompt.contains("Offer sent") } && fake.runs(.web).count == 1)
+        #expect(call.lookups.shown.map { $0.facts.map(\.text) } == [["Dana signs Monday"]])
         call.cancel()
     }
 

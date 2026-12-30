@@ -90,6 +90,13 @@ struct LockTests {
         #expect(denied.contains("mcp__mail__fetch_url") && denied.contains("WebFetch") && denied.contains(ClaudeCLI.LookUp.savedCalls))
     }
 
+    /// The side agent gets the notes of past calls in its prompt. A briefing and a lookup for a question only find them there.
+    @Test func onlyTheSideAgentIsKeptOutOfPastCalls() {
+        let lookUp = ClaudeCLI.LookUp(tools: [Self.mail], readers: [Self.mail])
+        #expect(!lookUp.arguments.joined().contains("Baruch/Calls") && lookUp.arguments(searchesWeb: false, isSideAgent: true).joined().contains("Baruch/Calls"))
+        #expect(lookUp.arguments.joined().contains("Read(~/.ssh/**)"))
+    }
+
     /// Tools listed without the lock have no list of what is refused, so they are no use once it is back.
     @Test func whatWasListedWithoutTheLockDoesntRunWithIt() async throws {
         let fake = try FakeClaude("exit 1")

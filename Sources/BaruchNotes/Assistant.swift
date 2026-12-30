@@ -70,7 +70,7 @@ public struct AssistantRequest: Sendable {
         /// Web search, and nothing else: no opening of pages, no connectors, files or commands.
         case web
         /// The accounts and files as above, with web search beside them if `searchesWeb`. Only for what a call is about: see
-        /// `Prompts.sideAgentInstructions` for what keeps the user's own things out of a search.
+        /// `CallLookups`, which never asks for both at once.
         case sideAgent(ClaudeCLI.LookUp, searchesWeb: Bool)
     }
     var tools = Tools.none

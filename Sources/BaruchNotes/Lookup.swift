@@ -1,7 +1,7 @@
 import Foundation
 
 /// Where a lookup for something said during a call goes. One such run never has both: words read in the user's email could
-/// leave in a web search. Only the one for what the call is about has (`AssistantRequest.Tools.sideAgent`).
+/// leave in a web search. For what the call is about there are two runs as well, one after the other.
 public enum LookupKind: String, Sendable, CaseIterable, Codable {
     /// The files the user gave for this call. Any assistant can do it, because their text comes with the request and there
     /// are no tools.
@@ -38,7 +38,7 @@ public struct Lookup: Identifiable, Equatable, Sendable {
     /// Nil until it is decided, and when there was nothing to look up.
     public internal(set) var kind: LookupKind?
     public internal(set) var query = ""
-    /// At most three, or four about what the call is about, each with its source.
+    /// At most three, or six about what the call is about, each with its source.
     public internal(set) var facts: [Fact] = []
     public internal(set) var state = State.looking
     /// The user asked for it, so the result shows whatever it is.
@@ -136,13 +136,10 @@ public struct MatterDecision: Decodable, Equatable {
         var wantsCV = false
         /// The other side by its public name, for a web search. Empty for none.
         var web = ""
-        /// Who the other side is, once the accounts told. Only for the next checks.
-        var who = ""
-        /// For the next checks, which must not ask for it again.
-        var remembered: String {
-            let more = [who.isEmpty ? nil : "it is with: \(who)", web.isEmpty ? nil : "looked up on the web: \(web)"].compactMap { $0 }
-            return more.isEmpty ? query : "\(query) (\(more.joined(separator: "; ")))"
-        }
+        /// The card with what the accounts had. Then only the web is still to be searched.
+        var card: Lookup.ID?
+        /// For the next checks, which must not ask for it again. They also write the web queries, so nothing that was found is in it.
+        var remembered: String { web.isEmpty ? query : "\(query) (looked up on the web: \(web))" }
 
         /// What of this is still to be looked up, or nil. The web or the CV may turn out to be wanted only after the rest was found.
         func unseen(after earlier: [Topic]) -> Topic? {
@@ -159,11 +156,10 @@ public struct MatterDecision: Decodable, Equatable {
         }
     }
 
-    /// Who the other side is, from the side agent's reply. Others may have written what it read, so it is kept short.
-    static func who(in reply: String) -> String {
-        guard let line = reply.split(whereSeparator: \.isNewline).first(where: { $0.hasPrefix(Prompts.who) }) else { return "" }
-        let name = LookupDecision.line(String(line.dropFirst(Prompts.who.count)))
-        return LookupDecision.isPrivate(name) ? "" : String(name.prefix(80))
+    /// Whether the side agent is sure that the name heard on the call is the right one to search the web for. Without its word it isn't:
+    /// facts about another company of that name are worse than none.
+    static func isRightForWeb(_ reply: String) -> Bool {
+        reply.split(whereSeparator: \.isNewline).contains { $0.trimmingCharacters(in: .whitespaces).lowercased() == Prompts.rightForWeb.lowercased() }
     }
 
     static let summaryLength = 700
