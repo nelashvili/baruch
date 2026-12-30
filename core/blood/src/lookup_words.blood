@@ -40,6 +40,8 @@ pub fn Query.is_empty(q: Query) -> bool { q.text.len() == 0 }
 @derive(Eq, Show, bind.Pack)
 pub struct WebQuery { priv text: str }
 
+pub fn WebQuery.text(q: WebQuery) -> str { q.text.clone() }
+
 /// The only way to one. None if there is nothing to look for, or it has what a search never needs.
 pub fn Query.for_web(q: Query) -> Option<WebQuery> {
     if q.is_empty() || baruch_core.replies.is_private(q.text) { return .None }
@@ -59,6 +61,7 @@ pub struct Summary { priv text: str }
 
 /// Only for the reply of that model.
 pub fn Summary.written(text: str) -> Summary { Summary { text: text.clone() } }
+pub fn Summary.text(s: Summary) -> str { s.text.clone() }
 
 /// Whether two ask for the same thing: the same words but for small ones.
 pub fn Query.is_same(a: Query, b: Query) -> bool { baruch_core.replies.is_same_query(a.text, b.text) }

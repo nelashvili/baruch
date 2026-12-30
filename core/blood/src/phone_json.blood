@@ -1,0 +1,330 @@
+namespace baruch_core.phone
+
+// JSON for the phone: commands, replies, and saved calls. It takes what Foundation takes (json_finder.blood), so a file or a reply that could be
+// read before still can: a comma after the last item is fine, of two equal keys the first counts, and 1.0 is a whole number.
+
+@derive(Copy, Eq)
+priv enum Token { Null, Yes, No, Number, Text, List, Object }
+
+/// `after` is the place of the next value beside this one, and the ones in between are inside it. Names of fields are texts of their own.
+@derive(Copy)
+priv struct Node {
+    token: Token
+    from: u64
+    to: u64
+    after: u64
+}
+
+/// A value is its place in `nodes`, and 0 is the whole.
+pub struct Json {
+    priv text: Vec<u8>
+    priv nodes: Vec<Node>
+}
+
+/// Something is missing or isn't what it should be. The name is of the field, never of anything in it.
+@derive(Eq, Show)
+pub struct Unreadable { pub field: str }
+
+pub fn Json.of(text: [u8]) -> Json fails { Unreadable } {
+    if !(try std.bytes.validate_utf8(text)).is_ok() { fail Unreadable { field: "" } }
+    let start = baruch_core.json.skip_space(text, 0)
+    let .Some(end) = baruch_core.json.skip_value(text, start, 1) else { fail Unreadable { field: "" } }
+    if baruch_core.json.skip_space(text, end) != text.len() { fail Unreadable { field: "" } }
+    let j = Json { text: text.to_vec(), nodes: [] }
+    let _ = j.add(start)
+    j
+}
+
+/// Everything from here on is known to be well formed. Returns where it ends.
+priv fn Json.add(mut j: Json, from: u64) -> u64 {
+    let place = j.nodes.len()
+    let end = from
+    let token: Token = match j.text[from] { '{' => .Object, '[' => .List, '"' => .Text, 'n' => .Null, 't' => .Yes, 'f' => .No, _ => .Number }
+    j.nodes.push(Node { token, from, to: from, after: 0 })
+    if token == .Object || token == .List {
+        let close: u8 = if token == .Object { '}' } else { ']' }
+        end = baruch_core.json.skip_space(j.text, from + 1)
+        while j.text[end] != close {
+            end = baruch_core.json.skip_space(j.text, j.add(end))
+            if j.text[end] == ',' || j.text[end] == ':' { end = baruch_core.json.skip_space(j.text, end + 1) }
+        }
+        end += 1
+    } else {
+        end = baruch_core.json.skip_value(j.text, from, 1) ?? j.text.len()
+    }
+    j.nodes[place] = Node { token, from, to: end, after: j.nodes.len() }
+    end
+}
+
+/// Where the value of this field is. None if it is missing or null.
+pub fn Json.find(j: Json, at: u64, name: str) -> Option<u64> {
+    if j.nodes[at].token != .Object { return .None }
+    let place = at + 1
+    while place < j.nodes[at].after {
+        if j.is_named(place, name) { return if j.nodes[place + 1].token == .Null { .None } else { .Some(place + 1) } }
+        place = j.nodes[place + 1].after
+    }
+    .None
+}
+
+priv fn Json.is_named(j: Json, at: u64, name: [u8]) -> bool {
+    let node = j.nodes[at]
+    let inside: [u8] = j.text[node.from + 1..node.to - 1]
+    if inside == name { return true }
+    has_escape(inside) && baruch_core.text.bytes(j.text_at(at)) == name
+}
+
+pub fn Json.is_object(j: Json, at: u64) -> bool { j.nodes[at].token == .Object }
+
+pub fn Json.place(j: Json, at: u64, name: str) -> u64 fails { Unreadable } {
+    let .Some(place) = j.find(at, name) else { fail Unreadable { field: name.clone() } }
+    place
+}
+
+priv fn Json.text_at(j: Json, at: u64) -> str {
+    let node = j.nodes[at]
+    let from: [u8] = j.text[node.from + 1..node.to - 1]
+    if !has_escape(from) { return baruch_core.text.text_of(from) }
+    let out: Vec<u8> = Vec.with_capacity(from.len())
+    let i = 0u64
+    while i < from.len() {
+        if from[i] != '\\' {
+            out.push(from[i])
+            i += 1
+            continue
+        }
+        match from[i + 1] {
+            'b' => out.push(8), 'f' => out.push(12), 'n' => out.push('\n'), 'r' => out.push('\r'), 't' => out.push('\t'),
+            'u' => {
+                let code = code_of(from, i + 2)
+                if code >= 0xd800 && code <= 0xdbff {
+                    code = 0x10000 + ((code - 0xd800) << 10) + (code_of(from, i + 8) - 0xdc00)
+                    i += 6
+                }
+                push_code(mut out, code)
+                i += 4
+            }
+            c => out.push(c),
+        }
+        i += 2
+    }
+    baruch_core.text.text_of(out)
+}
+
+priv fn has_escape(text: [u8]) -> bool {
+    for b in text { if b == '\\' { return true } }
+    false
+}
+
+priv fn code_of(text: [u8], at: u64) -> u32 {
+    let code = 0u32
+    for b in text[at..at + 4] { code = code * 16 + (if b <= '9' { b - '0' } else { (b | 32) - 'a' + 10 }).to_u32() }
+    code
+}
+
+priv fn push_code(mut out: Vec<u8>, c: u32) {
+    if c < 0x80 { return out.push(c.to_u8()) }
+    if c < 0x800 {
+        out.push((0xc0 | (c >> 6)).to_u8())
+    } else {
+        if c < 0x10000 {
+            out.push((0xe0 | (c >> 12)).to_u8())
+        } else {
+            out.push((0xf0 | (c >> 18)).to_u8())
+            out.push((0x80 | ((c >> 12) & 63)).to_u8())
+        }
+        out.push((0x80 | ((c >> 6) & 63)).to_u8())
+    }
+    out.push((0x80 | (c & 63)).to_u8())
+}
+
+// MARK: Fields that have to be there
+
+pub fn Json.text(j: Json, at: u64, name: str) -> str fails { Unreadable } { j.as_text(j.place(at, name)?, name)? }
+pub fn Json.number(j: Json, at: u64, name: str) -> f64 fails { Unreadable } { j.as_number(j.place(at, name)?, name)? }
+pub fn Json.flag(j: Json, at: u64, name: str) -> bool fails { Unreadable } { j.as_flag(j.place(at, name)?, name)? }
+pub fn Json.texts(j: Json, at: u64, name: str) -> Vec<str> fails { Unreadable } { j.as_texts(j.place(at, name)?, name)? }
+/// The places of what is in it.
+pub fn Json.list(j: Json, at: u64, name: str) -> Vec<u64> fails { Unreadable } { j.as_list(j.place(at, name)?, name)? }
+/// As Foundation writes them, whatever the case was.
+pub fn Json.id(j: Json, at: u64, name: str) -> str fails { Unreadable } { j.as_id(j.place(at, name)?, name)? }
+
+// MARK: Fields that can be missing
+
+pub fn Json.maybe_text(j: Json, at: u64, name: str) -> Option<str> fails { Unreadable } { if j.find(at, name) is .Some(p) { .Some(j.as_text(p, name)?) } else { .None } }
+pub fn Json.maybe_number(j: Json, at: u64, name: str) -> Option<f64> fails { Unreadable } { if j.find(at, name) is .Some(p) { .Some(j.as_number(p, name)?) } else { .None } }
+pub fn Json.maybe_flag(j: Json, at: u64, name: str) -> Option<bool> fails { Unreadable } { if j.find(at, name) is .Some(p) { .Some(j.as_flag(p, name)?) } else { .None } }
+pub fn Json.maybe_texts(j: Json, at: u64, name: str) -> Option<Vec<str>> fails { Unreadable } { if j.find(at, name) is .Some(p) { .Some(j.as_texts(p, name)?) } else { .None } }
+pub fn Json.maybe_list(j: Json, at: u64, name: str) -> Option<Vec<u64>> fails { Unreadable } { if j.find(at, name) is .Some(p) { .Some(j.as_list(p, name)?) } else { .None } }
+pub fn Json.maybe_id(j: Json, at: u64, name: str) -> Option<str> fails { Unreadable } { if j.find(at, name) is .Some(p) { .Some(j.as_id(p, name)?) } else { .None } }
+
+// MARK: Values
+
+priv fn Json.as_text(j: Json, at: u64, name: str) -> str fails { Unreadable } {
+    if j.nodes[at].token != .Text { fail Unreadable { field: name.clone() } }
+    j.text_at(at)
+}
+
+pub fn Json.as_number(j: Json, at: u64, name: str) -> f64 fails { Unreadable } {
+    let node = j.nodes[at]
+    if node.token != .Number { fail Unreadable { field: name.clone() } }
+    try { std.num.parse_f64_bytes(j.text[node.from..node.to])? } catch { _ => fail Unreadable { field: name.clone() } }
+}
+
+/// A whole one, also if it is written as 1.0.
+pub fn Json.whole(j: Json, at: u64, name: str) -> i64 fails { Unreadable } {
+    let n = j.number(at, name)?
+    if n != n.floor() || n > 9.0e15 || n < -9.0e15 { fail Unreadable { field: name.clone() } }
+    n.to_i64()
+}
+
+priv fn Json.as_flag(j: Json, at: u64, name: str) -> bool fails { Unreadable } {
+    match j.nodes[at].token { .Yes => true, .No => false, _ => fail Unreadable { field: name.clone() } }
+}
+
+priv fn Json.as_list(j: Json, at: u64, name: str) -> Vec<u64> fails { Unreadable } {
+    if j.nodes[at].token != .List { fail Unreadable { field: name.clone() } }
+    let places: Vec<u64> = []
+    let place = at + 1
+    while place < j.nodes[at].after {
+        places.push(place)
+        place = j.nodes[place].after
+    }
+    places
+}
+
+priv fn Json.as_texts(j: Json, at: u64, name: str) -> Vec<str> fails { Unreadable } {
+    let texts: Vec<str> = []
+    for place in j.as_list(at, name)? { texts.push(j.as_text(place, name)?) }
+    texts
+}
+
+pub fn Json.as_id(j: Json, at: u64, name: str) -> str fails { Unreadable } {
+    let .Some(id) = id_in(j.as_text(at, name)?) else { fail Unreadable { field: name.clone() } }
+    id
+}
+
+/// None if it isn't one.
+pub fn id_in(text: str) -> Option<str> {
+    let given = baruch_core.text.bytes(text)
+    if given.len() != 36 { return .None }
+    let out: Vec<u8> = []
+    for i in 0..36 {
+        let b = given[i]
+        if i == 8 || i == 13 || i == 18 || i == 23 {
+            if b != '-' { return .None }
+            out.push(b)
+        } else if (b >= '0' && b <= '9') || (b >= 'A' && b <= 'F') {
+            out.push(b)
+        } else if b >= 'a' && b <= 'f' {
+            out.push(b - 32)
+        } else {
+            return .None
+        }
+    }
+    .Some(baruch_core.text.text_of(out))
+}
+
+// MARK: Writing
+
+/// JSON that is being put together. Fields that have nothing are left out.
+pub struct Writer {
+    priv out: Vec<u8>
+    priv needs_comma: bool
+}
+
+pub fn Writer.new() -> Writer { Writer { out: [], needs_comma: false } }
+pub fn Writer.text(w: Writer) -> str { baruch_core.text.text_of(w.out) }
+pub fn Writer.bytes(w: Writer) -> Vec<u8> { w.out.clone() }
+
+priv fn Writer.next(mut w: Writer) {
+    if w.needs_comma { w.out.push(',') }
+    w.needs_comma = true
+}
+
+pub fn Writer.open(mut w: Writer) {
+    w.next()
+    w.out.push('{')
+    w.needs_comma = false
+}
+
+pub fn Writer.close(mut w: Writer) {
+    w.out.push('}')
+    w.needs_comma = true
+}
+
+pub fn Writer.open_list(mut w: Writer) {
+    w.next()
+    w.out.push('[')
+    w.needs_comma = false
+}
+
+pub fn Writer.close_list(mut w: Writer) {
+    w.out.push(']')
+    w.needs_comma = true
+}
+
+pub fn Writer.name(mut w: Writer, name: str) {
+    w.string(name)
+    w.out.push(':')
+    w.needs_comma = false
+}
+
+pub fn Writer.string(mut w: Writer, text: [u8]) {
+    w.next()
+    let digits = b"0123456789abcdef"
+    w.out.push('"')
+    for b in text {
+        if b == '"' || b == '\\' {
+            w.out.push('\\')
+            w.out.push(b)
+        } else if b >= ' ' {
+            w.out.push(b)
+        } else {
+            match b {
+                '\n' => w.out.push_bytes("\\n"), '\r' => w.out.push_bytes("\\r"), '\t' => w.out.push_bytes("\\t"),
+                _ => {
+                    w.out.push_bytes("\\u00")
+                    w.out.push(digits[(b >> 4).to_u64()])
+                    w.out.push(digits[(b & 15).to_u64()])
+                }
+            }
+        }
+    }
+    w.out.push('"')
+}
+
+/// The shortest that reads as the same, and whole ones as 600.
+pub fn Writer.number(mut w: Writer, n: f64) {
+    w.next()
+    if n == n.floor() && n < 9.0e15 && n > -9.0e15 { w.out.push_bytes("${n.to_i64()}") } else { w.out.push_bytes("$n") }
+}
+
+/// A number that is written already.
+pub fn Writer.exact(mut w: Writer, digits: str) {
+    w.next()
+    w.out.push_bytes(digits)
+}
+
+pub fn Writer.put_text(mut w: Writer, name: str, text: str) {
+    w.name(name)
+    w.string(text)
+}
+pub fn Writer.put_some(mut w: Writer, name: str, text: Option<str>) { if text is .Some(t) { w.put_text(name, t) } }
+pub fn Writer.put_number(mut w: Writer, name: str, n: f64) {
+    w.name(name)
+    w.number(n)
+}
+pub fn Writer.put_count(mut w: Writer, name: str, n: u64) { w.put_number(name, n.to_f64()) }
+pub fn Writer.put_flag(mut w: Writer, name: str, flag: bool) {
+    w.name(name)
+    w.next()
+    w.out.push_bytes(if flag { "true" } else { "false" })
+}
+pub fn Writer.put_some_flag(mut w: Writer, name: str, flag: Option<bool>) { if flag is .Some(f) { w.put_flag(name, f) } }
+pub fn Writer.put_texts(mut w: Writer, name: str, texts: Vec<str>) {
+    w.name(name)
+    w.open_list()
+    for text in texts { w.string(text) }
+    w.close_list()
+}

@@ -1,0 +1,6 @@
+// type_mismatch
+namespace baruch_core.attempt
+
+pub fn attempt(facts: Vec<baruch_core.phone.CardFact>) -> baruch_core.phone.asks.Ask {
+    baruch_core.phone.asks.Ask.web(facts, .English, "2026-09-21", .Lookup, 20.0, false)
+}

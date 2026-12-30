@@ -1,0 +1,6 @@
+// type_mismatch
+namespace baruch_core.attempt
+
+pub fn attempt(s: baruch_core.phone.Session) -> baruch_core.phone.asks.Ask {
+    baruch_core.phone.asks.Ask.web(s.briefing_in_notes(), .English, "2026-09-21", .Lookup, 20.0, false)
+}

@@ -1,0 +1,194 @@
+namespace baruch_core.phone
+
+// What the app is told of a call and of the saved ones, whenever it changed. SharedCall's readers are in Kotlin.
+
+/// Those that aren't as they were the last time.
+pub fn Phone.news(mut p: Phone) {
+    p.news_at = .None
+    for i in 0..KINDS.len() {
+        let json: Vec<u8> = match i { 0 => p.live(), 1 => p.lines(), 2 => p.calls(), _ => p.report() }
+        if json.len() == 0 {
+            // Nothing is open. The same call can be opened again.
+            continue
+        }
+        let hash = std.hash.Blake3.new()
+        hash.update(json)
+        let sum = hash.finish()
+        if sum == p.sent[i] { continue }
+        p.sent[i] = sum
+        p.world.out.push(.Tell { kind: KINDS[i].clone(), id: 0, body: json })
+    }
+}
+
+priv fn Phone.live(p: Phone) -> Vec<u8> {
+    let s: view Session = p.sessions[p.sessions.len() - 1]
+    let w: view World = p.world
+    let is_call = s.call.len() > 0
+    let out = Writer.new()
+    out.open()
+    if is_call { out.put_text("id", s.call) }
+    out.put_text("state", match s.stage { .Idle => "idle", .Listening => "listening", .Stopping => "stopping" })
+    out.put_text("appName", s.app_name)
+    if s.began is .Some(began) { out.put_number("began", began + EPOCH) }
+    out.put_text("language", code(s.language))
+    out.put_flag("microphoneOnly", s.microphone_only)
+    out.put_flag("knowsMyVoice", s.my_voice is .Some(_) || w.has_my_voice)
+    out.name("notes")
+    out.notes(s.notes)
+    out.put_flag("isUpdatingNotes", s.is_updating)
+    if s.trouble(w) is .Some(failure) { out.put_text("error", failure.message()) }
+    out.name("answers")
+    out.open_list()
+    for answer in s.answers {
+        out.open()
+        out.put_text("id", answer.id)
+        out.put_some("question", answer.question)
+        out.put_text("text", answer.text)
+        out.put_text("state", match answer.state { .Writing => if answer.text == "" || answer.text == "-" { "thinking" } else { "writing" }, .Done => "done", .Failed(_) => "failed" })
+        if answer.state is .Failed(failure) { out.put_text("error", failure.message()) }
+        out.name("hints")
+        out.open_list()
+        for hint in baruch_core.replies.hints(answer.text) {
+            out.open()
+            out.put_text("text", hint.text)
+            out.put_flag("isCovered", hint.is_covered)
+            out.close()
+        }
+        out.close_list()
+        out.put_flag("isSpent", answer.replied_at is .Some(_))
+        out.close()
+    }
+    out.close_list()
+    out.put_some("currentAnswer", s.current_answer)
+    out.name("lookups")
+    out.open_list()
+    let is_looking = false
+    for card in s.shown {
+        out.open()
+        out.put_text("id", card.id)
+        out.put_text("query", card.query)
+        out.put_text("place", if card.is_about_call { "call" } else if card.kind is .Some(kind) { match kind { .Files => "files", .Accounts => "accounts", .Web => "web" } } else { "" })
+        out.put_text("state", match card.state { .Looking => "looking", .Found => "found", .Nothing => "nothing", .Failed(_) => "failed" })
+        if card.state is .Looking { is_looking = true }
+        if card.state is .Failed(failure) { out.put_text("error", if failure == .TimedOut { "That took too long." } else { failure.message() }) }
+        out.facts(plain_facts(card.facts))
+        out.close()
+    }
+    out.close_list()
+    out.put_flag("isLooking", is_looking)
+    out.put_flag("isBriefing", s.is_briefing)
+    out.put_some("briefing", s.briefing)
+    out.name("files")
+    out.open_list()
+    for file in s.files {
+        out.open()
+        out.put_text("id", file.id)
+        out.put_text("name", file.name)
+        out.close()
+    }
+    out.close_list()
+    out.put_number("usd", s.usd)
+    out.name("translation")
+    out.open()
+    if s.translations.into() is .Some(into) { out.put_text("into", code(numbered(into))) }
+    out.put_flag("isShown", s.shows_translation(w))
+    out.put_flag("isPaused", s.is_translation_paused(w))
+    out.put_flag("isOffered", s.offers_translation(w))
+    out.name("questions")
+    out.open()
+    for q in s.questions { out.put_text(q.question, q.translation) }
+    out.close()
+    out.close()
+    out.close()
+    out.bytes()
+}
+
+/// What to tell the user of all that went wrong.
+priv fn Session.trouble(s: Session, w: World) -> Option<Failure> {
+    if s.call.len() > 0 && w.failure(s.call) is .Some(failure) { return .Some(failure) }
+    if s.needs_key { return .Some(.NotLoggedIn) }
+    // Without Proactive mode nothing goes by itself, so nothing is paused either. And one of the lookups alone hides no other trouble.
+    let pausing: Option<Pause> = if w.settings.is_proactive { s.pause() } else { .None }
+    let .Some(pause) = pausing else { return s.notes_error.clone() }
+    if pause.is_only_lookups && s.notes_error is .Some(_) { return s.notes_error.clone() }
+    .Some(pause.failure.clone())
+}
+
+priv fn Phone.lines(p: Phone) -> Vec<u8> {
+    let s: view Session = p.sessions[p.sessions.len() - 1]
+    let out = Writer.new()
+    out.open()
+    out.name("lines")
+    out.open_list()
+    for line in s.lines {
+        out.open()
+        out.put_text("id", line.id)
+        out.put_flag("isMe", s.is_me(line))
+        out.put_number("time", line.time + EPOCH)
+        out.put_text("text", line.text)
+        out.put_some("name", line.name)
+        out.put_some("translation", line.translation)
+        out.close()
+    }
+    out.close_list()
+    out.close()
+    out.bytes()
+}
+
+/// Every saved call that matches the search, newest first, without the one in progress.
+priv fn Phone.calls(mut p: Phone) -> Vec<u8> {
+    let last = p.sessions.len() - 1
+    let live = if p.sessions[last].stage == .Idle { "" } else { p.sessions[last].call.clone() }
+    let out = Writer.new()
+    out.open()
+    out.put_text("query", p.query)
+    out.put_flag("isLoaded", p.world.is_loaded)
+    out.name("calls")
+    out.open_list()
+    for i in 0..p.world.entries.len() {
+        // All at once, when the last one is read.
+        if p.world.entries[i].id == live || !p.world.is_loaded { continue }
+        if p.query.len() > 0 && p.world.entries[i].searched != p.query {
+            p.world.entries[i].searched = p.query.clone()
+            p.world.entries[i].found = if open_box(p.world.entries[i].box) is .Some(call) { call.found(p.query) } else { .None }
+        }
+        let entry = p.world.entries[i].clone()
+        if p.query.len() > 0 && entry.found is .None { continue }
+        out.open()
+        out.put_text("id", entry.id)
+        out.put_text("title", entry.title)
+        out.put_text("appName", entry.app_name)
+        out.put_number("began", entry.began + EPOCH)
+        out.put_number("duration", entry.duration)
+        if p.query.len() > 0 && entry.found is .Some(found) && found.len() > 0 { out.put_text("snippet", found) }
+        if p.world.is_writing(entry.id) { out.put_text("status", "Writing the notes…") } else if !entry.has_final { out.put_text("status", "Final notes not written") }
+        out.close()
+    }
+    out.close_list()
+    // Notes of any call, whatever the search.
+    out.put_flag("isWriting", [0u64 for o in p.world.writings if o.is_written is .None].len() > 0)
+    out.put_some("problem", p.world.problem)
+    out.close()
+    out.bytes()
+}
+
+/// The saved call that is open. Empty for none.
+priv fn Phone.report(p: Phone) -> Vec<u8> {
+    let .Some(id) = p.open else { return [] }
+    let .Some(call) = p.world.call(id) else { return [] }
+    let failure = p.world.failure(id)
+    let out = Writer.new()
+    out.open()
+    out.name("call")
+    call.write(mut out)
+    out.name("readable")
+    out.open_list()
+    for line in call.readable() { line.write(mut out) }
+    out.close_list()
+    // Of the lines as they were said: joined, a few single words would look like more than they are.
+    out.put_flag("hasTranslation", [0u64 for l in call.transcript if l.translation is .Some(_) && is_surely_another_language(l.text)].len() > 0)
+    out.put_text("state", if p.world.is_writing(id) { "writing" } else if call.final_notes is .Some(_) { "ready" } else if failure is .Some(_) { "failed" } else { "missing" })
+    if failure is .Some(f) { out.put_text("error", f.message()) }
+    out.close()
+    out.bytes()
+}

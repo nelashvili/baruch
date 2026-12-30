@@ -1,0 +1,223 @@
+namespace baruch_core.phone
+
+// Every saved call, and the writing of final notes: CallLibrary.swift. A call is written to its file whenever it changes. One whose file can't
+// be read is counted and told of, and its file is never written or deleted.
+
+pub fn place_of_call(id: str) -> str { "calls/$id.json" }
+
+/// Of the file of a call, its id.
+priv fn call_in(place: str) -> str {
+    let bytes = baruch_core.text.bytes(place)
+    if !baruch_core.text.has_prefix(bytes, "calls/") || bytes.len() < 12 { return "" }
+    baruch_core.text.text_of(bytes[6..bytes.len() - 5])
+}
+
+priv fn World.entry(w: World, id: str) -> Option<u64> {
+    for i in 0..w.entries.len() { if w.entries[i].id == id { return .Some(i) } }
+    .None
+}
+
+pub fn World.has_call(w: World, id: str) -> bool { w.entry(id) is .Some(_) }
+
+pub fn World.call(w: World, id: str) -> Option<SavedCall> { if w.entry(id) is .Some(i) { open_box(w.entries[i].box) } else { .None } }
+
+pub fn open_box(handle: u64) -> Option<SavedCall> { std.hot.try_with_box<SavedCall, SavedCall>(handle) { c => c.clone() } }
+
+/// Adds the call or replaces its earlier version. Newest first.
+priv fn World.keep(mut w: World, call: SavedCall) {
+    let copy = call.clone()
+    let .Ok(box) = std.hot.try_box_new_shared(move copy) else { return }
+    let entry = Entry {
+        id: call.id.clone(), title: call.title.clone(), app_name: call.app_name.clone(), began: call.began, duration: call.duration, has_final: call.final_notes is .Some(_), box, searched: "",
+        found: .None,
+    }
+    if w.entry(call.id) is .Some(i) {
+        w.left_over.push(w.entries[i].box)
+        w.entries[i] = entry
+        return
+    }
+    let place = w.entries.len()
+    for i in 0..w.entries.len() { if place == w.entries.len() && w.entries[i].began <= call.began { place = i } }
+    let _ = try w.entries.insert(place, entry)
+}
+
+pub fn World.save(mut w: World, call: SavedCall) {
+    w.keep(call)
+    w.out.push(.Write { place: place_of_call(call.id), body: call.written() })
+}
+
+/// One from disk, as the app starts.
+pub fn World.load(mut w: World, file: [u8]) {
+    let call = try { SavedCall.read(file)? } catch { _ => {
+        w.unreadable += 1
+        return
+    } }
+    // A call may have begun in the meantime.
+    if !w.has_call(call.id) { w.keep(call) }
+}
+
+pub fn World.loaded(mut w: World) {
+    w.is_loaded = true
+    if w.unreadable == 0 { return }
+    let calls = if w.unreadable == 1 { "1 saved call" } else { "${w.unreadable} saved calls" }
+    w.problem = .Some("$calls couldn't be read. Nothing was deleted: the files are in ${w.folder}/calls.")
+    w.trouble(.Saving, .CallsNotRead, true)
+}
+
+pub fn World.wrote(mut w: World, place: str, why_not: Option<str>) {
+    if call_in(place).len() == 0 { return }
+    if why_not is .Some(why) {
+        w.trouble(.Saving, .CallNotSaved, true)
+        w.problem = .Some("This call couldn't be saved: $why")
+    } else { w.problem = .None }
+}
+
+pub fn World.delete(mut w: World, id: str) { w.out.push(.Delete { place: place_of_call(id) }) }
+
+/// The session whose final notes nobody waits for any more, or 0.
+pub fn World.deleted(mut w: World, place: str, is_gone: bool) -> u64 {
+    if !is_gone {
+        w.trouble(.Saving, .CallNotDeleted, true)
+        return 0
+    }
+    let id = call_in(place)
+    if w.entry(id) is .Some(i) {
+        w.left_over.push(w.entries[i].box)
+        w.entries.retain { e => e.id != id }
+    }
+    w.failures.retain { f => f.id != id }
+    for i in 0..w.writings.len() {
+        if w.writings[i].id != id || w.writings[i].session == 0 || w.writings[i].is_written is .Some(_) { continue }
+        w.writings[i].is_written = .Some(false)
+        return w.writings[i].session
+    }
+    0
+}
+
+pub fn World.rename(mut w: World, id: str, title: str) {
+    let .Some(call) = w.call(id) else { return }
+    if call.title == title { return }
+    call.title = title.clone()
+    w.save(call)
+}
+
+/// Everyone shown by that name in the call, in its transcript and its notes.
+pub fn World.rename_speaker(mut w: World, id: str, was: str, name: str) {
+    let .Some(call) = w.call(id) else { return }
+    let all = renamings(was, name, call.names())
+    if !call.rename(was, name) { return }
+    for i in 0..w.writings.len() { if w.writings[i].id == id && w.writings[i].session != 0 && w.writings[i].is_written is .None { w.writings[i].renamings.append_cloned(all) } }
+    w.save(call)
+}
+
+/// The last translations come after the call was saved.
+pub fn World.keep_translations(mut w: World, s: Session) {
+    for i in 0..w.writings.len() { if w.writings[i].session == s.key || w.writings[i].names_of == s.key { w.writings[i].is_translating = false } }
+    let .Some(call) = w.call(s.call) else { return }
+    let has_changed = false
+    for i in 0..call.transcript.len() {
+        for line in s.lines {
+            if line.id != call.transcript[i].id || line.translation is .None || line.translation == call.transcript[i].translation { continue }
+            call.transcript[i].translation = line.translation.clone()
+            has_changed = true
+        }
+    }
+    if has_changed { w.save(call) }
+}
+
+/// The names of the call that just ended.
+pub fn World.name_saved(mut w: World, mut s: Session) {
+    let .Some(call) = w.call(s.call) else { return }
+    s.update_names()
+    s.share_names()
+    for i in 0..call.transcript.len() {
+        let name: Option<str> = .None
+        for line in s.lines { if line.id == call.transcript[i].id { name = line.name.clone() } }
+        call.transcript[i].name = name
+        if s.microphone_only { call.transcript[i].is_me = call.transcript[i].name is .None }
+    }
+    w.save(call)
+}
+
+/// The last calls with notes, newest first, and the transcript of each.
+pub fn World.earlier_calls(w: World, but: str) -> Vec<(baruch_core.calls.Earlier, str)> {
+    let all: Vec<(baruch_core.calls.Earlier, str)> = []
+    for e in w.entries {
+        if all.len() == 20 { break }
+        if e.id == but { continue }
+        let .Some(call) = open_box(e.box) else { continue }
+        if call.earlier(w.zone) is .Some(one) { all.push(one) }
+    }
+    all
+}
+
+// MARK: Final notes
+
+pub fn World.is_writing(w: World, id: str) -> bool {
+    for one in w.writings { if one.id == id && one.is_written is .None { return true } }
+    false
+}
+
+pub fn World.failure(w: World, id: str) -> Option<Failure> {
+    for f in w.failures { if f.id == id { return .Some(f.failure.clone()) } }
+    .None
+}
+
+pub fn World.names_done(mut w: World, session: u64) { for i in 0..w.writings.len() { if w.writings[i].names_of == session && w.writings[i].session == 0 { w.writings[i].is_ready = true } } }
+
+priv fn World.writing_by(w: World, session: u64) -> Option<u64> {
+    for i in 0..w.writings.len() { if w.writings[i].session == session && w.writings[i].is_written is .None { return .Some(i) } }
+    .None
+}
+
+pub fn World.final_came(mut w: World, session: u64, notes: FinalNotes, title: Option<str>) {
+    let .Some(i) = w.writing_by(session) else { return }
+    // It may have been renamed or deleted in the meantime.
+    let .Some(call) = w.call(w.writings[i].id) else { return w.writings[i].is_written = .Some(false) }
+    call.final_notes = .Some(notes.clone())
+    // Only over the name Baruch gave it, not one the user typed.
+    let is_named = title is .Some(_) && baruch_core.text.same(call.title, call.first_title())
+    if is_named && title is .Some(t) { call.title = t.clone() }
+    for r in w.writings[i].renamings { call.apply(r, is_named) }
+    w.save(call)
+    let told = Writer.new()
+    told.open()
+    told.put_text("name", "notes_written")
+    told.name("values")
+    told.open()
+    told.put_number("seconds", ((w.ms - w.writings[i].began) / 1000).to_f64())
+    told.put_flag("retry", !w.writings[i].is_live)
+    told.close()
+    told.close()
+    w.tell("usage", told.text())
+    w.writings[i].is_written = .Some(true)
+}
+
+pub fn World.final_failed(mut w: World, session: u64, failure: Failure) {
+    let .Some(i) = w.writing_by(session) else { return }
+    w.writings[i].is_written = .Some(false)
+    let id = w.writings[i].id.clone()
+    if !w.has_call(id) { return }
+    w.failures.retain { f => f.id != id }
+    w.failures.push(Failed { id, failure: failure.clone() })
+    w.failed(.Notes, failure, false)
+}
+
+pub fn World.done(mut w: World, id: str, is_saved: bool, is_written: bool) {
+    let told = Writer.new()
+    told.open()
+    told.put_text("id", id)
+    told.put_flag("isSaved", is_saved)
+    told.put_flag("isWritten", is_written)
+    told.close()
+    w.tell("done", told.text())
+}
+
+/// Tells of those that are over.
+pub fn World.settle(mut w: World) {
+    let left: Vec<Writing> = []
+    let over: Vec<Writing> = []
+    for one in w.writings { if one.is_written is .Some(_) && !one.is_translating { over.push(one.clone()) } else { left.push(one.clone()) } }
+    w.writings = left
+    for one in over { if one.is_live || one.is_written == .Some(true) { w.done(one.id, true, one.is_written == .Some(true)) } }
+}

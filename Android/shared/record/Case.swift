@@ -30,6 +30,9 @@ final class Case {
     private var coming: [(at: Int, ask: Int, body: [String: Any])] = []
     private var files: [String: String] = [:]
     var isWaiting: Bool { !coming.isEmpty }
+    /// One thing at a time. What comes in the same instant is done in an order that only Swift's tasks know.
+    var isApart = false
+    private var busy = -1
 
     init(_ name: String, files start: [String: String] = [:]) {
         self.name = name
@@ -43,6 +46,8 @@ final class Case {
     var millisecond: Int { 1_000_000 + time * 500 }
 
     func tell(_ kind: String, _ values: [String: Any] = [:]) {
+        while isApart && busy == time { wait() }
+        busy = time
         var command = values
         command["kind"] = kind
         log.append([time, "perform", command])
@@ -58,8 +63,13 @@ final class Case {
             runUntil(millisecond + 499)
             time += 1
             runUntil(millisecond)
-            let now = coming.filter { $0.at <= time }
+            var now = coming.filter { $0.at <= time }
             coming.removeAll { $0.at <= time }
+            if isApart, now.count > 1 {
+                coming = now.dropFirst() + coming
+                now = [now[0]]
+            }
+            if !now.isEmpty { busy = time }
             for one in now {
                 log.append([time, "reply", one.ask, one.body])
                 text(one.body).withCString { reply(Int32(one.ask), $0) }

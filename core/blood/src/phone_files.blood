@@ -1,0 +1,136 @@
+namespace baruch_core.phone
+
+// The files of a call: what CallFile.swift and CallFiles.swift do around files.blood. Each file's parts and the index of its words are in boxes
+// of their own, because they are big and never change.
+
+pub struct Parts { pub all: Vec<baruch_core.files.Part> }
+
+priv const MOST_FILES: u64 = 10
+/// In characters.
+priv const LONGEST_FILE: u64 = 2000000
+
+/// Why it can't be used, for the user, or None.
+pub fn Session.add_file(mut s: Session, mut w: World, name: str, pages: Vec<str>, is_paged: bool, is_markdown: bool) -> Option<str> {
+    if s.files.len() >= MOST_FILES {
+        w.trouble(.Files, .TooMany, true)
+        return .Some("Only $MOST_FILES files fit in one call.")
+    }
+    let length = 0u64
+    for page in pages { length += baruch_core.text.count(page) }
+    if length > LONGEST_FILE {
+        w.trouble(.Files, .TooBig, true)
+        return .Some("This file is too long. The limit is 50 MB, or about 700 full pages of text.")
+    }
+    let source: baruch_core.files.Source = .Text { text: "", is_markdown: false }
+    if is_paged {
+        let texts = [baruch_core.text.text_of(baruch_core.text.trimmed(page)) for page in pages]
+        let empty = [0u64 for t in texts if t.len() == 0].len()
+        // A scan often has a page number or a stamp as text.
+        if length < 20 && (empty > 0 || length == 0) {
+            w.trouble(.Files, .Scanned, true)
+            return .Some(NO_TEXT.clone())
+        }
+        source = .Blocks([baruch_core.files.Block { page: .Some(i.to_i64() + 1), heading: .None, line: .None, text: texts[i].clone() } for i in 0..texts.len()])
+    } else {
+        source = .Text { text: std.text.join(pages, "\n"), is_markdown }
+    }
+    let parts = baruch_core.files.parts(source)
+    if parts.len() == 0 {
+        w.trouble(.Files, .NoText, true)
+        return .Some(NO_TEXT.clone())
+    }
+    // It is shown, sent and saved, so it stays one short line.
+    let lines = baruch_core.text.text_of(baruch_core.text.joined(name, baruch_core.text.pieces(name, .Newline), " "))
+    let short = baruch_core.text.text_of(baruch_core.text.bytes(lines)[..baruch_core.text.end_of(lines, 120)])
+    let index = baruch_core.files.Index.of([if p.heading is .Some(h) { "$h ${p.text}" } else { p.text.clone() } for p in parts])
+    let lengths = [p.length for p in parts]
+    let .Ok(index_box) = std.hot.try_box_new_shared(move index) else { return .Some(NOT_OPENED.clone()) }
+    let .Ok(parts_box) = std.hot.try_box_new_shared(Parts { all: parts }) else {
+        let _ = std.hot.try_box_drop<baruch_core.files.Index>(index_box)
+        return .Some(NOT_OPENED.clone())
+    }
+    let count: Option<i64> = if is_paged { .Some(pages.len().to_i64()) } else { .None }
+    s.files.push(CallFile { id: w.new_id(), name: short.clone(), stem: stem_of(short), pages: count, lengths, parts: parts_box, index: index_box })
+    if s.has_notes { s.files_changed(mut w, .None) }
+    .None
+}
+
+priv const NO_TEXT: str = "There is no text in this file."
+priv const NOT_OPENED: str = "This file can't be opened."
+
+/// Without its ending.
+priv fn stem_of(name: str) -> str {
+    let bytes = baruch_core.text.bytes(name)
+    for back in 1..bytes.len() {
+        let place = bytes.len() - back
+        if bytes[place] == '/' { break }
+        if bytes[place] == '.' && place > 0 && back > 1 { return baruch_core.text.text_of(bytes[..place]) }
+    }
+    name.clone()
+}
+
+pub fn Session.remove_file(mut s: Session, mut w: World, id: str) {
+    for i in 0..s.files.len() {
+        if s.files[i].id != id { continue }
+        w.files_left_over.push(s.files[i].clone())
+        s.files.retain { f => f.id != id }
+        if s.has_notes { s.files_changed(mut w, .Some(id.clone())) }
+        return
+    }
+}
+
+/// Once the call is over: their text goes, and what was found in them stays.
+pub fn Session.let_go_of_files(mut s: Session, mut w: World) {
+    for file in s.files { w.files_left_over.push(file.clone()) }
+    s.files = []
+}
+
+pub fn CallFile.free(f: CallFile) {
+    let _ = std.hot.try_box_drop<baruch_core.files.Index>(f.index)
+    let _ = std.hot.try_box_drop<Parts>(f.parts)
+}
+
+/// Where a part is, for the user: the file, and the page, heading or line.
+priv fn source_of(name: str, part: baruch_core.files.Part) -> str {
+    if part.page is .Some(page) { return "$name, page $page" }
+    if part.heading is .Some(heading) { return "$name, $heading" }
+    if part.line is .Some(line) && line > 1 { return "$name, from line $line" }
+    name.clone()
+}
+
+/// Everything if it fits. Otherwise the parts that match the words best, in the order they are in the files, and with `fills` whatever still
+/// fits from the start of each file, where it says what it is. A file whose index was lost in a trap has no matches.
+pub fn excerpts(files: Vec<CallFile>, given: str, length: i64, fills: bool) -> Vec<CardFact> {
+    let words = baruch_core.files.search_words(given)
+    let scores: Vec<Vec<baruch_core.files.Score>> = []
+    for file in files { scores.push(std.hot.try_with_box<baruch_core.files.Index, Vec<baruch_core.files.Score>>(file.index) { x => x.scores(words) } ?? []) }
+    let result: Vec<CardFact> = []
+    for c in baruch_core.files.choose(baruch_core.files.Wanted { lengths: [f.lengths.clone() for f in files], scores, length, fills }) {
+        let file = files[c.file].clone()
+        let place = c.part
+        let part = std.hot.try_with_box<Parts, Option<baruch_core.files.Part>>(file.parts) { p => if place < p.all.len() { Option.Some(p.all[place].clone()) } else { .None } } ?? .None
+        if part is .Some(p) { result.push(CardFact { text: p.text.clone(), source: source_of(file.name, p), file: .Some(file.id.clone()) }) }
+    }
+    result
+}
+
+/// Whether a line touches on a file: it names it, or has several telling words that one part of it has too.
+pub fn is_touched(files: Vec<CallFile>, line: str) -> bool {
+    for file in files {
+        let touch = baruch_core.files.Touch { name: file.stem.clone(), line: line.clone() }
+        let is_in = std.hot.try_with_box<baruch_core.files.Index, bool>(file.index) { x => x.is_touched(touch) } ?? false
+        if is_in { return true }
+    }
+    false
+}
+
+/// For the choice of where to look: the names, and which words of the talk itself are in each file. Nothing else from inside a file is in
+/// it, because whatever that choice sees could end up in a web search.
+pub fn overview(files: Vec<CallFile>, talk: Vec<str>) -> str {
+    let lines: Vec<str> = []
+    for file in files {
+        let about = baruch_core.files.About { name: file.name.clone(), pages: file.pages, language: .None, talk: talk.clone() }
+        lines.push(std.hot.try_with_box<baruch_core.files.Index, str>(file.index) { x => x.overview(about) } ?? "- ${file.name}")
+    }
+    std.text.join(lines, "\n")
+}

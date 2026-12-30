@@ -1,0 +1,443 @@
+namespace baruch_core.phone
+
+// What is looked up beside a call: what CallLookups.swift does around lookups.blood and topics.blood. Those decide what to ask, and here are
+// the requests, what they bring and what is on screen. Nothing that was found goes to either of them.
+
+/// About one topic, from the accounts, and what the web may add to them.
+priv const MOST_FACTS: u64 = 4
+priv const MOST_WEB_FACTS: u64 = 2
+
+priv fn in_prompts(kind: baruch_core.lookups.Kind) -> baruch_core.prompts.Kind { match kind { .Files => .Files, .Accounts => .Accounts, .Web => .Web } }
+
+priv fn Session.kinds(s: Session) -> Vec<baruch_core.prompts.Kind> {
+    let kinds: Vec<baruch_core.prompts.Kind> = []
+    if s.files.len() > 0 { kinds.push(.Files) }
+    if s.allows_accounts { kinds.push(.Accounts) }
+    if s.allows_web { kinds.push(.Web) }
+    kinds
+}
+
+/// Within what the AI can do: it has the accounts that were connected when the call began.
+pub fn Session.allow(mut s: Session, mut w: World, accounts: bool, web: bool) {
+    s.allows_accounts = accounts && s.account_tools.len() > 0
+    s.allows_web = web
+    s.tell_lookups(mut w, .Allowed { accounts: s.allows_accounts, web: s.allows_web }, .None)
+    s.tell_topics(mut w, .Allowed { accounts: s.allows_accounts, web: s.allows_web }, .None)
+}
+
+/// Each finished line, whoever said it. A late one calls for no lookup of its own, but still tells what the call is about.
+pub fn Session.lookups_hear(mut s: Session, mut w: World, line: NoteLine, language: baruch_core.prompts.Language, is_late: bool) {
+    if s.is_quiet || s.lookups.is_over() { return }
+    s.unread.push(line.clone())
+    s.tell_topics(mut w, .Heard { line: line.n, length: line.characters, words: baruch_core.text.word_count(line.text) }, .None)
+    let reason: Option<baruch_core.lookups.Reason> = .None
+    if !is_late && s.kinds().len() > 0 {
+        // It leans towards yes, because a model decides next.
+        if w.question(line.text, language, s.user_name) is .Some(_) || w.has_cue(line.text, language) { reason = .Some(.Words) } else if is_touched(s.files, line.text) { reason = .Some(.File) }
+    }
+    s.tell_lookups(mut w, .Heard { line: line.n, reason, is_late }, .None)
+}
+
+pub fn Session.look_up_now(mut s: Session, mut w: World) { s.tell_lookups(mut w, .Ask, .None) }
+
+/// For good. What was found stays.
+pub fn Session.stop_lookups(mut s: Session, mut w: World) {
+    s.tell_lookups(mut w, .Stop, .None)
+    s.tell_topics(mut w, .Stop, .None)
+}
+
+/// The user added or took away a file. What was found in one that is gone goes too: a file added by mistake should leave nothing behind.
+pub fn Session.files_changed(mut s: Session, mut w: World, gone: Option<str>) {
+    s.tell_lookups(mut w, .Files { has_any: s.files.len() > 0, lost_any: gone is .Some(_) }, .None)
+    let .Some(id) = gone else { return }
+    let left: Vec<Card> = []
+    for card in s.shown {
+        if card.kind == .Some(.Files) && card.state is .Found {
+            let facts = without_file(card.facts, id)
+            if facts.len() > 0 { left.push(Card { facts, ..card.clone() }) }
+        } else { left.push(card.clone()) }
+    }
+    s.shown = left
+    let brought: Vec<Brought> = []
+    let emptied: Vec<u64> = []
+    for one in s.brought {
+        let facts = without_file(one.facts, id)
+        if facts.len() == 0 && one.facts.len() > 0 { emptied.push(one.request) } else { brought.push(Brought { facts, ..one.clone() }) }
+    }
+    s.brought = brought
+    for request in emptied { s.tell_lookups(mut w, .FactsGone { request }, .None) }
+}
+
+priv fn without_file(facts: Vec<CardFact>, id: str) -> Vec<CardFact> { [f.clone() for f in facts if f.file != .Some(id.clone())] }
+
+pub fn plain_facts(facts: Vec<CardFact>) -> Vec<baruch_core.prompts.Fact> { [baruch_core.prompts.Fact { text: f.text.clone(), source: f.source.clone() } for f in facts] }
+
+priv fn card_facts(facts: Vec<baruch_core.prompts.Fact>) -> Vec<CardFact> { [CardFact { text: f.text.clone(), source: f.source.clone(), file: .None } for f in facts] }
+
+/// The last minutes of talk.
+priv fn Session.recent(s: Session) -> Vec<NoteLine> {
+    let start = s.note_lines.len()
+    let characters = 0u64
+    while start > 0 && characters < 4000 {
+        start -= 1
+        characters += s.note_lines[start].characters
+    }
+    s.note_lines.slice(start, s.note_lines.len())
+}
+
+/// Without the briefing: web searches are made from what these see.
+priv fn Session.talk_setting(s: Session) -> baruch_core.prompts.Setting {
+    baruch_core.prompts.Setting { user_name: s.user_name.clone(), participants: s.participants.clone(), background: s.background.clone() }
+}
+
+priv fn Session.people(s: Session) -> asks.People { asks.People { user_name: s.user_name.clone(), participants: s.participants.clone() } }
+priv fn Session.tools(s: Session) -> asks.AccountTools { asks.AccountTools { names: s.account_tools.clone() } }
+
+/// Not from now on: a request of ten seconds says more about the AI than one of a little less.
+priv fn World.seconds_until(w: World, by: i64) -> f64 { (by - w.ms).to_f64() / 1000.0 }
+
+// MARK: One lookup
+
+/// `failure` is why the request failed that the event is about.
+pub fn Session.tell_lookups(mut s: Session, mut w: World, event: baruch_core.lookups.Event, failure: Option<Failure>) {
+    let now = baruch_core.lookups.Moment { at: w.ms, is_choice_paused: s.is_paused(w, .Small, false), are_accounts_paused: s.is_paused(w, .Main, true) }
+    for action in s.lookups.step(baruch_core.lookups.Settings {}, now, event.clone()) { s.do_lookup(mut w, action, failure) }
+}
+
+priv fn Session.do_lookup(mut s: Session, mut w: World, action: baruch_core.lookups.Action, failure: Option<Failure>) {
+    match action {
+        .Began { is_by_hand, .. } => {
+            s.card = Card.new(mut w, .None, "")
+            if is_by_hand { s.shown.push(s.card.clone()) }
+        }
+        .Choose { request, earlier, cued, dealt_with, is_by_hand, by } => s.choose(mut w, request, earlier, cued, dealt_with, is_by_hand, w.seconds_until(by)),
+        // Listed anew each time on the Mac. Here the tools are those the user connected.
+        .ListTools { request, .. } => w.later(s.key, .Listed { purpose: .Lookup { request } }),
+        .SearchFiles { request, query, is_by_hand, by } => {
+            let found = excerpts(s.files, query.text(), 24000, true)
+            s.excerpts = found.clone()
+            let ask = asks.Ask.plain(asks.Plain {
+                job: .Lookup, instructions: .FilesInstructions { language: s.lookup_language }, prompt: .Files { query: query.text(), excerpts: plain_facts(found) },
+                seconds: w.seconds_until(by), is_by_hand,
+            })
+            s.send(mut w, .Lookup { request }, ask, .None)
+        }
+        .SearchAccounts { request, query, is_by_hand, by, .. } =>
+            s.send(mut w, .Lookup { request }, asks.Ask.accounts(query, s.lookup_language, w.now(), s.people(), s.tools(), w.seconds_until(by), is_by_hand), .None),
+        .SearchWeb { request, query, is_by_hand, by } =>
+            s.send(mut w, .Lookup { request }, asks.Ask.web(query, s.lookup_language, w.zone.day(w.date + EPOCH), .Lookup, w.seconds_until(by), is_by_hand), .None),
+        .Cancel { request } => s.cancel(mut w, .Lookup { request }),
+        .Withdraw { .. } => { let id = s.card.id.clone(); s.shown.retain { card => card.id != id } }
+        .Ended { kind, query, result, .. } => {
+            s.card.kind = kind
+            s.card.query = query.text()
+            match result {
+                .Found { facts } => {
+                    s.card.state = .Found
+                    s.card.facts = s.facts_of(facts.key())
+                    s.moves_to_card(facts.key())
+                }
+                .Nothing => s.card.state = .Nothing,
+                .Failed { .. } => s.card.state = .Failed(failure.clone() ?? .TimedOut),
+            }
+            s.show_card(s.card.clone())
+        }
+        .ShowAgain { kind, query, facts, .. } => {
+            for one in s.brought { if one.request == facts.key() { let id = one.card.clone(); s.shown.retain { card => card.id != id } } }
+            s.card.kind = .Some(kind)
+            s.card.query = query.text()
+            s.card.facts = s.facts_of(facts.key())
+            s.card.state = .Found
+            s.moves_to_card(facts.key())
+            s.show_card(s.card.clone())
+        }
+        .Noticed { .. } | .Decided { .. } | .Dropped { .. } => {}
+    }
+}
+
+priv fn Session.facts_of(s: Session, request: u64) -> Vec<CardFact> {
+    for one in s.brought { if one.request == request { return one.facts.clone() } }
+    []
+}
+
+priv fn Session.moves_to_card(mut s: Session, request: u64) { for i in 0..s.brought.len() { if s.brought[i].request == request { s.brought[i].card = s.card.id.clone() } } }
+
+priv fn Session.choose(
+    mut s: Session, mut w: World, request: u64, earlier: Vec<baruch_core.lookups.words.Query>, cued: Option<u64>, dealt_with: Option<u64>, is_by_hand: bool, seconds: f64,
+) {
+    let recent = s.recent()
+    // Told apart here, because a small model asked about "the end" of the talk takes the last question along with the new one.
+    let count = baruch_core.lookups.new_count([l.n for l in recent], cued, dealt_with, is_by_hand)
+    let start = recent.len() - std.num.min(count, recent.len())
+    let just_said = recent.slice(start, recent.len())
+    s.lookup_language = s.notes_language
+    s.chosen_from = if recent.len() > 0 { .Some(recent[recent.len() - 1].n) } else { .None }
+    // What was found and what is in the files stay out: words from either must not end up in a web search.
+    let files = overview(s.files, [l.text.clone() for l in just_said])
+    let someone = SOMEONE.clone()
+    let ask = asks.Ask.plain(asks.Plain {
+        job: .LookupChoice, model: .Small, instructions: .LookupInstructions { kinds: s.kinds(), microphone_only: s.microphone_only, someone },
+        prompt: .Lookup {
+            now: w.now(), setting: s.talk_setting(), files, earlier: [q.text() for q in earlier], before: w.lines(recent.slice(0, start)), just_said: w.lines(just_said),
+            is_requested: is_by_hand,
+        }, seconds, is_by_hand,
+    })
+    s.send(mut w, .Lookup { request }, ask, .None)
+}
+
+priv fn problem_of(failure: Failure) -> baruch_core.lookups.Problem { match failure { .Paused => .Paused, .TimedOut => .TimedOut, _ => .Other } }
+
+pub fn Session.lookup_came(mut s: Session, mut w: World, request: u64, what: Came) {
+    let reply = match what {
+        .Failed(failure) => return s.tell_lookups(mut w, .Failed { request, problem: problem_of(failure) }, .Some(failure.clone())),
+        .Replied(reply) => reply.clone(),
+    }
+    // Which of them it was, only the flow knows. It throws away what doesn't fit.
+    if s.lookups.is_choosing(request) {
+        let .Some((kind, query)) = choice_in(reply.text) else { return s.tell_lookups(mut w, .Failed { request, problem: .Other }, .Some(wrong_format())) }
+        return s.tell_lookups(mut w, .Chosen { request, kind, query, last_line: s.chosen_from }, .None)
+    }
+    let facts: Vec<CardFact> = []
+    if s.lookups.is_in_files(request) {
+        for found in baruch_core.replies.facts_from_files(baruch_core.replies.Reply { text: reply.text.clone(), most: 3 }, s.excerpts.len()) {
+            facts.push(CardFact { text: found.text.clone(), ..s.excerpts[found.excerpt].clone() })
+        }
+    } else {
+        facts = card_facts(baruch_core.replies.facts(baruch_core.replies.Reply { text: reply.text.clone(), most: 3 }))
+    }
+    let has_facts = facts.len() > 0
+    if has_facts { s.brought.push(Brought { request, card: s.card.id.clone(), facts }) }
+    s.tell_lookups(mut w, .Found { request, has_facts }, .None)
+}
+
+priv fn line_of(text: str, most: u64) -> str { baruch_core.replies.one_line(baruch_core.replies.Line { text: text.clone(), most }) }
+
+/// What the small model picked. Asked for in words, so the JSON is somewhere in its reply.
+priv fn choice_in(reply: str) -> Option<(Option<baruch_core.lookups.Kind>, baruch_core.lookups.words.Query)> {
+    let .Some((from, to)) = baruch_core.json.object_in(reply) else { return .None }
+    try {
+        let j = Json.of(baruch_core.text.bytes(reply)[from..to])?
+        let name = j.text(0, "kind")?
+        let query = line_of(j.text(0, "query")?, 200)
+        let kind: Option<baruch_core.lookups.Kind> = if name == "files" { .Some(.Files) } else if name == "accounts" { .Some(.Accounts) } else if name == "web" { .Some(.Web) } else { .None }
+        if query.len() == 0 || (kind == .Some(.Web) && baruch_core.replies.is_private(query)) { kind = .None }
+        Option.Some((kind, baruch_core.lookups.words.Query.chosen(query)))
+    } catch { _ => .None }
+}
+
+/// One that nobody asked for shows only if it found something.
+priv fn Session.show_card(mut s: Session, card: Card) {
+    let is_looking = card.state is .Looking
+    let is_found = card.state is .Found
+    if !is_looking { s.keep_ended(card) }
+    if is_found && !card.is_about_call { s.take_answered(card.facts) }
+    for i in 0..s.shown.len() {
+        if s.shown[i].id != card.id { continue }
+        s.shown[i] = card.clone()
+        return
+    }
+    if !is_found { return }
+    // The last one is on screen, and what the user is waiting for stays there.
+    let place = s.shown.len()
+    for i in 0..s.shown.len() { if place == s.shown.len() && s.shown[i].state is .Looking { place = i } }
+    let _ = try s.shown.insert(place, card.clone())
+}
+
+priv fn Session.keep_ended(mut s: Session, card: Card) {
+    for i in 0..s.ended.len() {
+        if s.ended[i].id != card.id { continue }
+        s.ended[i] = card.clone()
+        return
+    }
+    s.ended.push(card.clone())
+}
+
+/// What answers a question belongs on its own card, so it leaves those about the call. One that has nothing left is gone.
+priv fn Session.take_answered(mut s: Session, found: Vec<CardFact>) {
+    let about = [plain_facts(c.facts) for c in s.shown if c.is_about_call]
+    if about.len() == 0 { return }
+    let left = baruch_core.cards.left(baruch_core.cards.Answered { cards: about, found: plain_facts(found) })
+    let cards: Vec<Card> = []
+    let n = 0u64
+    for card in s.shown {
+        if !card.is_about_call {
+            cards.push(card.clone())
+            continue
+        }
+        let facts = [card.facts[place].clone() for place in left[n]]
+        n += 1
+        if facts.len() > 0 { cards.push(Card { facts, ..card.clone() }) }
+    }
+    s.shown = cards
+}
+
+// MARK: What the call is about
+
+pub fn Session.tell_topics(mut s: Session, mut w: World, event: baruch_core.topics.Event, failure: Option<Failure>) {
+    let now = baruch_core.topics.Moment { at: w.ms, is_check_paused: s.is_paused(w, .Matter, false), are_accounts_paused: s.is_paused(w, .Matter, true) }
+    for action in s.topics.step(baruch_core.topics.Settings {}, now, event.clone()) { s.do_topic(mut w, action, failure) }
+    let waiting = s.topics.waiting()
+    if s.unread.len() > waiting.len() { s.unread.retain { line => waiting.contains(line.n) } }
+}
+
+priv fn Session.do_topic(mut s: Session, mut w: World, action: baruch_core.topics.Action, failure: Option<Failure>) {
+    match action {
+        .Check { request, so_far, lines, earlier, by } => {
+            let new: Vec<NoteLine> = []
+            for n in lines { for line in s.unread { if line.n == n { new.push(line.clone()) } } }
+            let someone = SOMEONE.clone()
+            let ask = asks.Ask.plain(asks.Plain {
+                job: .TopicCheck, model: .Matter, instructions: .MatterInstructions { searches_web: s.allows_web, microphone_only: s.microphone_only, someone },
+                prompt: .Matter { now: w.now(), setting: s.talk_setting(), earlier: [q.text() for q in earlier], so_far: so_far.text(), new: w.lines(new) }, seconds: w.seconds_until(by),
+            })
+            s.send(mut w, .Topic { request }, ask, .None)
+        }
+        .ListTools { request, .. } => w.later(s.key, .Listed { purpose: .Topic { request } }),
+        .ReadAccounts { request, topic, by, .. } => s.read_accounts(mut w, request, topic, by),
+        .SearchWeb { request, query, by } =>
+            s.send(mut w, .Topic { request }, asks.Ask.web(query, s.notes_language, w.zone.day(w.date + EPOCH), .Topic, w.seconds_until(by), false), .None),
+        .Cancel { request } => s.cancel(mut w, .Topic { request }),
+        .Ended { card, query, facts, .. } => {
+            let found = s.about_call(mut w, query.text())
+            s.topic_cards.push(TopicCard { number: card, id: found.id.clone() })
+            if facts is .Some(f) {
+                found.facts = s.take_about(f.key())
+                found.state = .Found
+            } else { found.state = .Nothing }
+            s.show_card(found)
+        }
+        .Added { card, facts, .. } => {
+            // The card may have lost facts to a question since, or be gone.
+            let .Some(id) = s.topic_card(card) else { return }
+            let .Some(f) = facts else { return }
+            let old: Option<Card> = .None
+            for one in s.ended { if one.id == id { old = .Some(Card { facts: [], ..one.clone() }) } }
+            for one in s.shown { if one.id == id { old = .Some(one.clone()) } }
+            let .Some(found) = old else { return }
+            let more = found.clone()
+            more.facts.append_move(s.take_about(f.key()))
+            more.state = .Found
+            s.show_card(more)
+        }
+        // Nobody asked for it, so it stays unseen. What the accounts had stays as it was.
+        .WentWrong { query, is_web, .. } => if !is_web {
+            let card = s.about_call(mut w, query.text())
+            card.state = .Failed(failure.clone() ?? .TimedOut)
+            s.keep_ended(card)
+        },
+        .Raised { .. } | .Dropped { .. } => {}
+    }
+}
+
+priv fn Session.about_call(s: Session, mut w: World, query: str) -> Card {
+    let card = Card.new(mut w, .Some(.Accounts), query)
+    card.is_about_call = true
+    card
+}
+
+priv fn Session.topic_card(s: Session, number: u64) -> Option<str> {
+    for card in s.topic_cards { if card.number == number { return .Some(card.id.clone()) } }
+    .None
+}
+
+priv fn Session.take_about(mut s: Session, request: u64) -> Vec<CardFact> {
+    let facts: Vec<CardFact> = []
+    for one in s.brought_about { if one.request == request { facts = one.facts.clone() } }
+    s.brought_about.retain { one => one.request != request }
+    facts
+}
+
+/// The side agent gets the topic and who is on the call, never what was said, and with that the notes of the last calls.
+priv fn Session.read_accounts(mut s: Session, mut w: World, request: u64, topic: baruch_core.topics.Topic, by: i64) {
+    let seconds = w.seconds_until(by)
+    if seconds <= 0.0 { return w.later(s.key, .Late { purpose: .Topic { request } }) }
+    let folder = "${w.transcripts}${w.new_id()}"
+    let files: Vec<Transcript> = []
+    let past: Vec<str> = []
+    for (call, text) in w.earlier_calls(s.call) {
+        let about = call.clone()
+        if text.len() > 0 {
+            let path = "$folder/${past.len() + 1}.txt"
+            files.push(Transcript { path: path.clone(), text: text.clone() })
+            about.path = .Some(path)
+        }
+        past.push(baruch_core.calls.described(about))
+    }
+    // What is in the user's files stays out of the accounts.
+    let shown: Vec<str> = []
+    for card in s.shown { if card.kind != .Some(.Files) { for fact in card.facts { shown.push(fact.text.clone()) } } }
+    if shown.len() > 12 { shown = shown.slice(shown.len() - 12, shown.len()) }
+    let briefing = s.briefing_in_notes()
+    if briefing.len() > 0 { let _ = try shown.insert(0, briefing) }
+    let ask = asks.Ask.side(topic, s.notes_language, w.now(), s.people(), asks.Known { past_calls: past, shown }, s.tools(), seconds)
+    let transcripts: Option<Transcripts> = if files.len() > 0 { .Some(Transcripts { folder, files }) } else { .None }
+    s.send(mut w, .Topic { request }, ask, transcripts)
+}
+
+pub fn Session.topic_came(mut s: Session, mut w: World, request: u64, what: Came) {
+    let reply = match what {
+        .Failed(failure) => return s.tell_topics(mut w, .Failed { request, problem: problem_of(failure) }, .Some(failure.clone())),
+        .Replied(reply) => reply.clone(),
+    }
+    match s.topics.asked(request) {
+        .Check => match checked(reply.text) {
+            .Fine { summary, topic } => s.tell_topics(mut w, .Checked { request, summary: baruch_core.lookups.words.Summary.written(summary), topic }, .None),
+            .Wrong(failure) => s.tell_topics(mut w, .Failed { request, problem: .Other }, .Some(failure.clone())),
+        },
+        .Accounts => {
+            let has_facts = s.keep_about(request, reply.text, MOST_FACTS, MOST_FACTS)
+            // All that the web run gets from this one is yes or no, so nothing read in the accounts can leave in a query.
+            s.tell_topics(mut w, .Read { request, has_facts, is_right_for_web: baruch_core.replies.is_right_for_web(reply.text) }, .None)
+        }
+        .Web => {
+            let has_facts = s.keep_about(request, reply.text, 3, MOST_WEB_FACTS)
+            s.tell_topics(mut w, .Searched { request, has_facts }, .None)
+        }
+        .Nothing => {}
+    }
+}
+
+/// Those that aren't on screen or in the briefing. Whether there are any.
+priv fn Session.keep_about(mut s: Session, request: u64, reply: str, most_read: u64, most: u64) -> bool {
+    let facts = baruch_core.replies.facts(baruch_core.replies.Reply { text: reply.clone(), most: most_read })
+    let known: Vec<baruch_core.prompts.Fact> = []
+    for card in s.shown { known.append_move(plain_facts(card.facts)) }
+    if ![r == request for r in s.asked_before_briefing].contains(true) {
+        known.append_move(baruch_core.replies.facts(baruch_core.replies.Reply { text: s.briefing_in_notes(), most: 1000000 }))
+    }
+    let fresh = [facts[place].clone() for place in baruch_core.cards.fresh(baruch_core.cards.Fresh { facts: facts.clone(), known, most })]
+    let has_any = fresh.len() > 0
+    s.brought_about.push(Brought { request, card: "", facts: card_facts(fresh) })
+    has_any
+}
+
+priv enum Checked {
+    Fine { summary: str, topic: Option<baruch_core.topics.Topic> }
+    Wrong(Failure)
+}
+
+/// What the small model that follows the call made of it.
+priv fn checked(reply: str) -> Checked {
+    let .Some((from, to)) = baruch_core.json.object_in(reply) else { return .Wrong(wrong_format()) }
+    try {
+        let j = Json.of(baruch_core.text.bytes(reply)[from..to])?
+        let summary = line_of(j.text(0, "summary")?, 700)
+        let web = line_of(j.maybe_text(0, "web")? ?? "", 200)
+        let why = line_of(try { j.text(0, "why")? } catch { _ => "" }, 200)
+        let importance: Option<baruch_core.topics.Importance> = match importance_in(try { j.text(0, "importance")? } catch { _ => "" }) { 1 => .Some(.Main), 2 => .Some(.Needed), 3 => .Some(.Passing), _ => .None }
+        let query = line_of(j.text(0, "query")?, 200)
+        let wants_cv = try { j.flag(0, "cv")? } catch { _ => false }
+        if baruch_core.replies.is_private(web) { web = "" }
+        let topic: Option<baruch_core.topics.Topic> = if query.len() == 0 && web.len() == 0 && !wants_cv { .None } else {
+            .Some(baruch_core.topics.Topic {
+                query: baruch_core.lookups.words.Query.chosen(query), importance, why, wants_cv, web: baruch_core.lookups.words.Query.chosen(web), card: .None,
+            })
+        }
+        Checked.Fine { summary, topic }
+    } catch { _ => .Wrong(.Failed { message: "its answer had the wrong format.", reason: .Other }) }
+}
+
+priv fn importance_in(name: str) -> u64 {
+    let small = baruch_core.text.lower(name)
+    if small == b"main" { 1 } else if small == b"needed" { 2 } else if small == b"passing" { 3 } else { 0 }
+}

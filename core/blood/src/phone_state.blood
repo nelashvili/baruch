@@ -1,0 +1,576 @@
+namespace baruch_core.phone
+
+// What the phone's calls are made of. `Phone` is all of the state: phone_steps.blood says how it goes from one event to the next. A saved
+// call and the text of a file don't change once they are here, so each is in a box of its own and the state only has its handle.
+
+@derive(Eq)
+pub struct Settings {
+    pub user_name: str
+    /// Suggests answers, keeps a summary, looks things up and prepares a briefing by itself.
+    pub is_proactive: bool = true
+    pub looks_things_up: bool = true
+    pub searches_web: bool = true
+    pub writes_briefing: bool = true
+    pub tells_voices_apart: bool = true
+    /// Nobody else translates on the phone.
+    pub translates_with_assistant: bool = true
+    pub has_key: bool = false
+    /// In dollars. The host holds to it; here it only matters that it changed.
+    pub monthly_limit: Option<f64> = .None
+    /// Read-only tools of the accounts the user connected.
+    pub account_tools: Vec<str> = []
+}
+
+/// The user's voice, as MyVoice.swift keeps it.
+pub struct MyVoice {
+    pub voice: Vec<f32>
+    pub calls: i64
+}
+
+// MARK: Messages
+
+/// What the host is to do, in this order. `Place`s are under the folder that Baruch keeps its data in.
+pub enum Out {
+    /// What the app is told: "live", "lines", "calls", "report", "ask", "cancel" and so on. `id` is that of a request, or 0.
+    Tell { kind: str, id: i64, body: Vec<u8> }
+    Write { place: str, body: Vec<u8> }
+    Delete { place: str }
+    /// Transcripts of earlier calls, for as long as one request may want to read them.
+    WriteTranscript { path: str, text: str }
+    RemoveTranscripts { folder: str }
+}
+
+// MARK: Requests
+
+/// What a request is for. The numbers are those of the flow that asked.
+@derive(Copy, Eq, Show)
+pub enum Purpose {
+    Flow { request: i64 }
+    Lookup { request: u64 }
+    Topic { request: u64 }
+    Names
+    Briefing
+    Translation { request: u64 }
+}
+
+/// One that the host is answering.
+pub struct Open {
+    pub id: i64
+    pub session: u64
+    pub purpose: Purpose
+    pub key: baruch_core.pauses.Key
+    pub job: baruch_core.pauses.Job
+    pub tries: Vec<baruch_core.pauses.Key>
+    pub began: f64
+    pub seconds: f64
+    /// When it is given up, by `World.ms`.
+    pub by: i64
+    pub wants_json: bool
+    /// Of its transcripts.
+    pub folder: Option<str>
+}
+
+/// All that is needed of a reply.
+pub struct Reply {
+    pub text: str
+    /// The JSON object in it, where one was asked for.
+    pub json: Vec<u8>
+}
+
+/// What comes after everything that is going on now, in the order it was put there.
+@derive(Copy, Eq)
+pub enum Later {
+    /// It wasn't sent, because the AI is left alone.
+    Held { purpose: Purpose }
+    /// Its time was over before it was sent.
+    Late { purpose: Purpose }
+    Listed { purpose: Purpose }
+    /// The queue of translations has its turn.
+    Turn
+    AskedAbout { request: u64, language: u64 }
+    NotTranslated { request: u64 }
+    /// The last look for names is over, or there is none.
+    Named
+}
+
+pub struct Waiting {
+    pub session: u64
+    pub what: Later
+}
+
+// MARK: The library
+
+/// A saved call. What the list shows is here, and the rest in the box.
+pub struct Entry {
+    pub id: str
+    pub title: str
+    pub app_name: str
+    pub began: f64
+    pub duration: f64
+    pub has_final: bool
+    pub box: u64
+    /// What a search for `searched` found, so that not every call is searched again for each change.
+    pub searched: str
+    pub found: Option<str>
+}
+
+/// Final notes on their way.
+pub struct Writing {
+    pub id: str
+    /// Whose last look for names comes first. 0 for none.
+    pub names_of: u64
+    /// Who writes them. 0 until the names are there.
+    pub session: u64
+    pub is_live: bool
+    pub began: i64
+    /// Names given meanwhile.
+    pub renamings: Vec<baruch_core.renaming.Renaming>
+    /// The live one is only over once its last translations are saved.
+    pub is_translating: bool
+    /// Every name is there, so the notes can begin.
+    pub is_ready: bool
+    /// None until they are written, or not.
+    pub is_written: Option<bool>
+}
+
+pub struct Failed {
+    pub id: str
+    pub failure: Failure
+}
+
+// MARK: The world
+
+pub struct World {
+    pub settings: Settings
+    /// From a clock that doesn't go back, in milliseconds.
+    pub ms: i64
+    /// In seconds since 2001.
+    pub date: f64
+    pub zone: Zone
+    pub seed: (u64, u64)
+    pub made: u64
+    pub folder: str
+    /// The start of the path of a folder with transcripts. A new id is added.
+    pub transcripts: str
+    pub last_request: i64
+    pub last_session: u64
+    /// The one on screen.
+    pub current: u64
+    pub open: Vec<Open>
+    pub queue: Vec<Waiting>
+    pub out: Vec<Out>
+    /// Boxes to give back once the step is done.
+    pub left_over: Vec<u64>
+    pub files_left_over: Vec<CallFile>
+    pub told: Told
+    pub entries: Vec<Entry>
+    pub is_loaded: bool
+    pub unreadable: u64
+    pub problem: Option<str>
+    pub failures: Vec<Failed>
+    pub writings: Vec<Writing>
+    pub my_voice: Option<MyVoice>
+    /// Whether there is a file, also one that can't be read.
+    pub has_my_voice: bool
+    /// Not in a copy: the search for questions keeps its working space.
+    pub finders: Finders
+    /// How often this event has stopped with a trap.
+    pub level: u64
+    /// Then only what mustn't be lost.
+    pub is_careful: bool
+}
+
+/// Compiled once. Kept beside the state.
+pub struct Finders {
+    pub detector: Option<baruch_core.questions.Detector>
+    pub cues: Option<baruch_core.cues.Cues>
+}
+
+pub fn Finders.none() -> Finders { Finders { detector: .None, cues: .None } }
+
+pub fn Finders.new() -> Finders {
+    Finders {
+        detector: try { Option.Some(baruch_core.questions.Detector.new()?) } catch { _ => .None },
+        cues: try { Option.Some(baruch_core.cues.Cues.new()?) } catch { _ => .None },
+    }
+}
+
+/// None as well for a text that is too much for it.
+pub fn World.question(mut w: World, text: str, language: baruch_core.prompts.Language, user_name: str) -> Option<str> {
+    let .Some(d) = std.mem.replace(mut w.finders.detector, .None) else { return .None }
+    let found = try { d.question(text, language == .Hebrew, user_name)? } catch { _ => .None }
+    w.finders.detector = .Some(move d)
+    if found is .Some(bytes) { .Some(baruch_core.text.text_of(bytes)) } else { .None }
+}
+
+pub fn World.has_cue(mut w: World, text: str, language: baruch_core.prompts.Language) -> bool {
+    let .Some(c) = std.mem.replace(mut w.finders.cues, .None) else { return false }
+    let is_in = try { c.are_in(text, language == .Hebrew)? } catch { _ => false }
+    w.finders.cues = .Some(move c)
+    is_in
+}
+
+/// Never the same twice, and nothing that has to be secret.
+pub fn World.new_id(mut w: World) -> str {
+    w.made += 1
+    let (a, b) = w.seed
+    let hash = std.hash.Blake3.new()
+    let text = "$a $b ${w.made}"
+    hash.update(baruch_core.text.bytes(text))
+    let bytes = hash.finish()
+    let digits = "0123456789ABCDEF"
+    let id: Vec<u8> = []
+    for i in 0..16u64 {
+        let b = if i == 6 { (bytes[i] & 15) | 64 } else if i == 8 { (bytes[i] & 63) | 128 } else { bytes[i] }
+        id.push(baruch_core.text.bytes(digits)[(b >> 4).to_u64()])
+        id.push(baruch_core.text.bytes(digits)[(b & 15).to_u64()])
+        if i == 3 || i == 5 || i == 7 || i == 9 { id.push('-') }
+    }
+    baruch_core.text.text_of(id)
+}
+
+pub fn World.tell(mut w: World, kind: str, body: str) { w.out.push(.Tell { kind: kind.clone(), id: 0, body: baruch_core.text.bytes(body).to_vec() }) }
+
+pub fn World.trouble(mut w: World, area: baruch_core.usage.Area, code: Code, goes_on: bool) {
+    if w.told.problem(area, code, goes_on) is .Some(json) { w.tell("usage", json) }
+}
+
+pub fn World.failed(mut w: World, area: baruch_core.usage.Area, failure: Failure, goes_on: bool) {
+    if failure.code() is .Some(code) { w.trouble(area, code, goes_on) }
+}
+
+/// As text for a prompt.
+pub fn World.now(w: World) -> str { w.zone.now(w.date + EPOCH) }
+
+// MARK: A call
+
+pub struct CallLine {
+    pub n: u64
+    pub id: str
+    pub side: baruch_core.labels.Side
+    pub time: f64
+    pub text: str
+    pub words: i64
+    pub language: baruch_core.prompts.Language
+    pub voice: Option<i64>
+    /// One of the user's waits a little, because it may be an echo of the other side.
+    pub held_until: Option<i64> = .None
+    pub name: Option<str> = .None
+    /// Before the names that the user gave.
+    pub found: Option<str> = .None
+    /// By the user.
+    pub pinned: Option<str> = .None
+    /// It had another name while someone was renamed.
+    pub is_other: bool = false
+    pub translation: Option<str> = .None
+}
+
+/// As the notes and answers have it.
+pub struct NoteLine {
+    pub n: u64
+    pub is_me: bool
+    pub time: f64
+    pub name: Option<str>
+    pub text: str
+    pub characters: u64
+}
+
+pub enum AnswerState { Writing, Done, Failed(Failure) }
+
+pub struct Answer {
+    /// The flow's number for it.
+    pub number: i64
+    pub id: str
+    pub question: Option<str>
+    pub text: str
+    pub state: AnswerState
+    pub replied_at: Option<f64>
+}
+
+/// An answer as it was asked for.
+pub struct Asking {
+    pub request: i64
+    pub answer: i64
+    pub question: Option<str>
+    pub written: str
+    pub detected: bool
+    /// Hints for a question that already has its answer.
+    pub is_hints: bool
+}
+
+pub struct AnswerID {
+    pub answer: i64
+    pub id: str
+}
+
+pub struct NotesReply {
+    pub request: i64
+    pub memory_is_full: bool
+    pub notes: baruch_core.prompts.Notes
+    pub memory: Option<Vec<str>>
+}
+
+/// None as failure if it wasn't sent.
+pub struct FlowFailure {
+    pub request: i64
+    pub failure: Failure
+}
+
+pub struct CardFact {
+    pub text: str
+    pub source: str
+    /// The file it is from, so that it goes when the user takes the file away.
+    pub file: Option<str>
+}
+
+pub enum CardState { Looking, Found, Nothing, Failed(Failure) }
+
+/// Something looked up. Nobody on the call said it.
+pub struct Card {
+    pub id: str
+    pub kind: Option<baruch_core.lookups.Kind>
+    pub query: str
+    pub facts: Vec<CardFact>
+    pub state: CardState
+    pub is_about_call: bool
+    pub asked_at: f64
+}
+
+/// What a request found, and the card it is on.
+pub struct Brought {
+    pub request: u64
+    pub card: str
+    pub facts: Vec<CardFact>
+}
+
+pub struct TopicCard {
+    pub number: u64
+    pub id: str
+}
+
+/// Which names each voice was given by the AI, and how often.
+pub struct Tally {
+    pub key: baruch_core.labels.Key
+    pub counts: Vec<baruch_core.names.Count>
+}
+
+/// A line as the AI that looks for names sees it, and the voice its label stands for. None where that isn't known.
+pub struct Labeled {
+    pub speaker: str
+    pub time: f64
+    pub text: str
+    pub key: Option<baruch_core.labels.Key>
+}
+
+/// What is needed to look for names once more after the call.
+pub struct LastLook {
+    pub lines: Vec<Labeled>
+    pub unnamed: Vec<baruch_core.labels.Key>
+    /// Not longer than this.
+    pub by: i64
+}
+
+pub struct AskedQuestion {
+    pub text: str
+    pub language: Option<u64>
+}
+
+pub struct TranslatedQuestion {
+    pub question: str
+    pub translation: str
+}
+
+pub struct CallFile {
+    pub id: str
+    pub name: str
+    pub stem: str
+    pub pages: Option<i64>
+    /// Of each part.
+    pub lengths: Vec<u64>
+    pub parts: u64
+    pub index: u64
+}
+
+@derive(Copy, Eq)
+pub enum Stage { Idle, Listening, Stopping }
+
+/// One call with everything that goes on for it. Its final notes and last names may still be on their way when the next one starts, so each
+/// has its own. A saved call whose notes are written later has one too, with only the notes in it.
+pub struct Session {
+    pub key: u64
+    /// Empty for none.
+    pub call: str
+    pub stage: Stage = .Idle
+    pub app_name: str = ""
+    pub participants: Vec<str> = []
+    pub background: str = ""
+    pub user_name: str = ""
+    pub microphone_only: bool = false
+    pub began: Option<f64> = .None
+    /// By the user, for the notes.
+    pub picked: Option<baruch_core.prompts.Language> = .None
+    /// What is spoken. Changes whenever someone speaks the other language.
+    pub language: baruch_core.prompts.Language = .English
+    pub lines: Vec<CallLine> = []
+    pub last_line: u64 = 0
+    pub needs_key: bool = false
+    pub briefing: Option<str> = .None
+    pub is_briefing: bool = false
+    pub briefing_began: i64 = 0
+    pub files: Vec<CallFile> = []
+
+    // Timers, by `World.ms`.
+    pub keeps_up_at: Option<i64> = .None
+    pub first_notes_at: Option<i64> = .None
+
+    // Who is speaking: phone_names.blood.
+    pub mine: baruch_core.voices.Groups
+    pub theirs: baruch_core.voices.Groups
+    pub numbers: Vec<baruch_core.labels.Numbered> = []
+    pub my_voice: Option<MyVoice> = .None
+    pub by_found: Vec<baruch_core.given.Found> = []
+    pub given_voices: Vec<baruch_core.labels.Named> = []
+    pub tallies: Vec<Tally> = []
+    pub last_asked_names: Option<i64> = .None
+    pub names_interval: i64 = 90000
+    /// The time of the last line that was looked through for names.
+    pub covered: Option<f64> = .None
+    /// The lines of the request under way.
+    pub naming: Vec<Labeled> = []
+    pub is_naming: bool = false
+    pub last_look: Option<LastLook> = .None
+    /// It has begun, and isn't only waiting for the one before.
+    pub is_last_look: bool = false
+
+    // Notes and answers: phone_notes.blood.
+    pub has_notes: bool = false
+    pub notes_language: baruch_core.prompts.Language = .English
+    pub spoken_language: baruch_core.prompts.Language = .English
+    pub flow: baruch_core.notes_flow.Flow
+    /// Questions asked longer ago get no answer, in seconds.
+    pub answers_within: Option<f64> = .None
+    pub is_automatic: bool = false
+    pub is_quiet: bool = false
+    pub is_over: bool = false
+    /// Ended without a key. Nothing more is asked for it once another call is on screen.
+    pub is_left: bool = false
+    pub notes: baruch_core.prompts.Notes
+    pub is_updating: bool = false
+    pub notes_error: Option<Failure> = .None
+    pub answers: Vec<Answer> = []
+    pub current_answer: Option<str> = .None
+    pub usd: f64 = 0.0
+    pub memory: Vec<str> = []
+    pub note_lines: Vec<NoteLine> = []
+    /// What the flow's numbers stand for.
+    pub heard: Vec<str> = []
+    pub renamings: Vec<baruch_core.renaming.Renaming> = []
+    pub asked: Vec<str> = []
+    pub answer_ids: Vec<AnswerID> = []
+    pub asking: Vec<Asking> = []
+    pub updates: Vec<NotesReply> = []
+    pub flow_failures: Vec<FlowFailure> = []
+    pub final_ask: Option<asks.Ask> = .None
+    pub summary: Option<FinalNotes> = .None
+    pub summary_title: Option<str> = .None
+
+    // The AI of this call.
+    pub account_tools: Vec<str> = []
+    pub pauses: baruch_core.pauses.Pauses
+    /// By their number in `pauses`.
+    pub pause_failures: Vec<Failure> = []
+    pub is_counted: bool = false
+    pub requests: i64 = 0
+    pub topic_requests: i64 = 0
+    pub tokens: i64 = 0
+
+    // Lookups: phone_lookups.blood.
+    pub allows_accounts: bool = false
+    pub allows_web: bool = false
+    pub lookups: baruch_core.lookups.Lookups
+    pub topics: baruch_core.topics.Topics
+    pub shown: Vec<Card> = []
+    pub ended: Vec<Card> = []
+    pub card: Card
+    pub lookup_language: baruch_core.prompts.Language = .English
+    /// The last line that the choice under way saw.
+    pub chosen_from: Option<u64> = .None
+    pub excerpts: Vec<CardFact> = []
+    pub brought: Vec<Brought> = []
+    pub brought_about: Vec<Brought> = []
+    /// Lookups about the call that were on their way when the briefing came. What they find is shown even if it has the same.
+    pub asked_before_briefing: Vec<u64> = []
+    pub topic_cards: Vec<TopicCard> = []
+    /// Lines that no check of what the call is about has seen, as they were when they came.
+    pub unread: Vec<NoteLine> = []
+
+    // Translation: phone_translation.blood.
+    pub has_translator: bool = false
+    pub translates: bool = true
+    pub rests: baruch_core.rests.Rests
+    pub translations: baruch_core.translations.Translations
+    pub is_translation_chosen: bool = false
+    pub asked_questions: Vec<AskedQuestion> = []
+    pub questions: Vec<TranslatedQuestion> = []
+    pub known_questions: Vec<str> = []
+    /// The one the AI is asked for. One text at a time.
+    pub translating: str = ""
+    /// What the reply being handled brought.
+    pub translation: Option<str> = .None
+    pub translation_failures: Vec<Failure> = []
+    /// After the call: when it is given up.
+    pub translates_until: Option<i64> = .None
+
+    // For what Baruch tells about its use.
+    pub pressed: i64 = 0
+    pub counted_answers: Vec<CountedAnswer> = []
+    pub counted_lookups: Vec<CountedLookup> = []
+    pub most_translated: u64 = 0
+}
+
+pub struct CountedAnswer {
+    pub id: str
+    pub state: baruch_core.usage.AnswerState
+}
+
+pub struct CountedLookup {
+    pub id: str
+    pub lookup: baruch_core.usage.Lookup
+}
+
+pub fn Card.new(mut w: World, kind: Option<baruch_core.lookups.Kind>, query: str) -> Card {
+    Card { id: w.new_id(), kind, query: query.clone(), facts: [], state: .Looking, is_about_call: false, asked_at: w.date }
+}
+
+pub fn Session.new(mut w: World, call: str) -> Session {
+    w.last_session += 1
+    Session {
+        key: w.last_session, call: call.clone(), mine: baruch_core.voices.Groups.new(baruch_core.voices.Settings {}),
+        theirs: baruch_core.voices.Groups.new(baruch_core.voices.Settings {}),
+        flow: baruch_core.notes_flow.Flow.new(baruch_core.notes_flow.Settings { interval: 60000, hint_interval: 7000, answers_within: .None, is_automatic: false, keeps_ready: false }),
+        notes: baruch_core.prompts.Notes { summary: "", decisions: [], follow_ups: [] },
+        pauses: baruch_core.pauses.Pauses { outages: [], failures: [], last_worked: [], main: baruch_core.pauses.Key { model: "main", uses_tools: false } },
+        lookups: baruch_core.lookups.Lookups.new(), topics: baruch_core.topics.Topics.new(), card: Card.new(mut w, .None, ""), rests: baruch_core.rests.Rests.new(),
+        translations: baruch_core.translations.Translations.new(),
+    }
+}
+
+// MARK: All of it
+
+pub struct Phone {
+    pub world: World
+    /// The last one is on screen.
+    pub sessions: Vec<Session>
+    /// The saved call that is open.
+    pub open: Option<str>
+    pub query: str
+    /// When to look whether the app has to be told something.
+    pub news_at: Option<i64>
+    /// After a trap: nothing else is due before.
+    pub rests_until: i64
+    /// Of what it was told last, by `KINDS`.
+    pub sent: Vec<[u8; 32]>
+}
+
+/// What the app is told whenever it changes.
+pub const KINDS: [str; 4] = ["live", "lines", "calls", "report"]

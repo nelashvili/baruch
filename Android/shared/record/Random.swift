@@ -42,6 +42,7 @@ private func randomCall(_ n: Int, _ c: inout Chance) -> String {
 }
 
 private func run(_ c: Case, _ given: Chance) {
+    c.isApart = true
     var chance = given
     let trouble = chance.one([0, 0, 5, 20, 60]), speed = chance.one([2, 4, 12])
     var replies = Chance(chance.below(1_000_000))

@@ -1,0 +1,6 @@
+// type_mismatch
+namespace baruch_core.attempt
+
+pub fn attempt(topic: baruch_core.topics.Topic) -> baruch_core.phone.asks.Ask {
+    baruch_core.phone.asks.Ask.web(topic.query, .English, "2026-09-21", .Topic, 20.0, false)
+}

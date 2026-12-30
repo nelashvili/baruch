@@ -1,0 +1,151 @@
+namespace baruch_core.phone
+
+// Dates as the phone writes them. The time zone and its changes of offset come from the host.
+
+/// From then on, in seconds since 1970, the clocks are this many seconds ahead of UTC.
+@derive(Copy, Eq, Show)
+pub struct Change {
+    pub from: i64
+    pub offset: i64
+}
+
+@derive(Eq, Show)
+pub struct Zone {
+    pub id: str
+    /// Oldest first. The first one also counts for the time before it.
+    pub changes: Vec<Change>
+}
+
+/// Seconds since 1970 of 1 January 2001, from which saved calls count.
+pub const EPOCH: f64 = 978307200.0
+
+@derive(Copy)
+priv struct Clock {
+    year: i64
+    month: i64
+    day: i64
+    hour: i64
+    minute: i64
+    second: i64
+    offset: i64
+}
+
+/// `time` is in seconds since 1970, here and below.
+priv fn Zone.clock(z: Zone, time: f64) -> Clock {
+    let seconds = time.floor().to_i64()
+    let offset = 0i64
+    for i in 0..z.changes.len() { if i == 0 || z.changes[i].from <= seconds { offset = z.changes[i].offset } }
+    let local = seconds + offset
+    let days = below(local, 86400)
+    let rest = local - days * 86400
+    // Days from 1 March of the year 0, in rounds of 400 years.
+    let z0 = days + 719468
+    let era = below(z0, 146097)
+    let doe = z0 - era * 146097
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let month = if mp < 10 { mp + 3 } else { mp - 9 }
+    Clock {
+        year: yoe + era * 400 + (if month <= 2 { 1i64 } else { 0 }), month, day: doy - (153 * mp + 2) / 5 + 1,
+        hour: rest / 3600, minute: rest / 60 % 60, second: rest % 60, offset,
+    }
+}
+
+/// Divided and rounded down.
+priv fn below(a: i64, b: i64) -> i64 { if a >= 0 { a / b } else { (a - b + 1) / b } }
+
+priv fn two(n: i64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+/// 2026-12-16
+pub fn Zone.day(z: Zone, time: f64) -> str {
+    let c = z.clock(time)
+    "${c.year}-${two(c.month)}-${two(c.day)}"
+}
+
+/// 11:05:07
+pub fn Zone.time(z: Zone, time: f64) -> str {
+    let c = z.clock(time)
+    "${two(c.hour)}:${two(c.minute)}:${two(c.second)}"
+}
+
+/// 2026-12-16T11:05:07
+pub fn Zone.local(z: Zone, time: f64) -> str { "${z.day(time)}T${z.time(time)}" }
+
+/// 2026-12-16T11:05:07+0200 (Asia/Jerusalem)
+pub fn Zone.now(z: Zone, time: f64) -> str {
+    let offset = z.clock(time).offset
+    let ahead = if offset < 0 { -offset } else { offset }
+    let written = if offset == 0 { "Z" } else { "${if offset < 0 { "-" } else { "+" }}${two(ahead / 3600)}${two(ahead / 60 % 60)}" }
+    "${z.local(time)}$written (${z.id})"
+}
+
+// MARK: In the language of the notes, as ICU writes them. The phone's calls are in English or Hebrew; notes in another language get English dates.
+
+priv const ENGLISH: [str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+priv const HEBREW: [str; 12] = ["ינואר", "פברואר", "מרץ", "אפריל", "מאי", "יוני", "יולי", "אוגוסט", "ספטמבר", "אוקטובר", "נובמבר", "דצמבר"]
+
+pub fn Zone.long_day(z: Zone, time: f64, language: baruch_core.prompts.Language) -> str {
+    let c = z.clock(time)
+    let month = (c.month - 1).to_u64()
+    if language == .Hebrew { "${c.day} ב${HEBREW[month]} ${c.year}" } else { "${ENGLISH[month]} ${c.day}, ${c.year}" }
+}
+
+pub fn Zone.long_day_and_time(z: Zone, time: f64, language: baruch_core.prompts.Language) -> str {
+    let c = z.clock(time)
+    let day = z.long_day(time, language)
+    if language == .Hebrew { "$day בשעה ${c.hour}:${two(c.minute)}" } else { "$day at ${twelve(c.hour)}:${two(c.minute)}${half(c.hour)}" }
+}
+
+pub fn Zone.time_of_day(z: Zone, time: f64, language: baruch_core.prompts.Language) -> str {
+    let c = z.clock(time)
+    if language == .Hebrew { "${c.hour}:${two(c.minute)}:${two(c.second)}" } else { "${twelve(c.hour)}:${two(c.minute)}:${two(c.second)}${half(c.hour)}" }
+}
+
+priv fn twelve(hour: i64) -> i64 { if hour % 12 == 0 { 12 } else { hour % 12 } }
+/// After a space that is narrow and doesn't break.
+priv fn half(hour: i64) -> str { if hour < 12 { "\u{202f}AM" } else { "\u{202f}PM" } }
+
+/// 1 hr, 5 min. At least a minute, and half a minute goes to the even one.
+pub fn length(seconds: f64, language: baruch_core.prompts.Language) -> str {
+    let exact = std.num.max(seconds, 60.0) / 60.0
+    let minutes = exact.floor().to_i64()
+    let rest = exact - exact.floor()
+    if rest > 0.5 || (rest == 0.5 && minutes % 2 == 1) { minutes += 1 }
+    let hours = minutes / 60
+    minutes = minutes % 60
+    if language == .Hebrew {
+        let h = if hours == 1 { "1 שעה" } else if hours == 2 { "שעתיים" } else { "$hours שע׳" }
+        let m = "$minutes דק׳"
+        return if hours == 0 { m } else if minutes == 0 { h } else { "$h ו$m" }
+    }
+    if hours == 0 { "$minutes min" } else if minutes == 0 { "$hours hr" } else { "$hours hr, $minutes min" }
+}
+
+/// Maya, Tom, and Dana
+pub fn listed_people(all: Vec<str>) -> str {
+    let names = [isolated(name) for name in all]
+    let n = names.len()
+    if n == 0 { return "" }
+    if n == 1 { return names[0].clone() }
+    if n == 2 { return "${names[0]} and ${names[1]}" }
+    "${std.text.join(names.slice(0, n - 1), ", ")}, and ${names[n - 1]}"
+}
+
+/// A name from right to left has marks around it that keep it from turning the words beside it, as in the titles from before.
+priv fn isolated(name: str) -> str {
+    let bytes = baruch_core.text.bytes(name)
+    let at = 0u64
+    while at < bytes.len() {
+        let (c, size) = baruch_core.text.decode(bytes, at)
+        for (from, to) in FROM_THE_RIGHT { if c >= from && c <= to { return "\u{2068}$name\u{2069}" } }
+        at += size
+    }
+    name.clone()
+}
+
+/// Letters, digits and signs of Hebrew, Arabic and their like, without the marks on letters.
+priv const FROM_THE_RIGHT: [(u32, u32); 24] = [
+    (0x5be, 0x5be), (0x5c0, 0x5c0), (0x5c3, 0x5c3), (0x5c6, 0x5c6), (0x5d0, 0x5f4), (0x600, 0x605), (0x608, 0x608), (0x60b, 0x60b), (0x60d, 0x60d), (0x61b, 0x64a), (0x660, 0x669), (0x66b, 0x66f),
+    (0x671, 0x6d5), (0x6dd, 0x6dd), (0x6e5, 0x6e6), (0x6ee, 0x6ef), (0x6fa, 0x8c9), (0x200f, 0x200f), (0x202b, 0x202b), (0x202e, 0x202e), (0xfb1d, 0xfdfc), (0xfe70, 0xfefc), (0x10800, 0x10fff), (0x1e800, 0x1efff)
+]

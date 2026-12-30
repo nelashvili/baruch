@@ -1,0 +1,344 @@
+namespace baruch_core.phone
+
+// Who is speaking: what PhoneCall.swift, SpokenNames.swift and MyVoice.swift do around voice_groups, labels, given_names and names.blood. The
+// voices themselves come from the host, each as a list of numbers, and never leave the phone.
+
+/// Between looks for names. It doubles while asking brings nothing new, since every one costs.
+priv const SHORTEST: i64 = 90000
+priv const LONGEST: i64 = 360000
+priv const MOST_LINES: u64 = 150
+/// How like the stored voice a voice must be to be learned from. Other people measured up to 0.79.
+priv const IS_SURELY_USER: f32 = 0.85
+
+/// With only the microphone that is told by voice: lines without a name are the user's.
+pub fn Session.is_me(s: Session, line: CallLine) -> bool { if s.microphone_only { line.name is .None } else { line.side == .Me } }
+
+pub fn Session.voice_of(mut s: Session, side: baruch_core.labels.Side, embedding: Vec<f32>, seconds: f64) -> Option<i64> {
+    match side { .Me => s.mine.add(embedding, seconds), .Them => s.theirs.add(embedding, seconds) }
+}
+
+priv fn voices(g: baruch_core.voices.Groups) -> Vec<baruch_core.labels.Voice> {
+    [baruch_core.labels.Voice { id: v.id, direction: baruch_core.voices.normalized(v.sum), seconds: v.seconds } for v in g.voices]
+}
+
+priv fn Session.spoken_names(s: Session) -> Vec<baruch_core.labels.Named> {
+    let names: Vec<baruch_core.labels.Named> = []
+    for t in s.tallies { if baruch_core.names.given_most(t.counts) is .Some(place) { names.push(baruch_core.labels.Named { key: t.key, name: t.counts[place].name.clone() }) } }
+    names
+}
+
+priv fn Session.labels(s: Session, question: baruch_core.labels.Question) -> baruch_core.labels.Found {
+    baruch_core.labels.answer(baruch_core.labels.Facts {
+        question, lines: [baruch_core.labels.Line { side: l.side, voice: l.voice, seen: [] } for l in s.lines], them: voices(s.theirs), mine: voices(s.mine),
+        my_voice: if s.my_voice is .Some(v) { .Some(v.voice.clone()) } else { .None }, spoken: s.spoken_names(), numbers: s.numbers.clone(), microphone_only: s.microphone_only,
+    })
+}
+
+/// People in the room with the user.
+pub fn Session.room_voices(s: Session) -> Vec<i64> { s.labels(.RoomVoices).room_voices.clone() }
+
+priv fn shown_as(label: baruch_core.labels.Label) -> Option<str> {
+    let person: Option<str> = match label.person {
+        .Nobody => .None, .Known { name } => .Some(name.clone()), .Speaker { number } => .Some("Speaker $number"), .Someone => .Some(SOMEONE.clone()),
+    }
+    match (person, label.place) {
+        (.Some(p), .Some(place)) => .Some("$p · $place"),
+        (.Some(p), .None) => .Some(p.clone()),
+        (.None, place) => place.clone(),
+    }
+}
+
+/// Follows voices that turned out to be one person.
+pub fn Session.follow_voices(mut s: Session) {
+    for i in 0..s.lines.len() {
+        let .Some(voice) = s.lines[i].voice else { continue }
+        s.lines[i].voice = .Some(s.current_voice(s.lines[i].side, voice))
+    }
+    let all: Vec<Tally> = []
+    for t in s.tallies {
+        let key = baruch_core.labels.Key { side: t.key.side, voice: s.current_voice(t.key.side, t.key.voice) }
+        for count in t.counts { add_name(mut all, key, count.name, count.times) }
+    }
+    s.tallies = all
+}
+
+priv fn Session.current_voice(s: Session, side: baruch_core.labels.Side, voice: i64) -> i64 { match side { .Me => s.mine.current(voice), .Them => s.theirs.current(voice) } }
+
+priv fn add_name(mut all: Vec<Tally>, key: baruch_core.labels.Key, name: str, times: i64) {
+    for i in 0..all.len() {
+        if all[i].key != key { continue }
+        for k in 0..all[i].counts.len() {
+            if !baruch_core.text.same(all[i].counts[k].name, name) { continue }
+            all[i].counts[k].times += times
+            return
+        }
+        all[i].counts.push(baruch_core.names.Count { name: name.clone(), times })
+        return
+    }
+    all.push(Tally { key, counts: [baruch_core.names.Count { name: name.clone(), times }] })
+}
+
+priv fn Session.given_lines(s: Session) -> Vec<baruch_core.given.Line> {
+    [baruch_core.given.Line { side: l.side, voice: l.voice, is_final: true, found: l.found.clone(), pinned: l.pinned.clone(), is_other: l.is_other } for l in s.lines]
+}
+
+pub fn Session.update_names(mut s: Session) {
+    s.numbers = s.labels(.Numbers).numbers.clone()
+    let names = s.labels(.Names).names.clone()
+    for i in 0..s.lines.len() {
+        s.lines[i].found = if i < names.len() { if names[i] is .Some(label) { shown_as(label) } else { .None } } else { .None }
+        s.lines[i].name = s.lines[i].found.clone()
+    }
+    let is_given = s.by_found.len() > 0 || [0u64 for l in s.lines if l.pinned is .Some(_)].len() > 0
+    if !is_given { return }
+    let applied = baruch_core.given.apply(baruch_core.given.Known { lines: s.given_lines(), by_found: s.by_found.clone(), microphone_only: s.microphone_only })
+    for i in 0..s.lines.len() { if applied.names[i] is .Some(name) { s.lines[i].name = .Some(name.clone()) } }
+    for place in applied.pinned { s.lines[place].pinned = s.lines[place].name.clone() }
+    s.given_voices = applied.voices.clone()
+}
+
+pub fn Session.has_given_voice(s: Session, key: baruch_core.labels.Key) -> bool {
+    for v in s.given_voices { if v.key == key { return true } }
+    false
+}
+
+/// The notes get the names too.
+pub fn Session.share_names(mut s: Session) {
+    if !s.has_notes { return }
+    let names: Vec<Option<str>> = [Option.None for _ in 0..s.last_line + 1]
+    for line in s.lines { names[line.n] = line.name.clone() }
+    s.name_notes(names)
+}
+
+/// Everyone shown as `was` in the call going on. False when nobody is.
+pub fn Session.rename(mut s: Session, mut w: World, was: str, name: str) -> bool {
+    let shown = [l.name.clone() for l in s.lines]
+    let r = baruch_core.given.Request {
+        was: if baruch_core.text.same(was, THEM) { .None } else { .Some(was.clone()) }, name: name.clone(), someone: SOMEONE.clone(), lines: s.given_lines(), shown: shown.clone(),
+        by_found: s.by_found.clone(), microphone_only: s.microphone_only,
+    }
+    let .Some(renamed) = baruch_core.given.rename(r) else { return false }
+    s.by_found = renamed.by_found.clone()
+    for i in 0..s.lines.len() {
+        match renamed.changes[i] {
+            .Pinned => {
+                s.lines[i].pinned = .Some(name.clone())
+                s.lines[i].is_other = false
+            }
+            .Other => s.lines[i].is_other = true,
+            .Nothing => {}
+        }
+    }
+    s.update_names()
+    s.share_names()
+    let names: Vec<str> = []
+    for one in shown { if one is .Some(n) { names.push(n.clone()) } }
+    if s.has_notes { for r in renamings(was, name, names) { s.rename_notes(mut w, r) } }
+    true
+}
+
+// MARK: Names said aloud
+
+priv fn Session.labeled(s: Session) -> Vec<Labeled> {
+    let room = s.room_voices()
+    let all: Vec<Labeled> = []
+    for l in s.lines {
+        let is_me = s.is_me(l)
+        let is_in_room = if is_me && l.voice is .Some(v) { room.contains(v) } else { false }
+        let speaker = if l.voice is .Some(v) {
+            if is_me { if is_in_room { "Room voice $v" } else { baruch_core.names.ME.clone() } } else { "Voice $v" }
+        } else if is_me { baruch_core.names.ME.clone() } else { "Unknown voice" }
+        let key: Option<baruch_core.labels.Key> = if l.voice is .Some(v) && (!is_me || is_in_room) { .Some(baruch_core.labels.Key { side: l.side, voice: v }) } else { .None }
+        all.push(Labeled { speaker, time: l.time, text: l.text.clone(), key })
+    }
+    all
+}
+
+priv fn Session.unnamed(s: Session) -> Vec<baruch_core.labels.Key> { [k for k in s.labels(.Unnamed).unnamed if !s.has_given_voice(k)] }
+
+priv fn Session.not_covered(s: Session, lines: Vec<Labeled>) -> Vec<str> {
+    let texts: Vec<str> = []
+    for line in lines { if s.covered is .Some(time) { if line.time > time { texts.push(line.text.clone()) } } else { texts.push(line.text.clone()) } }
+    texts
+}
+
+/// Asks when it could help: some voice has no name, and the new lines may say one.
+pub fn Session.listen_for_names(mut s: Session, mut w: World) {
+    if !w.settings.tells_voices_apart || !s.has_notes || s.stage != .Listening || s.is_naming { return }
+    if s.last_asked_names is .Some(last) && w.ms - last < s.names_interval { return }
+    if s.unnamed().len() == 0 { return }
+    let lines = s.labeled()
+    let new = s.not_covered(lines)
+    if new.len() < 4 || !baruch_core.names.may_name(new, s.participants) { return }
+    s.ask_for_names(mut w, lines)
+}
+
+priv fn Session.ask_for_names(mut s: Session, mut w: World, lines: Vec<Labeled>) {
+    s.last_asked_names = .Some(w.ms)
+    s.naming = if lines.len() > MOST_LINES { lines.slice(lines.len() - MOST_LINES, lines.len()) } else { lines.clone() }
+    if [0u64 for l in s.naming if l.speaker != baruch_core.names.ME].len() == 0 { return s.take_names([]) }
+    s.is_naming = true
+    let ask = asks.Ask.plain(asks.Plain {
+        job: .Names, instructions: .SpeakerInstructions,
+        prompt: .Speakers { user_name: w.settings.user_name.clone(), participants: s.participants.clone(), lines: [baruch_core.names.Line { speaker: l.speaker.clone(), text: l.text.clone() } for l in s.naming] },
+        schema: .Some(.SpeakerSchema), effort: .Medium, seconds: 300.0,
+    })
+    s.send(mut w, .Names, ask, .None)
+}
+
+pub fn Session.names_came(mut s: Session, mut w: World, what: Came) {
+    s.is_naming = false
+    match what {
+        .Replied(reply) => if proposed_in(reply.json) is .Some(names) {
+            s.take_names(baruch_core.names.check(baruch_core.names.Proposed {
+                names, lines: [baruch_core.names.Line { speaker: l.speaker.clone(), text: l.text.clone() } for l in s.naming], participants: s.participants.clone(),
+                user_name: w.settings.user_name.clone(), needed: 2,
+            }))
+        } else { w.failed(.Names, wrong_format(), true) },
+        .Failed(failure) => w.failed(.Names, failure, true),
+    }
+    if s.last_look is .Some(_) { s.look_again(mut w) }
+}
+
+priv fn proposed_in(json: [u8]) -> Option<Vec<baruch_core.names.Name>> {
+    try {
+        let j = Json.of(json)?
+        let names: Vec<baruch_core.names.Name> = []
+        for place in j.list(0, "speakers")? {
+            let evidence: Vec<baruch_core.names.Evidence> = []
+            for e in j.list(place, "evidence")? {
+                let kind = j.text(e, "kind")?
+                let known: baruch_core.names.Kind = if kind == "introduced" { .Introduced } else if kind == "called_next" { .CalledNext } else if kind == "named_after" { .NamedAfter } else { return .None }
+                evidence.push(baruch_core.names.Evidence { kind: known, line: j.whole(e, "line")?, said: j.text(e, "said")? })
+            }
+            names.push(baruch_core.names.Name { label: j.text(place, "label")?, name: j.text(place, "name")?, evidence })
+        }
+        Option.Some(names)
+    } catch { _ => .None }
+}
+
+priv fn Session.take_names(mut s: Session, names: Vec<baruch_core.names.Name>) {
+    if s.naming.len() > 0 { s.covered = .Some(s.naming[s.naming.len() - 1].time) }
+    let before = s.spoken_names()
+    for name in names {
+        for line in s.naming {
+            if line.speaker != name.label { continue }
+            let .Some(key) = line.key else { continue }
+            add_name(mut s.tallies, key, name.name, 1)
+            break
+        }
+    }
+    s.names_interval = if are_same(before, s.spoken_names()) { std.num.min(s.names_interval * 2, LONGEST) } else { SHORTEST }
+    s.naming = []
+}
+
+priv fn are_same(a: Vec<baruch_core.labels.Named>, b: Vec<baruch_core.labels.Named>) -> bool {
+    if a.len() != b.len() { return false }
+    for one in a { if [0u64 for o in b if o.key == one.key && baruch_core.text.same(o.name, one.name)].len() == 0 { return false } }
+    true
+}
+
+// MARK: Once the call is over
+
+/// What a last look needs, as it is now. Whether there will be one.
+pub fn Session.prepare_last_look(mut s: Session, mut w: World) -> bool {
+    if !w.settings.tells_voices_apart || !s.has_notes {
+        s.stop_naming(mut w)
+        return false
+    }
+    s.last_look = .Some(LastLook { lines: s.labeled(), unnamed: s.unnamed(), by: w.ms + 20000 })
+    // One that is under way comes first.
+    if !s.is_naming { s.look_again(mut w) }
+    true
+}
+
+pub fn Session.stop_naming(mut s: Session, mut w: World) {
+    if !s.is_naming { return }
+    s.is_naming = false
+    s.cancel(mut w, .Names)
+}
+
+priv fn Session.look_again(mut s: Session, mut w: World) {
+    let .Some(look) = s.last_look.clone() else { return }
+    if s.is_last_look { return w.later(s.key, .Named) }
+    s.is_last_look = true
+    if look.unnamed.len() == 0 || !baruch_core.names.may_name(s.not_covered(look.lines), s.participants) { return w.later(s.key, .Named) }
+    s.ask_for_names(mut w, look.lines)
+    if !s.is_naming { w.later(s.key, .Named) }
+}
+
+/// It took too long, and the final notes wait for it.
+pub fn Session.give_up_last_look(mut s: Session, mut w: World) {
+    s.stop_naming(mut w)
+    w.later(s.key, .Named)
+}
+
+/// The names are as good as they get, so the final notes can say who said what.
+pub fn Session.named(mut s: Session, mut w: World) {
+    if s.last_look is .None { return }
+    s.last_look = .None
+    s.is_last_look = false
+    // Another call may have started meanwhile; it has its own names.
+    if s.key == w.current { w.name_saved(mut s) }
+    w.names_done(s.key)
+}
+
+// MARK: The user's voice
+
+/// Not from the microphone alone at first, where the one heard most may be anyone. What is known gets better.
+pub fn Session.learn_my_voice(mut s: Session, mut w: World) {
+    if !w.settings.tells_voices_apart || (s.microphone_only && s.my_voice is .None) { return }
+    let .Some(learned) = learned(voices(s.mine), s.my_voice) else { return }
+    let writer = Writer.new()
+    writer.open()
+    writer.name("voice")
+    writer.open_list()
+    for x in learned.voice { writer.exact("$x") }
+    writer.close_list()
+    writer.put_number("calls", learned.calls.to_f64())
+    writer.close()
+    w.out.push(.Write { place: MY_VOICE.clone(), body: writer.bytes() })
+    w.my_voice = .Some(learned)
+    w.has_my_voice = true
+}
+
+pub const MY_VOICE: str = "my-voice.json"
+
+pub fn my_voice_in(file: [u8]) -> Option<MyVoice> {
+    try {
+        let j = Json.of(file)?
+        let voice: Vec<f32> = []
+        for place in j.list(0, "voice")? { voice.push(j.as_number(place, "voice")?.to_f32()) }
+        Option.Some(MyVoice { voice, calls: j.whole(0, "calls")? })
+    } catch { _ => .None }
+}
+
+priv fn alike(a: Vec<f32>, b: Vec<f32>) -> f32 { baruch_core.voices.cosine(baruch_core.voices.normalized(a), baruch_core.voices.normalized(b)) }
+
+/// What is known after a call in which the microphone heard these voices, if it changed. The first time, only a call that was clearly the
+/// user's (a minute of speech, four fifths of it one voice) counts; later, only a voice like the stored one.
+priv fn learned(voices: Vec<baruch_core.labels.Voice>, known: Option<MyVoice>) -> Option<MyVoice> {
+    let best: Option<u64> = .None
+    if known is .Some(old) {
+        for i in 0..voices.len() {
+            if voices[i].seconds < 30.0 { continue }
+            if best is .Some(b) { if alike(voices[b].direction, old.voice) < alike(voices[i].direction, old.voice) { best = .Some(i) } } else { best = .Some(i) }
+        }
+        let .Some(b) = best else { return .None }
+        if !(alike(voices[b].direction, old.voice) >= IS_SURELY_USER) { return .None }
+        let weight = std.num.min(old.calls, 9).to_f32()
+        let mixed: Vec<f32> = []
+        for i in 0..std.num.min(old.voice.len(), voices[b].direction.len()) { mixed.push(old.voice[i] * weight + voices[b].direction[i]) }
+        let sum = 0.0f32
+        for x in mixed { sum = sum + x * x }
+        let length = sum.sqrt()
+        if !(length > 0.0) { return .None }
+        return .Some(MyVoice { voice: [x / length for x in mixed], calls: old.calls + 1 })
+    }
+    let total = 0.0
+    for v in voices { total += v.seconds }
+    for i in 0..voices.len() { if best is .Some(b) { if voices[b].seconds < voices[i].seconds { best = .Some(i) } } else { best = .Some(i) } }
+    let .Some(b) = best else { return .None }
+    if voices[b].seconds < 60.0 || voices[b].seconds < 0.8 * total { return .None }
+    .Some(MyVoice { voice: voices[b].direction.clone(), calls: 1 })
+}

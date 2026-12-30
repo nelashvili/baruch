@@ -1,0 +1,191 @@
+namespace baruch_core.phone
+
+// Why a request brought nothing, in words for the user and in a word for what Baruch tells about its use.
+
+@derive(Eq, Show)
+pub enum Failure {
+    NotLoggedIn
+    UsageLimit
+    TimedOut
+    Failed { message: str, reason: Reason }
+    /// Nobody waited for it any more.
+    Cancelled
+    /// It wasn't sent, because the AI is left alone. Neither a failure nor an answer.
+    Paused
+}
+
+/// `baruch_core.limits.Reason`, to compare and to show.
+@derive(Copy, Eq, Show)
+pub enum Reason { WrongFormat, NoAnswer, NoConnection, Overloaded, ServerError, RequestRefused, TooLong, NoModel, Other }
+
+priv fn Reason.in_limits(r: Reason) -> baruch_core.limits.Reason {
+    match r {
+        .WrongFormat => .WrongFormat, .NoAnswer => .NoAnswer, .NoConnection => .NoConnection, .Overloaded => .Overloaded, .ServerError => .ServerError,
+        .RequestRefused => .RequestRefused, .TooLong => .TooLong, .NoModel => .NoModel, .Other => .Other,
+    }
+}
+
+pub fn wrong_format() -> Failure { .Failed { message: "its answer had the wrong format.", reason: .WrongFormat } }
+pub fn no_answer() -> Failure { .Failed { message: "it stopped without an answer.", reason: .NoAnswer } }
+
+/// `error` of a reply: "key", "limit" or a sentence.
+pub fn failure_in(error: str) -> Failure {
+    if error == "key" { return .NotLoggedIn }
+    if error == "limit" { return .UsageLimit }
+    let reason: Reason = match baruch_core.limits.reason_in(baruch_core.limits.Detail { text: error.clone(), status: .None }) {
+        .Some(r) => match r {
+            .NoConnection => .NoConnection, .Overloaded => .Overloaded, .ServerError => .ServerError, .RequestRefused => .RequestRefused, .TooLong => .TooLong,
+            .NoModel => .NoModel, .WrongFormat => .WrongFormat, .NoAnswer => .NoAnswer, _ => .Other,
+        },
+        .None => .Other,
+    }
+    .Failed { message: error.clone(), reason }
+}
+
+/// The same request may work a moment later.
+pub fn Failure.may_pass(f: Failure) -> bool {
+    match f {
+        .TimedOut => true,
+        .Failed { reason, .. } => reason == .NoAnswer || reason == .NoConnection || reason == .Overloaded || reason == .ServerError || reason == .Other,
+        _ => false,
+    }
+}
+
+pub fn Failure.message(f: Failure) -> str {
+    match f {
+        .NotLoggedIn => "No AI is set up for notes and answers. Set one up, then try again.",
+        .UsageLimit => "The assistant's usage limit is reached.",
+        .TimedOut => "The assistant took too long to reply. Check your internet connection.",
+        .Failed { message, .. } => "The assistant couldn't reply: $message",
+        .Cancelled | .Paused => "The assistant couldn't reply: it was called off.",
+    }
+}
+
+/// None for what is no failure.
+pub fn Failure.in_pauses(f: Failure) -> Option<baruch_core.pauses.Problem> {
+    match f {
+        .UsageLimit => .Some(.Limit { resets_at: .None, is_of_model: false, model: .None }),
+        .Failed { reason, .. } => .Some(.Failed { reason: reason.in_limits() }),
+        .NotLoggedIn | .TimedOut => .Some(.Other),
+        .Cancelled | .Paused => .None,
+    }
+}
+
+// MARK: What is told about it
+
+/// The names of `UsageCode` and of `UsageArea` in Usage.swift that the phone has. Their numbers only tell them apart.
+@derive(Copy, Eq, Show)
+pub enum Code {
+    NotSignedIn, UsageLimit, TimedOut, WrongFormat, NoAnswer, NoConnection, Overloaded, ServerError, RequestRefused, TooLong, NoModel, Other, TooBig, NoText,
+    Scanned, TooMany, CallNotSaved, CallsNotRead, CallNotDeleted,
+}
+
+pub fn Code.name(c: Code) -> str {
+    match c {
+        .NotSignedIn => "not_signed_in", .UsageLimit => "usage_limit", .TimedOut => "timed_out", .WrongFormat => "wrong_format", .NoAnswer => "no_answer",
+        .NoConnection => "no_connection", .Overloaded => "overloaded", .ServerError => "server_error", .RequestRefused => "request_refused", .TooLong => "too_long",
+        .NoModel => "no_model", .Other => "other", .TooBig => "too_big", .NoText => "no_text", .Scanned => "scanned", .TooMany => "too_many",
+        .CallNotSaved => "call_not_saved", .CallsNotRead => "calls_not_read", .CallNotDeleted => "call_not_deleted",
+    }
+}
+
+priv fn Code.number(c: Code) -> u64 {
+    match c {
+        .NotSignedIn => 0, .UsageLimit => 1, .TimedOut => 2, .WrongFormat => 3, .NoAnswer => 4, .NoConnection => 5, .Overloaded => 6, .ServerError => 7,
+        .RequestRefused => 8, .TooLong => 9, .NoModel => 10, .Other => 11, .TooBig => 12, .NoText => 13, .Scanned => 14, .TooMany => 15, .CallNotSaved => 16,
+        .CallsNotRead => 17, .CallNotDeleted => 18,
+    }
+}
+
+pub fn Failure.code(f: Failure) -> Option<Code> {
+    match f {
+        .NotLoggedIn => .Some(.NotSignedIn), .UsageLimit => .Some(.UsageLimit), .TimedOut => .Some(.TimedOut),
+        .Failed { reason, .. } => .Some(match reason {
+            .WrongFormat => .WrongFormat, .NoAnswer => .NoAnswer, .NoConnection => .NoConnection, .Overloaded => .Overloaded, .ServerError => .ServerError,
+            .RequestRefused => .RequestRefused, .TooLong => .TooLong, .NoModel => .NoModel, .Other => .Other,
+        }),
+        .Cancelled | .Paused => .None,
+    }
+}
+
+priv fn area_name(a: baruch_core.usage.Area) -> str {
+    match a {
+        .Start => "start", .Sound => "sound", .Speech => "speech", .HebrewDownload => "hebrew_download", .Files => "files", .Saving => "saving", .Update => "update",
+        .Account => "account", .Notes => "notes", .LiveNotes => "live_notes", .Answer => "answer", .Lookup => "lookup", .Translation => "translation",
+        .Names => "names", .Briefing => "briefing",
+    }
+}
+
+pub fn area_of(job: baruch_core.pauses.Job) -> baruch_core.usage.Area {
+    match job {
+        .Notes => .LiveNotes, .FinalNotes => .Notes, .Names => .Names, .Briefing => .Briefing, .Translation => .Translation, .Answer | .Hints => .Answer,
+        .LookupChoice | .TopicCheck | .Lookup | .Topic => .Lookup, .Other => .Account,
+    }
+}
+
+/// What went wrong in the current call, each told once: some failures come back every second.
+pub struct Told { problems: Vec<baruch_core.usage.Problem> }
+
+pub fn Told.new() -> Told { Told { problems: [] } }
+pub fn Told.count(t: Told) -> i64 { t.problems.len().to_i64() }
+
+/// The JSON of what to tell, or None if it was told already. `goes_on` is whether what the user was doing carried on.
+pub fn Told.problem(mut t: Told, area: baruch_core.usage.Area, code: Code, goes_on: bool) -> Option<str> {
+    let is_limit = code == .UsageLimit
+    let new = baruch_core.usage.Problem { area, code: code.number(), system: .None, limit: if is_limit { Option.Some(0u64) } else { .None } }
+    if baruch_core.usage.tells(baruch_core.usage.Problems { told: t.problems.clone(), new }) is .None { return .None }
+    t.problems.push(new)
+    let w = Writer.new()
+    w.open()
+    w.put_text("name", "error")
+    w.name("values")
+    w.open()
+    w.put_text("area", area_name(area))
+    w.put_text("code", code.name())
+    w.put_flag("goes_on", goes_on)
+    if is_limit {
+        // The phone isn't told which limit it was, nor when it ends.
+        w.put_text("limit", "unknown")
+        w.put_text("limit_phrase", "none")
+        w.put_flag("limit_flagged", false)
+        w.put_flag("knows_reset", false)
+    }
+    w.close()
+    w.close()
+    .Some(w.text())
+}
+
+/// The JSON for a call that ended.
+pub fn call_ended(call: baruch_core.usage.Call, ending: str, is_kept: bool, is_translated: bool) -> str {
+    let told = baruch_core.usage.told(call)
+    let w = Writer.new()
+    w.open()
+    w.put_text("name", "call_ended")
+    w.name("values")
+    w.open()
+    w.put_text("ended", ending)
+    w.put_flag("kept", is_kept)
+    w.put_flag("translated", is_translated)
+    w.put_text("length", match told.length { .Under5 => "under_5_min", .To15 => "5_to_15_min", .To30 => "15_to_30_min", .To60 => "30_to_60_min", .Over60 => "over_60_min" })
+    w.amount("answers_suggested", told.answers_suggested)
+    w.amount("answers_asked", told.answers_asked)
+    w.amount("answers_failed", told.answers_failed)
+    w.amount("lookups_accounts", told.account_lookups)
+    w.amount("lookups_web", told.web_lookups)
+    w.amount("lookups_files", told.file_lookups)
+    w.amount("lookups_found", told.lookups_found)
+    w.amount("lookups_failed", told.lookups_failed)
+    w.amount("problems", told.problems)
+    w.amount("topics", told.topics)
+    w.put_text("requests", match told.requests { .None => "0", .To25 => "1_to_25", .To100 => "26_to_100", .To300 => "101_to_300", .Over300 => "over_300" })
+    if told.tokens is .Some(tokens) {
+        w.put_text("tokens", match tokens { .None => "0", .Under100k => "under_100k", .To500k => "100k_to_500k", .To2m => "500k_to_2m", .Over2m => "over_2m" })
+    }
+    w.close()
+    w.close()
+    w.text()
+}
+
+priv fn Writer.amount(mut w: Writer, name: str, amount: baruch_core.usage.Amount) {
+    w.put_text(name, match amount { .None => "0", .Few => "1_to_5", .Some => "6_to_20", .Many => "over_20" })
+}

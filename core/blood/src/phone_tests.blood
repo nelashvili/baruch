@@ -1,0 +1,39 @@
+namespace baruch_core.phone
+
+// Small things only: the whole of it runs in Android's unit tests, against what Swift did.
+
+priv fn saved(more: str) -> str {
+    "{\"id\":\"AAAAAAAA-0000-4000-8000-000000000001\",\"title\":\"T\",\"appName\":\"Zoom\",\"began\":787100000.5,\"duration\":60,\"isHebrew\":false,\"userName\":\"\",\"participants\":[],\"background\":\"\",\"transcript\":[]$more}"
+}
+
+test "a call that is cut off anywhere can't be read, and doesn't trap" {
+    let file = baruch_core.text.bytes(saved(",\"notes\":{\"summary\":\"A 🙂\",\"decisions\":[],\"followUps\":[]}")).to_vec()
+    assert (try { let _ = SavedCall.read(file)?
+        true } catch { _ => false })
+    for length in 0..file.len() { assert !(try { let _ = SavedCall.read(file[..length])?
+        true } catch { _ => false }) }
+}
+
+test "what is written reads the same again" {
+    let once = try { SavedCall.read(baruch_core.text.bytes(saved(",\"notes\":{\"summary\":\"A 🙂\",\"decisions\":[],\"followUps\":[]}")))?.written() } catch { _ => [] }
+    assert once.len() > 0
+    let twice = try { SavedCall.read(once)?.written() } catch { _ => [] }
+    assert once == twice
+}
+
+test "times follow the zone, also across a change of the clocks" {
+    let zone = Zone { id: "Asia/Jerusalem", changes: [Change { from: -100000000000, offset: 7200 }, Change { from: 1774566000, offset: 10800 }] }
+    assert zone.local(1774565999.0) == "2026-03-27T00:59:59"
+    assert zone.local(1774566000.0) == "2026-03-27T02:00:00"
+    assert zone.now(1774566000.0) == "2026-03-27T02:00:00+0300 (Asia/Jerusalem)"
+}
+
+test "names are listed as the Mac lists them" {
+    assert listed_people(["Tom"]) == "Tom"
+    assert listed_people(["Tom", "דנה"]) == "Tom and ⁨דנה⁩"
+}
+
+test "a failure is told in the user's words, and no wrong key passes by itself" {
+    assert !failure_in("key").may_pass()
+    assert failure_in("Overloaded").may_pass()
+}
