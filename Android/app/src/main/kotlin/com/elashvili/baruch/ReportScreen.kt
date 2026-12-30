@@ -119,7 +119,7 @@ import kotlin.concurrent.thread
     when (report.state) {
         "writing" -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) { Busy(); Note("Writing up the call. " + if (isUnsaved) "The transcript isn't saved yet." else "The transcript is already saved.") }
         "failed" -> Banner("The notes couldn't be written", report.error?.sentence(), "Try again", write)
-        "missing" -> Banner("This call ended before its final notes were written", null, "Write them now", write)
+        "missing" -> Banner("This call ended before its final notes were written", if (isUnsaved) "The transcript isn't saved yet." else null, "Write them now", write)
     }
     val isReady = report.state == "ready"
     if (isReady || report.summary.isNotEmpty()) {

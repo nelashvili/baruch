@@ -27,6 +27,10 @@ class AfterCallTest {
         after.begin()
         assertEquals("The next call has its own time", Next.SAVE, after.next(false, true, 10 * AfterCall.LONGEST))
     }
+    @Test fun aCallGoingOnIsNotSaidToBeSavedEither() {
+        assertTrue("being saved" in beforeSummary(hasKey = false, isProactive = true, isUnsaved = false))
+        for (hasKey in listOf(true, false)) for (isProactive in listOf(true, false)) assertFalse("saved" in beforeSummary(hasKey, isProactive, isUnsaved = true))
+    }
     @Test fun itNeverSaysSavedOfWhatIsNot() {
         fun told(isWritten: Boolean, isUnsaved: Boolean, hasKey: Boolean = true) = AfterCall.told(isWritten, isUnsaved, hasKey, "The recording goes.")
         assertEquals("Your notes are ready" to "The recording goes.", told(true, false))

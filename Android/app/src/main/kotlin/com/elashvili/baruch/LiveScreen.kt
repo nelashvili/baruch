@@ -97,7 +97,7 @@ enum class Tab(val label: String) { SUMMARY("Summary"), TRANSCRIPT("Transcript")
         else Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), Arrangement.spacedBy(12.dp)) {
             LiveHelp(live)
             if (live.briefing != null && live.answers.isEmpty()) Card { Column(Modifier.padding(16.dp), Arrangement.spacedBy(8.dp)) { SectionLabel("Before you start"); SelectionContainer { Summary(live.briefing) } } }
-            if (live.summary.isEmpty()) Note(if (baruch.hasKey && !baruch.inCall.isProactive) "Proactive mode is off. The notes come after the call." else if (baruch.hasKey) "The first summary comes after about a minute." else "Add a Claude key in Settings for notes and answers. The transcript is being saved.")
+            if (live.summary.isEmpty()) Note(beforeSummary(baruch.hasKey, baruch.inCall.isProactive, live.id in baruch.unsaved))
             else { SectionLabel("So far"); SelectionContainer { Summary(live.summary) } }
             if (live.decisions.isNotEmpty()) { SectionLabel("Decided"); Bullets(live.decisions) }
             Gap(16)
@@ -107,6 +107,13 @@ enum class Tab(val label: String) { SUMMARY("Summary"), TRANSCRIPT("Transcript")
 }
 
 /** What helps right now: the answer, what was looked up, and what to ask. Also in the floating panel. */
+/** In place of the summary, until there is one. */
+fun beforeSummary(hasKey: Boolean, isProactive: Boolean, isUnsaved: Boolean) = when {
+    !hasKey -> "Add a Claude key in Settings for notes and answers." + if (isUnsaved) "" else " The transcript is being saved."
+    !isProactive -> "Proactive mode is off. The notes come after the call."
+    else -> "The first summary comes after about a minute."
+}
+
 @Composable fun LiveHelp(live: Live) {
     val current = live.answers.find { it.id == live.currentAnswer } ?: live.answers.lastOrNull()
     var held by remember { mutableStateOf<String?>(null) }
@@ -181,6 +188,8 @@ enum class Tab(val label: String) { SUMMARY("Summary"), TRANSCRIPT("Transcript")
     if (listening.isSilent) Banner("No sound from ${live.appName} yet", "If someone is talking, check that the call isn't muted.")
     live.error?.let { Banner("Notes are paused", it.sentence()) }
     if (live.microphoneOnly) Note("Only the microphone is heard." + if (!live.knowsMyVoice) " Baruch doesn't know your voice yet, so suggested answers only come when you ask for one." else "")
+    // Now there is still time to make room.
+    if (baruch.unsaved.isNotEmpty()) baruch.libraryProblem?.let { Banner(it.title, it.why) }
 }
 
 @Composable private fun LiveMenu(live: Live) {
