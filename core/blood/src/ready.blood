@@ -1,0 +1,292 @@
+namespace baruch_core.ready
+
+// Keeps the right programs started, so that a request doesn't wait for one to start. It only decides: events and the time go in,
+// and what to start or stop comes out. Starting, stopping and asking them stay with the host.
+//
+// Today CallNotes.getReady starts the next one when the first part of a reply arrives, so a question that goes on and restarts its answer
+// finds none. Here the next one starts as soon as one is taken.
+//
+// A program that waits was given its command line and nothing else, so it has sent nothing and costs nothing.
+
+/// What one is kept ready for, the most important first: when there is room for fewer, the last ones go without.
+@derive(Copy, Eq, Show, bind.Pack)
+pub enum Job { Answer, LookupChoice, Translation, Hints, TranslationBack }
+
+priv const RANKED: [Job; 5] = [.Answer, .LookupChoice, .Translation, .Hints, .TranslationBack]
+
+priv fn rank(job: Job) -> u64 {
+    match job { .Answer => 0, .LookupChoice => 1, .Translation => 2, .Hints => 3, .TranslationBack => 4 }
+}
+
+/// `AssistantRequest.Tools`.
+@derive(Copy, Eq, Show, bind.Pack)
+pub enum Tools { Nothing, Accounts, Web, SideAgent { searches_web: bool } }
+
+@derive(Copy, Eq, Show, bind.Pack)
+pub enum Lock { On, Lifted }
+
+/// All that makes one program differ from another. A program only ever serves a request whose recipe is the same in every part.
+@derive(Eq, Show, bind.Pack)
+pub struct Recipe {
+    pub model: str
+    pub tools: Tools
+    pub lock: Lock
+    /// The whole command line, with the instructions, and the login where the program goes by one. Compared byte for byte. Nothing from
+    /// a call is ever in it.
+    pub command: str
+}
+
+@derive(Eq, Show, bind.Pack)
+pub enum Event {
+    /// Have one ready for this from now on, and another whenever it is taken. Another recipe takes the place of the one before.
+    Keep { job: Job, recipe: Recipe }
+    /// Have one ready this once: a request is about to come. If it can't start now, it is left.
+    Need { job: Job, recipe: Recipe }
+    /// No more for this job.
+    Forget { job: Job }
+    /// A request goes out now. The answer is `Use` or `StartCold`, always the first action.
+    Take { job: Job, recipe: Recipe }
+    /// The program runs.
+    Started { id: u64 }
+    /// It couldn't start, or ended by itself before it was taken.
+    Failed { id: u64 }
+    /// What is left alone from now on: everything, or these models. It replaces what was said before.
+    Paused { all: bool, models: Vec<str> }
+    /// The account doesn't have it.
+    ModelMissing { model: str }
+    /// Only the time.
+    Tick
+    /// The call ended, or the app quits. For good.
+    End
+}
+
+@derive(Eq, Show, bind.Pack)
+pub enum Action {
+    Start { id: u64, job: Job, recipe: Recipe }
+    Stop { id: u64 }
+    /// Send the request to this one.
+    Use { id: u64 }
+    /// None is ready: start one for the request itself. That one isn't kept track of here.
+    StartCold
+}
+
+@derive(Eq, Show, bind.Pack)
+pub struct Limits {
+    /// How many may wait at a time. 1 for Copilot, which has one for all, and 0 for those that can't wait.
+    pub most: u64 = 4
+    /// In milliseconds, how long to leave a job after each failure in a row. After one more it is given up.
+    pub waits: Vec<i64> = [5000, 30000, 120000]
+}
+
+@derive(bind.Pack)
+priv struct Slot {
+    job: Job
+    recipe: Recipe
+    refills: bool
+    failures: u64
+    not_before: i64
+}
+
+@derive(bind.Pack)
+priv struct Idle {
+    id: u64
+    job: Job
+    recipe: Recipe
+    runs: bool
+}
+
+@derive(bind.Pack)
+pub struct Ready {
+    priv limits: Limits
+    priv slots: Vec<Slot>
+    priv idle: Vec<Idle>
+    priv all_paused: bool
+    priv paused: Vec<str>
+    priv is_over: bool
+    priv next_id: u64
+}
+
+pub fn Ready.new(move limits: Limits) -> Ready {
+    Ready { limits, slots: [], idle: [], all_paused: false, paused: [], is_over: false, next_id: 1 }
+}
+
+/// How many are started or being started, and not taken.
+pub fn Ready.waiting(r: Ready) -> u64 { r.idle.len() }
+
+/// `now` is in milliseconds, from any clock that doesn't go back.
+pub fn Ready.step(mut r: Ready, now: i64, move event: Event) -> Vec<Action> {
+    let out: Vec<Action> = []
+    if r.is_over {
+        // A request that is still sent, such as for the final notes, starts its own.
+        if event is .Take { .. } { out.push(.StartCold) }
+        return out
+    }
+    match move event {
+        .Keep { job, recipe } => {
+            r.set(job, move recipe, true, mut out)
+            r.fill(now, .None, mut out)
+        }
+        .Need { job, recipe } => {
+            let refills = if r.slot_of(job) is .Some(i) { r.slots[i].refills } else { false }
+            r.set(job, move recipe, refills, mut out)
+            r.fill(now, .Some(job), mut out)
+        }
+        .Forget { job } => {
+            r.slots.retain { s => s.job != job }
+            r.stop_where(mut out) { one => one.job == job }
+            r.fill(now, .None, mut out)
+        }
+        .Take { job, recipe } => {
+            r.take(job, recipe, mut out)
+            r.fill(now, .None, mut out)
+        }
+        .Started { id } => {
+            for one in mut r.idle { if one.id == id { one.runs = true } }
+        }
+        .Failed { id } => {
+            r.failed(now, id)
+            r.fill(now, .None, mut out)
+        }
+        .Paused { all, models } => {
+            r.all_paused = all
+            r.paused = move models
+            r.fill(now, .None, mut out)
+        }
+        .ModelMissing { model } => {
+            r.slots.retain { s => s.recipe.model != model }
+            r.stop_where(mut out) { one => one.recipe.model == model }
+            r.fill(now, .None, mut out)
+        }
+        .Tick => r.fill(now, .None, mut out),
+        .End => {
+            r.is_over = true
+            r.slots.clear()
+            r.stop_where(mut out) { _one => true }
+        }
+    }
+    out
+}
+
+/// When to send the next `Tick`, if nothing else happens before.
+pub fn Ready.wake_at(r: Ready) -> Option<i64> {
+    let first: Option<i64> = .None
+    for s in r.slots {
+        if !s.refills || s.failures == 0 || s.failures > r.limits.waits.len() || r.idle_of(s.job) is .Some(_) || r.is_paused(s.recipe.model) { continue }
+        if first is .Some(at) && at <= s.not_before { continue }
+        first = .Some(s.not_before)
+    }
+    first
+}
+
+priv fn Ready.slot_of(r: Ready, job: Job) -> Option<u64> {
+    for i in 0..r.slots.len() { if r.slots[i].job == job { return .Some(i) } }
+    .None
+}
+
+priv fn Ready.idle_of(r: Ready, job: Job) -> Option<u64> {
+    for i in 0..r.idle.len() { if r.idle[i].job == job { return .Some(i) } }
+    .None
+}
+
+priv fn Ready.is_paused(r: Ready, model: str) -> bool { r.all_paused || r.paused.contains(model) }
+
+/// Only a run without tools and with the lock may wait. The others read the user's settings when they start, and their tools are listed
+/// anew each time.
+priv fn may_wait(recipe: Recipe) -> bool { recipe.tools == .Nothing && recipe.lock == .On }
+
+priv fn Ready.set(mut r: Ready, job: Job, move recipe: Recipe, refills: bool, mut out: Vec<Action>) {
+    if r.slot_of(job) is .Some(i) {
+        if r.slots[i].recipe == recipe {
+            r.slots[i].refills = refills
+            return
+        }
+        let _ = r.slots.remove(i) catch { std.NotFound { .. } => return }
+        r.stop_where(mut out) { one => one.job == job }
+    }
+    r.slots.push(Slot { job, recipe, refills, failures: 0, not_before: 0 })
+}
+
+priv fn Ready.stop_where(mut r: Ready, mut out: Vec<Action>, matches: Idle -> bool) {
+    let i = 0u64
+    while i < r.idle.len() {
+        if matches(r.idle[i]) {
+            out.push(.Stop { id: r.idle[i].id })
+            let _ = r.idle.remove(i) catch { std.NotFound { .. } => return }
+        } else {
+            i += 1
+        }
+    }
+}
+
+priv fn Ready.take(mut r: Ready, job: Job, recipe: Recipe, mut out: Vec<Action>) {
+    let found: Option<u64> = .None
+    for i in 0..r.idle.len() {
+        if !r.idle[i].runs || r.idle[i].recipe != recipe { continue }
+        // Copilot gets its instructions with the request, so one serves answers and hints alike. What comes once has only its own.
+        if r.idle[i].job == job || (r.refills(job) && r.refills(r.idle[i].job)) {
+            found = .Some(i)
+            break
+        }
+    }
+    let .Some(i) = found else { return out.push(.StartCold) }
+    let one = r.idle.remove(i) catch { std.NotFound { .. } => return out.push(.StartCold) }
+    if r.slot_of(one.job) is .Some(s) { r.slots[s].failures = 0 }
+    out.push(.Use { id: one.id })
+}
+
+priv fn Ready.refills(r: Ready, job: Job) -> bool {
+    if r.slot_of(job) is .Some(i) { r.slots[i].refills } else { false }
+}
+
+priv fn Ready.failed(mut r: Ready, now: i64, id: u64) {
+    for i in 0..r.idle.len() {
+        if r.idle[i].id != id { continue }
+        let one = r.idle.remove(i) catch { std.NotFound { .. } => return }
+        if r.slot_of(one.job) is .Some(s) {
+            let before = r.slots[s].failures
+            r.slots[s].failures = before + 1
+            if before < r.limits.waits.len() { r.slots[s].not_before = now + r.limits.waits[before] }
+        }
+        return
+    }
+}
+
+/// Starts what is missing. `once` is the job that a request is about to come for.
+priv fn Ready.fill(mut r: Ready, now: i64, once: Option<Job>, mut out: Vec<Action>) {
+    for job in RANKED {
+        let .Some(i) = r.slot_of(job) else { continue }
+        let s = r.slots[i]
+        if !s.refills && once != .Some(job) { continue }
+        if r.idle_of(job) is .Some(_) || !may_wait(s.recipe) || r.is_paused(s.recipe.model) { continue }
+        if s.failures > r.limits.waits.len() || (s.failures > 0 && now < s.not_before) { continue }
+        let recipe = s.recipe.clone()
+        if !r.make_room(job, mut out) { continue }
+        let id = r.next_id
+        r.next_id += 1
+        r.idle.push(Idle { id, job, recipe: recipe.clone(), runs: false })
+        out.push(.Start { id, job, recipe })
+    }
+}
+
+/// Stops the one that matters least, if this job matters more.
+priv fn Ready.make_room(mut r: Ready, job: Job, mut out: Vec<Action>) -> bool {
+    if r.idle.len() < r.limits.most { return true }
+    let last: Option<u64> = .None
+    for i in 0..r.idle.len() {
+        if last is .Some(l) && rank(r.idle[i].job) <= rank(r.idle[l].job) { continue }
+        last = .Some(i)
+    }
+    let .Some(l) = last else { return false }
+    if rank(r.idle[l].job) <= rank(job) { return false }
+    let gone = r.idle.remove(l) catch { std.NotFound { .. } => return false }
+    out.push(.Stop { id: gone.id })
+    true
+}
+
+priv const MAGIC: [u8; 4] = [0x42, 0x52, 0x44, 0x59]
+priv const VERSION: u8 = 1
+
+/// The whole state. Keep the last one: after a trap, `Ready.load` goes on from it, as if the event that trapped had never come.
+pub fn Ready.save(r: Ready) -> Vec<u8> { baruch_core.snapshot.save(MAGIC, VERSION, r) }
+
+pub fn Ready.load(bytes: [u8]) -> Option<Ready> { baruch_core.snapshot.load<Ready>(MAGIC, VERSION, bytes) }
