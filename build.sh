@@ -5,6 +5,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 swift_flags=()
 [ -z "${RELEASE:-}" ] || swift_flags=(-Xswiftc -DPUBLISHED)
+core/build.sh mac
 swift build -c release ${swift_flags[@]+"${swift_flags[@]}"} --product Baruch
 ./whisper-server.sh
 app=build/Baruch.app
@@ -18,6 +19,9 @@ cp .build/whisper/LICENSE "$app/Contents/Resources/Licenses/whisper.cpp.txt"
 fluid=.build/checkouts/FluidAudio
 cp "$fluid/LICENSE" "$app/Contents/Resources/Licenses/FluidAudio.txt"
 cp -R "$fluid/ThirdPartyLicenses" "$app/Contents/Resources/Licenses/FluidAudio-ThirdParty"
+cp core/build/mac/licenses/LICENSE "$app/Contents/Resources/Licenses/Blood.txt"
+cp core/build/mac/licenses/THIRD-PARTY-NOTICES.md "$app/Contents/Resources/Licenses/Blood-ThirdParty.txt"
+cp core/build/mac/licenses/UNICODE-LICENSE.txt "$app/Contents/Resources/Licenses/Blood-Unicode.txt"
 chmod -R u+w "$app"
 [ -z "${VERSION:-}" ] || plutil -replace CFBundleShortVersionString -string "$VERSION" "$app/Contents/Info.plist"
 [ -z "${BUILD:-}" ] || plutil -replace CFBundleVersion -string "$BUILD" "$app/Contents/Info.plist"

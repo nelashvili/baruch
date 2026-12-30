@@ -13,6 +13,7 @@ Kotlin, JetBrains. Apache License 2.0
 AndroidX and Jetpack Compose, The Android Open Source Project. Apache License 2.0
 Swift, its standard library and Foundation, Apple and the Swift project authors. Apache License 2.0 with Runtime Library Exception
 ICU, in Swift's Foundation, Unicode, Inc. Unicode License v3
+Blood, Anomaly. MIT License. Its Unicode tables, Unicode, Inc. Unicode License v3
 LLVM libc++, the LLVM project. Apache License 2.0 with LLVM Exceptions
 whisper.cpp and ggml, the ggml authors. MIT License
 sherpa-onnx, Xiaomi and the Next-gen Kaldi authors. Apache License 2.0
