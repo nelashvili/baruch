@@ -3,13 +3,13 @@ import Testing
 @testable import BaruchNotes
 
 /// A stand-in for `copilot`. Unlike `FakeClaude` it begins its session before it reads its input, as the real one does.
-private final class FakeCopilot: Sendable {
+final class FakeCopilot: Sendable {
     let folder: URL
     let cli: ClaudeCLI
     static let account = #"{"lastLoggedInUser":{"host":"https://github.com","login":"LOGIN"},"loggedInUsers":[{"host":"https://github.com","login":"LOGIN","kind":"githubDotCom"}],"copilotTokens":{"a":"TOKEN"}}"#
 
     /// `script` can read `$folder` and the run number `$n`. `$model` is the model asked for.
-    init(_ script: String, account: String? = FakeCopilot.account, keepsApart: Bool = true) throws {
+    init(_ script: String, account: String? = FakeCopilot.account, keepsApart: Bool = true, keepsReady: Bool = false) throws {
         folder = FileManager.default.temporaryDirectory.appending(path: "fake-copilot-\(UUID().uuidString)")
         let settings = folder.appending(path: "user")
         try FileManager.default.createDirectory(at: settings, withIntermediateDirectories: true)
@@ -37,7 +37,7 @@ private final class FakeCopilot: Sendable {
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: file.path)
         cli = ClaudeCLI(executable: file, provider: .copilot, environment: [
             "HOME": "/nowhere", "COPILOT_HOME": settings.path, "GH_TOKEN": "TOKEN", "COPILOT_GITHUB_TOKEN": "TOKEN", "COPILOT_ALLOW_ALL": "true",
-        ])
+        ], keepsReady: keepsReady)
     }
 
     deinit { try? FileManager.default.removeItem(at: folder) }
@@ -145,7 +145,7 @@ struct CopilotTests {
         #expect((1...2).map(fake.model) == ["gpt-6-luna", "auto"] && fake.runs == 2)
         #expect(!fake.saved("arguments", run: 2).contains("--reasoning-effort"))  // `auto` refuses it.
         // Also for another call, and for the one that waits.
-        let other = ClaudeCLI(executable: fake.folder.appending(path: "copilot"), provider: .copilot, environment: fake.cli.environment)
+        let other = ClaudeCLI(executable: fake.folder.appending(path: "copilot"), provider: .copilot, environment: fake.cli.environment, keepsReady: false)
         other.prepare(request)
         #expect(await eventually { fake.pid(run: 3) != nil })
         _ = try await other.run(request)
@@ -238,7 +238,7 @@ struct CopilotTests {
         #expect(await eventually { kill(pid, 0) != 0 && !FileManager.default.fileExists(atPath: fake.root(run: 2)) })
 
         // The same when nobody says so, as after a change of provider.
-        var cli: ClaudeCLI? = ClaudeCLI(executable: fake.folder.appending(path: "copilot"), provider: .copilot, environment: fake.cli.environment)
+        var cli: ClaudeCLI? = ClaudeCLI(executable: fake.folder.appending(path: "copilot"), provider: .copilot, environment: fake.cli.environment, keepsReady: false)
         cli?.prepare(request)
         #expect(await eventually { fake.pid(run: 3) != nil })
         cli = nil

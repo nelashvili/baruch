@@ -358,6 +358,10 @@ public struct ClaudeCLI: Assistant {
     let executable: URL
     let environment: [String: String]
     private let standby = Standby()
+    /// What waits for a request in a call, and nil without the core or with `ReadySwitch` off: then it is `standby` and `copilotStandby`.
+    var ready: ReadyPrograms<ChildProcess.Waiting>?
+    var readyCopilot: ReadyPrograms<CopilotRun>?
+    private let translations = TranslationJobs()
     let codexTools = CodexTools()
     let copilotStandby = CopilotStandby()
 
@@ -379,6 +383,12 @@ public struct ClaudeCLI: Assistant {
 
     public init(executable: URL, provider: Provider = .claude, model: String? = nil,
                 environment: [String: String] = ProcessInfo.processInfo.environment) {
+        self.init(executable: executable, provider: provider, model: model, environment: environment, keepsReady: ReadySwitch.isOn)
+    }
+
+    init(executable: URL, provider: Provider = .claude, model: String? = nil, environment: [String: String], keepsReady: Bool) {
+        if keepsReady, provider == .claude { ready = ReadyPrograms(most: provider.mostReady) }
+        if keepsReady, provider == .copilot { readyCopilot = ReadyPrograms(most: provider.mostReady) }
         self.provider = provider
         self.executable = executable
         self.model = model ?? provider.defaultModel.id
@@ -424,18 +434,86 @@ public struct ClaudeCLI: Assistant {
         }
     }
 
-    /// Starts a `claude` that waits for a request with these instructions. It answers about half a second sooner,
-    /// because it has already started. Nothing is sent until then. Does nothing if one is waiting.
-    public func prepare(_ request: AssistantRequest) {
-        guard case .none = request.tools else { return }
+    /// Keeps a `claude` started that waits for a request with these instructions. It answers about half a second sooner,
+    /// because it has already started. Nothing is sent until then.
+    public func prepare(_ request: AssistantRequest) { prepare(request, once: false) }
+    public func prepareOnce(_ request: AssistantRequest) { prepare(request, once: true) }
+
+    private func prepare(_ request: AssistantRequest, once: Bool) {
+        guard case .none = request.tools, request.jpeg == nil else { return }
+        if let ready, ready.isWorking {
+            guard let job = readyJob(of: request, isNew: true) else { return }
+            let arguments = arguments(for: request), bare = withoutReady
+            let start: ReadyPrograms<ChildProcess.Waiting>.Start = { try bare.start(arguments) }
+            return once ? ready.need(job, recipe(request, arguments), start: start) : ready.keep(job, recipe(request, arguments), start: start)
+        }
+        if let readyCopilot, readyCopilot.isWorking {
+            guard let job = readyJob(of: request, isNew: true), let (recipe, start) = copilotRecipe(for: request, with: withoutReady) else { return }
+            return once ? readyCopilot.need(job, recipe, start: start) : readyCopilot.keep(job, recipe, start: start)
+        }
+        guard !once else { return }
         if provider == .copilot { return prepareCopilot(request) }
         guard provider == .claude else { return }
         let arguments = arguments(for: request)
         standby.fill(arguments) { try? start(arguments) }
     }
 
-    /// Stops the ones that still wait.
+    /// For a program that `ready` keeps, which would otherwise keep `ready`.
+    private var withoutReady: Self {
+        var copy = self
+        (copy.ready, copy.readyCopilot) = (nil, nil)
+        return copy
+    }
+
+    /// What it is kept ready for. Nil for a kind that starts its own.
+    func readyJob(of request: AssistantRequest, isNew: Bool = false) -> BloodReady.Job? {
+        guard case .none = request.tools, request.jpeg == nil || provider == .claude else { return nil }
+        return switch request.job {
+        case .answer: .answer
+        case .hints: .hints
+        case .lookupChoice: .lookupChoice
+        case .translation: translations.job(for: request.instructions, isNew: isNew)
+        default: nil
+        }
+    }
+
+    private func recipe(_ request: AssistantRequest, _ arguments: [String]) -> BloodReady.Recipe {
+        .init(model: model(for: request) ?? "", isLockLifted: leavesLockOut(arguments), command: arguments.joined(separator: "\0"))
+    }
+
+    public func letGo(of job: RequestJob) {
+        let jobs: [BloodReady.Job] = switch job {
+        case .answer: [.answer]
+        case .hints: [.hints]
+        case .lookupChoice: [.lookupChoice]
+        case .translation: [.translation, .translationBack]
+        default: []
+        }
+        for job in jobs {
+            ready?.forget(job)
+            readyCopilot?.forget(job)
+        }
+    }
+
+    public func leaveAlone(_ jobs: Set<RequestJob>) {
+        // The others are of Copilot's one model.
+        readyCopilot?.pause(all: jobs.contains(.answer), models: [])
+        let models = Set(jobs.compactMap { model(for: .init(instructions: "", prompt: "", isSmall: $0 == .translation || $0 == .lookupChoice, job: $0)) })
+        ready?.pause(all: jobs == RequestJob.live, models: models.sorted())
+    }
+
+    /// Those that wait with a model that isn't there.
+    func noLongerReady(with model: String) {
+        ready?.isMissing(model)
+        readyCopilot?.isMissing(model)
+        standby.empty()
+        copilotStandby.empty()
+    }
+
+    /// Stops the ones that still wait, and keeps none ready from then on.
     public func stopWaiting() {
+        ready?.end()
+        readyCopilot?.end()
         standby.empty()
         copilotStandby.empty()
     }
@@ -625,7 +703,7 @@ public struct ClaudeCLI: Assistant {
             sideAgentSearches = searchesWeb
             environment = Self.lookUpEnvironment(environment)
         }
-        for try await item in try launch(arguments, input: try Self.message(request), timeout: request.timeout,
+        for try await item in try launch(arguments, for: request, input: try Self.message(request), timeout: request.timeout,
                                          environment: environment) {
             switch item {
             case .line(let line):
@@ -687,13 +765,15 @@ public struct ClaudeCLI: Assistant {
         guard arguments.first == "-p", !arguments.contains("--settings") else {
             throw ClaudeError.failed(String(localized: "its tools couldn't be limited to reading."), .toolsNotLimited)
         }
-        // Only a run with the user's accounts can do without. The others have nothing that the lock would keep from them.
-        if isUnlocked(), arguments.contains("--mcp-config") || !arguments.contains("--strict-mcp-config") { return arguments }
+        if leavesLockOut(arguments) { return arguments }
         let asked = arguments.firstIndex(of: "--allowedTools").map { arguments[$0 + 1].split(separator: ",").map(String.init) } ?? []
         var allowed = asked.filter { (LookUp.builtInTools + [Self.webTool]).contains($0) || readers.contains($0) }
         if arguments.contains("--json-schema") { allowed.append(Self.answerTool) }
         return ["-p", "--settings", LookUp.lock(allowing: allowed, showsItself: showsItself)] + arguments.dropFirst()
     }
+
+    /// Only a run with the user's accounts can do without. The others have nothing that the lock would keep from them.
+    private func leavesLockOut(_ arguments: [String]) -> Bool { isUnlocked() && (arguments.contains("--mcp-config") || !arguments.contains("--strict-mcp-config")) }
 
     /// What Claude Code has Claude call to give an answer in a fixed format. It does nothing else.
     static let answerTool = "StructuredOutput"
@@ -747,11 +827,18 @@ public struct ClaudeCLI: Assistant {
         deinit { empty() }
     }
 
-    func launch(_ arguments: [String], input: Data = Data(), timeout: Duration,
+    func launch(_ arguments: [String], for request: AssistantRequest? = nil, input: Data = Data(), timeout: Duration,
                 environment: [String: String]? = nil, directory: URL? = nil, showsLock: Bool = false) throws
         -> AsyncThrowingStream<ChildProcess.Output, any Error> {
         // Waiting commands were started with the usual environment and directory.
-        let program = try (directory == nil && (environment == nil || environment == self.environment) ? standby.take(arguments) : nil)
+        let mayWait = directory == nil && (environment == nil || environment == self.environment)
+        func waiting() -> ChildProcess.Waiting? {
+            guard mayWait else { return nil }
+            guard let ready, ready.isWorking else { return standby.take(arguments) }
+            guard let request, let job = readyJob(of: request) else { return nil }
+            return ready.take(job, recipe(request, arguments))
+        }
+        let program = try waiting()
             ?? start(arguments, environment: environment, directory: directory, showsLock: showsLock)
         program.send(input, timeout: timeout)
         let output = program.output

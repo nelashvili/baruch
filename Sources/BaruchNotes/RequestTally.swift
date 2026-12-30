@@ -79,6 +79,9 @@ public struct CountingAssistant: Assistant {
     public func prepare(_ request: AssistantRequest) { assistant.prepare(request) }
     public func stopWaiting() { assistant.stopWaiting() }
     // These have defaults, so one that is forgotten here would turn the feature off without a word.
+    public func prepareOnce(_ request: AssistantRequest) { assistant.prepareOnce(request) }
+    public func letGo(of job: RequestJob) { assistant.letGo(of: job) }
+    public func leaveAlone(_ jobs: Set<RequestJob>) { assistant.leaveAlone(jobs) }
     public var lookups: Set<LookupKind> { assistant.lookups }
     public var translatesLines: Bool { assistant.translatesLines }
     public var canLookUp: Bool { assistant.canLookUp }

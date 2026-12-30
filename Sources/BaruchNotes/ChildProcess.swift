@@ -8,16 +8,20 @@ enum ChildProcess {
         private let begin: @Sendable (Data, Duration) -> Void
         private let stop: @Sendable () -> Void
         private let running: @Sendable () -> Bool
+        private let ended: @Sendable (@escaping @Sendable () -> Void) -> Void
 
         fileprivate init(output: AsyncThrowingStream<Output, any Error>, begin: @escaping @Sendable (Data, Duration) -> Void,
-                         stop: @escaping @Sendable () -> Void, running: @escaping @Sendable () -> Bool) {
-            (self.output, self.begin, self.stop, self.running) = (output, begin, stop, running)
+                         stop: @escaping @Sendable () -> Void, running: @escaping @Sendable () -> Bool,
+                         ended: @escaping @Sendable (@escaping @Sendable () -> Void) -> Void) {
+            (self.output, self.begin, self.stop, self.running, self.ended) = (output, begin, stop, running, ended)
         }
 
         var isRunning: Bool { running() }
         /// Gives the program its input. The time limit counts from here.
         func send(_ input: Data, timeout: Duration) { begin(input, timeout) }
         func cancel() { stop() }
+        /// Once the program has ended, for whatever reason.
+        func whenEnded(_ work: @escaping @Sendable () -> Void) { ended(work) }
     }
     enum Output: Sendable {
         case line(String)
@@ -52,8 +56,15 @@ enum ChildProcess {
 
         let finished = DispatchGroup()
         finished.enter()
-        process.terminationHandler = { _ in finished.leave() }
+        // Apart from `finished`, which also waits for whatever the program started and left behind with its output.
+        let exited = DispatchGroup()
+        exited.enter()
+        process.terminationHandler = { _ in
+            exited.leave()
+            finished.leave()
+        }
         do { try process.run() } catch {
+            exited.leave()
             finished.leave()
             throw error
         }
@@ -77,13 +88,15 @@ enum ChildProcess {
             }
         }
 
+        // Each reader waits as long as the program runs. The global queue has 64 threads for all of Baruch: with enough programs that wait, none
+        // would be left to send a request or to end one. Queues of their own get threads beyond those.
         let errors = ErrorText()
         let errorReader = stderr.fileHandleForReading
-        DispatchQueue.global().async(group: finished) {
+        DispatchQueue(label: "errors of a program").async(group: finished) {
             errors.data = (try? errorReader.readToEnd()) ?? Data()
         }
         let reader = stdout.fileHandleForReading
-        DispatchQueue.global().async(group: finished) {
+        DispatchQueue(label: "output of a program").async(group: finished) {
             var buffer = Data()
             while true {
                 let chunk = reader.availableData
@@ -102,7 +115,7 @@ enum ChildProcess {
             continuation.finish()
         }
         return Waiting(output: output, begin: begin, stop: { continuation.finish(throwing: CancellationError()) },
-                       running: { running.process.isRunning })
+                       running: { running.process.isRunning }, ended: { exited.notify(queue: .global(), execute: $0) })
     }
 
     /// Neither type is Sendable, but cancelling, signalling and reading the status are safe from any thread.

@@ -243,13 +243,36 @@ package final class PausingAssistant: Assistant {
         let key = key(for: request)
         return !request.isByHand && pauses.withLock { $0.isPaused(key, now: Date()) }
     }
-    package func isPaused(_ job: RequestJob) -> Bool { isPaused(AssistantRequest(instructions: "", prompt: "", isSmall: job == .translation, job: job)) }
+    package func isPaused(_ job: RequestJob) -> Bool { isPaused(AssistantRequest(instructions: "", prompt: "", isSmall: job == .translation || job == .lookupChoice, job: job)) }
 
     /// The user changed something that may help, such as the key.
     package func startOver() {
         pauses.withLock { $0.startOver() }
+        changed()
+    }
+
+    private func changed() {
+        leaveAlone()
         onChange()
     }
+
+    /// Says what nothing has to be ready for, and again once a pause is over: nothing else happens then.
+    private func leaveAlone() {
+        base.leaveAlone(RequestJob.live.filter(isPaused))
+        let now = Date()
+        let next = pauses.withLock { $0.outages.map(\.pause.until).filter { $0 > now }.min() }
+        pauseEnds.withLock {
+            $0?.cancel()
+            $0 = next.map { next in
+                Task { [weak self] in
+                    try? await Task.sleep(for: .seconds(min(next.timeIntervalSince(now), 86_400) + 0.05))
+                    if !Task.isCancelled { self?.leaveAlone() }
+                }
+            }
+        }
+    }
+    private let pauseEnds = Mutex<Task<Void, Never>?>(nil)
+    deinit { pauseEnds.withLock { $0?.cancel() } }
 
     private func key(for request: AssistantRequest) -> RequestPauses.Key {
         var usesTools = true
@@ -274,7 +297,7 @@ package final class PausingAssistant: Assistant {
                         pauses.end(ticket, outcome, now: Date())
                         return pauses.pause != before
                     }
-                    if changed { onChange() }
+                    if changed { self.changed() }
                 }
                 do {
                     for try await part in parts {
@@ -315,6 +338,8 @@ package final class PausingAssistant: Assistant {
 
     package func account() async throws -> ClaudeAccount { try await base.account() }
     package func prepare(_ request: AssistantRequest) { if !isPaused(request) { base.prepare(request) } }
+    package func prepareOnce(_ request: AssistantRequest) { if !isPaused(request) { base.prepareOnce(request) } }
+    package func letGo(of job: RequestJob) { base.letGo(of: job) }
     package func stopWaiting() { base.stopWaiting() }
     package func modelName(for request: AssistantRequest) -> String? { base.modelName(for: request) }
     package var lookups: Set<LookupKind> { base.lookups }

@@ -81,6 +81,8 @@ The switch in the call window is for that call only, and works both ways:
 
 On Android, turning it off stops only the suggested answers and the briefing.
 
+So that an answer doesn't wait for a program to start, Baruch starts Claude Code before it is needed: up to four `claude` commands wait during a call, for the next answer, its hints, a lookup and translations. GitHub Copilot CLI takes more memory, so only one waits. One that waits has been sent nothing and uses nothing of your plan. All of them end with the call, or when you quit Baruch.
+
 ## Briefing before the call
 
 With Claude Code selected, Claude may spend up to a minute looking things up with the connectors you already set up in Claude Code, such as your calendar, mail, Slack or Drive: the meeting, recent threads with the people on it, related documents. It may also read files on this Mac, except folders with keys and passwords. Its short briefing helps the answers during the call. It can't send or change anything: see [Reading only](#reading-only). Web search, fetching web pages, file edits and shell commands are refused too. Live answers don't use tools, so they stay fast. There is no briefing when [**Proactive mode**](#proactive-mode) or **Look things up** is off in **Settings** (⌘,). To turn off only the briefing:

@@ -36,6 +36,8 @@ final class HeldAssistant: Assistant {
 
     private let all = Mutex<[Asked]>([])
     let prepared = Mutex<[RequestJob]>([])
+    /// What it was last told to leave alone.
+    let left = Mutex<Set<RequestJob>>([])
     let lookups: Set<LookupKind>
     let model: String?
     let canLookUp = true
@@ -63,6 +65,7 @@ final class HeldAssistant: Assistant {
 
     func account() async throws -> ClaudeAccount { ClaudeAccount(isLoggedIn: true, email: nil, organization: nil, plan: nil) }
     func prepare(_ request: AssistantRequest) { prepared.withLock { $0.append(request.job) } }
+    func leaveAlone(_ jobs: Set<RequestJob>) { left.withLock { $0 = jobs } }
     func stopWaiting() {}
     func modelName(for request: AssistantRequest) -> String? { model }
     func lookUpTools(timeout: Duration) async throws -> ClaudeCLI.LookUp { .init() }

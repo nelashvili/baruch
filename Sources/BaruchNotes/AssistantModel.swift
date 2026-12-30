@@ -91,7 +91,7 @@ extension ClaudeCLI {
     /// Remembers that the model isn't there. True if another can take its place.
     func goesOn(without model: String, for request: AssistantRequest) -> Bool {
         let isNew = Self.missing.withLock { $0.insert(key(model)).inserted }
-        stopWaiting()  // They wait with the model that isn't there.
+        noLongerReady(with: model)
         if isNew { onMissingModel(model) }
         return self.model(for: request) != model
     }

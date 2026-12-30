@@ -62,7 +62,13 @@ public final class CallNotes {
     public private(set) var usage = ClaudeUsage()
     /// Time between notes updates. Can be changed during the call.
     public var interval: Duration { didSet { tell(.interval(interval.milliseconds)) } }
-    public var answersAutomatically: Bool { didSet { tell(.automatic(answersAutomatically)) } }
+    public var answersAutomatically: Bool {
+        didSet {
+            tell(.automatic(answersAutomatically))
+            guard answersAutomatically != oldValue else { return }
+            if !answersAutomatically { assistant.letGo(of: .answer) } else if configuration.keepsClaudeReady, !isOver { prepareAnswer() }
+        }
+    }
     /// Only what the user asks for: no live notes, lookups or topic checks by themselves. Can be changed during the call. What
     /// is on screen stays, and once it is off again the notes catch up, while lookups go by what is said from then on.
     /// Apart from `answersAutomatically`, because Android turns only that one off.
@@ -106,7 +112,10 @@ public final class CallNotes {
     /// What the notes are written in. It may differ from what is spoken, and can change during the call.
     public var language: NotesLanguage {
         get { configuration.language }
-        set { configuration.language = newValue }
+        set {
+            if newValue != language { assistant.letGo(of: .translation) }
+            configuration.language = newValue
+        }
     }
     /// What answers, hints and questions to ask are written in, since the user says them aloud.
     public var spokenLanguage: NotesLanguage {
@@ -114,7 +123,10 @@ public final class CallNotes {
         set {
             let changed = newValue != spokenLanguage
             configuration.spokenLanguage = newValue
-            if changed { tell(.otherLanguage) }
+            if changed {
+                assistant.letGo(of: .translation)
+                tell(.otherLanguage)
+            }
         }
     }
     /// What is decided, as numbers. What they stand for is below.
@@ -189,6 +201,7 @@ public final class CallNotes {
         flow = KeptNotesFlow(.init(interval: configuration.interval.milliseconds, hintInterval: configuration.hintInterval.milliseconds, answersWithin: configuration.answersWithin,
                                isAutomatic: configuration.answersAutomatically, keepsReady: configuration.keepsClaudeReady), make: core)
         lookups = CallLookups(assistant: assistant, allowed: configuration.lookups, questions: questions)
+        lookups.keepsReady = configuration.keepsClaudeReady
         lookups.files = CallFiles(files: configuration.files)
         lookups.earlierCalls = configuration.earlierCalls
         lookups.conversation = { [weak self] in
@@ -338,8 +351,9 @@ public final class CallNotes {
     }
 
     private func tell(_ event: NotesFlow.Event) {
-        let now = now
+        let now = now, hadHints = flow.hints != .none
         for action in flow.step(event, at: now) { perform(action, now) }
+        if hadHints, flow.hints == .none { assistant.letGo(of: .hints) }
         wake()
     }
 
@@ -367,7 +381,7 @@ public final class CallNotes {
             runs[request]?.cancel()
             forget(request)
         case .getReady(let answers, let hints):
-            if answers { assistant.prepare(.init(instructions: Prompts.answerInstructions(spokenLanguage, microphoneOnly: configuration.microphoneOnly), prompt: "", job: .answer)) }
+            if answers { prepareAnswer() }
             if hints { assistant.prepare(.init(instructions: Prompts.hintsInstructions(spokenLanguage, microphoneOnly: configuration.microphoneOnly), prompt: "", job: .hints)) }
         case .add(let answer, let question):
             let entry = Answer(question: question.map { asked[$0] })
@@ -394,6 +408,10 @@ public final class CallNotes {
             lookups.stop()
             assistant.stopWaiting()
         }
+    }
+
+    private func prepareAnswer() {
+        assistant.prepare(.init(instructions: Prompts.answerInstructions(spokenLanguage, microphoneOnly: configuration.microphoneOnly), prompt: "", job: .answer))
     }
 
     private func index(of answer: Int) -> Int? { answers.firstIndex { $0.id == answerIDs[answer] } }
