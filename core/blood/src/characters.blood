@@ -1,0 +1,275 @@
+namespace baruch_core.text
+
+// Text as Swift has it: in characters that people see as one (grapheme clusters), which are equal however their accents are written.
+// All of these take well-formed UTF-8.
+
+/// Whether two texts are equal to Swift, which takes é and e + ◌́ as the same.
+pub fn same(a: [u8], b: [u8]) -> bool {
+    if a == b { return true }
+    if is_ascii(a) && is_ascii(b) { return false }
+    split_up(a) == split_up(b)
+}
+
+/// The code points with accents apart and in order, the same for equal texts.
+pub fn split_up(text: [u8]) -> Vec<u32> {
+    let result: Vec<u32> = Vec.with_capacity(text.len())
+    let at = 0u64
+    while at < text.len() {
+        let (c, size) = decode(text, at)
+        push_split(mut result, c)
+        at += size
+    }
+    sort_accents(mut result)
+    result
+}
+
+pub fn is_ascii(text: [u8]) -> bool {
+    for b in text { if b >= 128 { return false } }
+    true
+}
+
+pub fn any_same(texts: [str], text: [u8]) -> bool {
+    for t in texts { if same(t, text) { return true } }
+    false
+}
+
+/// How many characters there are.
+pub fn count(text: [u8]) -> u64 {
+    let n = 0u64
+    let at = 0u64
+    while at < text.len() {
+        at = character_end(text, at)
+        n += 1
+    }
+    n
+}
+
+/// Where the first `most` characters end.
+pub fn end_of(text: [u8], most: u64) -> u64 {
+    let n = 0u64
+    let at = 0u64
+    while at < text.len() && n < most {
+        at = character_end(text, at)
+        n += 1
+    }
+    at
+}
+
+/// Where the character before `end` starts.
+pub fn character_before(text: [u8], end: u64) -> u64 { std.text.prev_grapheme_bytes(text, end) }
+
+/// Where the words are, at or after `from`, which is the start of a character. They end where a character does.
+pub fn find(text: [u8], words: [u8], from: u64) -> Option<(u64, u64)> {
+    if words.len() == 0 { return .Some((from, from)) }
+    let key = split_up(words)
+    let at = from
+    while at < text.len() {
+        if starts(text, at, words, key) is .Some(end) { return .Some((at, end)) }
+        at = character_end(text, at)
+    }
+    .None
+}
+
+pub fn contains(text: [u8], words: [u8]) -> bool { find(text, words, 0) is .Some(_) }
+
+pub fn has_prefix(text: [u8], words: [u8]) -> bool { words.len() == 0 || (text.len() > 0 && starts(text, 0, words, split_up(words)) is .Some(_)) }
+
+/// The end of `words` if they are at `at`. `key` is what they split up into.
+priv fn starts(text: [u8], at: u64, words: [u8], key: [u32]) -> Option<u64> {
+    // Nearly always decided here.
+    let first = text[at]
+    if first < 128 && words[0] < 128 && first != words[0] { return .None }
+    let place = at
+    let done = 0u64
+    while done < key.len() {
+        if place >= text.len() { return .None }
+        let end = character_end(text, place)
+        if end == place + 1 {
+            if key[done] != text[place].to_u32() { return .None }
+            done += 1
+        } else {
+            for c in split_up(text[place..end]) {
+                if done >= key.len() || key[done] != c { return .None }
+                done += 1
+            }
+        }
+        place = end
+    }
+    .Some(place)
+}
+
+// What a character is goes by its first code point.
+
+pub fn first_of(text: [u8], at: u64) -> u32 {
+    let (c, _) = decode(text, at)
+    c
+}
+
+pub fn is_letter(c: u32) -> bool { if c < 128 { (c | 32) >= 'a' && (c | 32) <= 'z' } else { std.text.is_alphabetic(std.text.Char(c)) } }
+
+pub fn is_number(c: u32) -> bool { if c < 128 { c >= '0' && c <= '9' } else { in_ranges(NUMBERS, c) } }
+
+pub fn is_word(c: u32) -> bool { is_letter(c) || is_number(c) }
+
+pub fn is_white(c: u32) -> bool { is_space(c) && c != 0x200b }
+
+pub fn is_newline(c: u32) -> bool { is_line_break(c) }
+
+/// Whether a whole character is a capital.
+pub fn is_capital(character: [u8]) -> bool {
+    let (first, size) = decode(character, 0)
+    if size == character.len() { return in_ranges(CAPITALS, first) }
+    let has_case = false
+    let at = 0u64
+    while at < character.len() {
+        let (c, size) = decode(character, at)
+        let upper: u32 = std.text.upper_char(std.text.Char(c))
+        if upper != c { return false }
+        if lower_of(c) != c { has_case = true }
+        at += size
+    }
+    has_case
+}
+
+priv fn lower_of(c: u32) -> u32 { std.text.lower_char(std.text.Char(c)) }
+
+/// In lower case, letter by letter: ß stays, and İ becomes i and a dot.
+pub fn lower(text: [u8]) -> Vec<u8> {
+    let result: Vec<u8> = Vec.with_capacity(text.len())
+    let at = 0u64
+    while at < text.len() {
+        let b = text[at]
+        if b < 128 {
+            result.push(if b >= 'A' && b <= 'Z' { b + 32 } else { b })
+            at += 1
+            continue
+        }
+        let (c, size) = decode(text, at)
+        if c == 0x130 { result.push_bytes("i\u{307}") } else { push_scalar(mut result, lower_of(c)) }
+        at += size
+    }
+    result
+}
+
+/// What Foundation trims as white space and new lines, which includes U+200B.
+pub fn is_space(c: u32) -> bool { is_blank(c) || (c >= 10 && c <= 13) || c == 0x85 || c == 0x2028 || c == 0x2029 }
+
+/// The same without new lines.
+pub fn is_blank(c: u32) -> bool {
+    c == 9 || c == ' ' || c == 0xa0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200b) || c == 0x202f || c == 0x205f || c == 0x3000
+}
+
+pub fn trimmed(text: [u8]) -> [u8] { trim(text, false) }
+
+/// Without the white space around it, but new lines stay.
+pub fn trimmed_blanks(text: [u8]) -> [u8] { trim(text, true) }
+
+priv fn trim(text: [u8], keeps_lines: bool) -> [u8] {
+    let start = 0u64
+    let end = text.len()
+    while start < end {
+        let (c, size) = decode(text, start)
+        if !(if keeps_lines { is_blank(c) } else { is_space(c) }) { break }
+        start += size
+    }
+    while end > start {
+        let last = end - 1
+        while text[last] & 0xc0 == 0x80 { last -= 1 }
+        let (c, _) = decode(text, last)
+        if !(if keeps_lines { is_blank(c) } else { is_space(c) }) { break }
+        end = last
+    }
+    text[start..end]
+}
+
+@derive(Copy, Eq)
+pub enum At { White, Newline, NotInWord }
+
+priv fn At.splits(at: At, character: [u8]) -> bool {
+    let c = first_of(character, 0)
+    match at { .White => is_white(c), .Newline => is_newline(c), .NotInWord => !is_word(c) && character != b"'" }
+}
+
+/// Where the pieces between such characters are, without empty ones.
+pub fn pieces(text: [u8], at: At) -> Vec<(u64, u64)> {
+    let result: Vec<(u64, u64)> = []
+    let start = 0u64
+    let place = 0u64
+    while place < text.len() {
+        let end = character_end(text, place)
+        if at.splits(text[place..end]) {
+            if start < place { result.push((start, place)) }
+            start = end
+        }
+        place = end
+    }
+    if start < text.len() { result.push((start, text.len())) }
+    result
+}
+
+/// The pieces with one `between` them.
+pub fn joined(text: [u8], pieces: [(u64, u64)], between: str) -> Vec<u8> {
+    let result: Vec<u8> = Vec.with_capacity(text.len())
+    for i in 0..pieces.len() {
+        if i > 0 { result.push_bytes(between) }
+        let (start, end) = pieces[i]
+        result.push_bytes(text[start..end])
+    }
+    result
+}
+
+/// What was well-formed text, as text again.
+pub fn text_of(bytes: [u8]) -> str { std.text.from_utf8_lossy(bytes) }
+
+/// For comparing names: without case, accents and width, as Foundation folds them. ß is ss and ﬁ is fi. Accents go only from Latin, Greek and
+/// Cyrillic letters, so the points of נוֹעם stay.
+pub fn folded(text: [u8]) -> Vec<u8> {
+    let result: Vec<u8> = Vec.with_capacity(text.len())
+    let drops: Drops = .All
+    let at = 0u64
+    while at < text.len() {
+        let b = text[at]
+        if b < 128 {
+            result.push(if b >= 'A' && b <= 'Z' { b + 32 } else { b })
+            drops = .All
+            at += 1
+            continue
+        }
+        let (c, size) = decode(text, at)
+        at += size
+        let is_accent = (c >= 0x300 && c <= 0x36f) || (c >= 0x483 && c <= 0x489)
+        if result.len() > 0 && (match drops { .All => is_accent || in_ranges(MARKS, c), .Accents => is_accent, .Nothing => false }) { continue }
+        let place = fold_place(c)
+        let first = c
+        if place is .Some(i) {
+            let to = FOLDS[i * 2 + 1]
+            if to & 0x80000000 == 0 {
+                first = to
+                push_scalar(mut result, to)
+            } else {
+                let from = (to >> 3 & 0xfffffff).to_u64()
+                first = FOLDED[from]
+                for k in from..from + (to & 7).to_u64() { push_scalar(mut result, FOLDED[k]) }
+            }
+        } else {
+            push_scalar(mut result, c)
+        }
+        if in_ranges(MARKS, c) { continue }
+        drops = if first < 0x510 { Drops.All } else if place is .Some(_) { Drops.Nothing } else { Drops.Accents }
+    }
+    result
+}
+
+/// Which marks go after the letter before them.
+@derive(Copy, Eq)
+priv enum Drops { All, Accents, Nothing }
+
+priv fn fold_place(c: u32) -> Option<u64> {
+    let low = 0u64
+    let high = FOLDS.len() / 2
+    while low < high {
+        let middle = (low + high) / 2
+        if FOLDS[middle * 2] < c { low = middle + 1 } else { high = middle }
+    }
+    if low < FOLDS.len() / 2 && FOLDS[low * 2] == c { .Some(low) } else { .None }
+}

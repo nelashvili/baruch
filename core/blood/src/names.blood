@@ -1,0 +1,348 @@
+namespace baruch_core.names
+
+// Who a voice is, from what was said: the port of the rules in Sources/BaruchNotes/SpeakerNames.swift. It leaves a voice unnamed unless the
+// evidence is clear, because a wrong name is worse than none.
+
+/// The user, as a label.
+pub const ME: str = "Me"
+
+@derive(Copy, Eq, bind.Pack)
+pub enum Kind {
+    /// The voice gave its own name.
+    Introduced
+    /// Someone said the name to address a person, and this voice answered.
+    CalledNext
+    /// Someone replied to this voice by name, as in "thanks, Dana".
+    NamedAfter
+}
+
+@derive(bind.Pack)
+pub struct Evidence {
+    pub kind: Kind
+    /// Index of the line where the name is said.
+    pub line: i64
+    /// The name as written in that line.
+    pub said: str
+}
+
+@derive(bind.Pack)
+pub struct Name {
+    pub label: str
+    pub name: str
+    pub evidence: Vec<Evidence>
+}
+
+@derive(bind.Pack)
+pub struct Line {
+    pub speaker: str
+    pub text: str
+}
+
+@derive(bind.Pack)
+pub struct Proposed {
+    pub names: Vec<Name>
+    pub lines: Vec<Line>
+    pub participants: Vec<str>
+    pub user_name: str
+    /// Lines that have to name a voice that didn't introduce itself.
+    pub needed: i64
+}
+
+// MARK: Words
+
+/// Words in lower case without accents, for comparing names.
+pub fn words(text: [u8]) -> Vec<str> {
+    let folded = baruch_core.text.folded(text)
+    let result: Vec<str> = []
+    for (from, to) in baruch_core.text.pieces(folded, .NotInWord) {
+        let start = from
+        let end = to
+        while start < end && folded[start] == '\'' { start += 1 }
+        while end > start && folded[end - 1] == '\'' { end -= 1 }
+        if start < end { result.push(baruch_core.text.text_of(folded[start..end])) }
+    }
+    result
+}
+
+pub fn fold(text: [u8]) -> str { std.text.join(words(text), " ") }
+
+priv fn same(a: [u8], b: [u8]) -> bool { baruch_core.text.same(a, b) }
+
+priv fn has_same(texts: [str], text: [u8]) -> bool { baruch_core.text.any_same(texts, text) }
+
+priv fn contains_words(text: str, part: str) -> bool {
+    let all = words(text)
+    let few = words(part)
+    if few.len() == 0 || few.len() > all.len() { return false }
+    for start in 0..all.len() - few.len() + 1 {
+        let is_here = true
+        for i in 0..few.len() { if !same(all[start + i], few[i]) { is_here = false; break } }
+        if is_here { return true }
+    }
+    false
+}
+
+priv fn is_latin(word: [u8]) -> bool {
+    let at = 0u64
+    while at < word.len() {
+        let (c, size) = baruch_core.text.decode(word, at)
+        if c >= 128 && (c < 0xc0 || c > 0x24f) { return false }
+        at += size
+    }
+    true
+}
+
+/// How many letters to change, add or drop to get from one to the other.
+priv fn distance(a: [u32], b: [u32]) -> u64 {
+    let row: Vec<u64> = [i for i in 0..b.len() + 1]
+    for i in 0..a.len() {
+        let diagonal = row[0]
+        row[0] = i + 1
+        for j in 0..b.len() {
+            let above = row[j + 1]
+            let changed = diagonal + (if a[i] == b[j] { 0u64 } else { 1u64 })
+            row[j + 1] = std.num.min(std.num.min(above + 1, row[j] + 1), changed)
+            diagonal = above
+        }
+    }
+    row[b.len()]
+}
+
+/// Latin letters without accents apart, so each code point is a character.
+priv fn letters(word: [u8]) -> Vec<u32> {
+    let result: Vec<u32> = []
+    let at = 0u64
+    while at < word.len() {
+        let (c, size) = baruch_core.text.decode(word, at)
+        result.push(c)
+        at += size
+    }
+    result
+}
+
+/// The spoken form could be this name: a word of it in close spelling. Names in other scripts can't be compared, so they pass.
+pub fn matches(said: str, name: str, other_scripts: bool) -> bool {
+    let spoken = words(said)
+    let wanted = words(name)
+    let latin = true
+    for word in spoken { if !is_latin(word) { latin = false } }
+    for word in wanted { if !is_latin(word) { latin = false } }
+    if !latin && other_scripts { return true }
+    for a in spoken {
+        for b in wanted {
+            if same(a, b) { return true }
+            if !latin { continue }
+            let (x, y) = (letters(a), letters(b))
+            if std.num.min(x.len(), y.len()) >= 4 && distance(x, y) <= std.num.max(1u64, y.len() / 4) { return true }
+        }
+    }
+    false
+}
+
+// MARK: Checking
+
+/// Keeps only names that the transcript backs up: each piece of evidence must be in the line it points to, in the right place in the talk,
+/// and a voice needs its own introduction or `needed` lines that name it.
+pub fn check(given: Proposed) -> Vec<Name> {
+    let labels: Vec<str> = []
+    // In the order they first spoke, which is that of the result too.
+    for line in given.lines {
+        if !same(line.speaker, ME) && !has_same(labels, line.speaker) { labels.push(line.speaker.clone()) }
+    }
+    let user = fold(given.user_name)
+    let found: Vec<Name> = []
+    for label in labels {
+        if name_of(given, label, user) is .Some(name) { found.push(name.clone()) }
+    }
+    // One name on several voices is a mistake unless each of them gave it themselves.
+    let folded: Vec<str> = [fold(name.name) for name in found]
+    let result: Vec<Name> = []
+    for i in 0..found.len() {
+        let shared = 0u64
+        for other in folded { if same(other, folded[i]) { shared += 1 } }
+        if shared == 1 || is_introduced(found[i].evidence) { result.push(found[i].clone()) }
+    }
+    result
+}
+
+priv fn is_introduced(evidence: [Evidence]) -> bool {
+    for e in evidence { if e.kind == .Introduced { return true } }
+    false
+}
+
+priv fn name_of(given: Proposed, label: str, user: str) -> Option<Name> {
+    let first: Option<str> = .None
+    let evidence: Vec<Evidence> = []
+    for claim in given.names {
+        if !same(claim.label, label) { continue }
+        if first is .Some(name) {
+            // Two different names for one voice means the evidence is mixed.
+            if !same(fold(name), fold(claim.name)) { return .None }
+        } else {
+            first = .Some(claim.name.clone())
+        }
+        for e in claim.evidence { if holds(e, label, given.lines) { evidence.push(e.clone()) } }
+    }
+    let .Some(claimed) = first else { return .None }
+    let .Some(name) = resolve(claimed, evidence, given.participants) else { return .None }
+    let plain = fold(name)
+    if same(plain, user) { return .None }
+    let kept: Vec<Evidence> = [e.clone() for e in evidence if matches(e.said, name, true)]
+    // A name the list doesn't have, said like the user's, is more likely the user being named.
+    let is_listed = false
+    for participant in given.participants { if same(fold(participant), plain) { is_listed = true } }
+    if !is_listed && user.len() > 0 {
+        for e in kept { if matches(e.said, given.user_name, false) { return .None } }
+    }
+    let places: Vec<i64> = []
+    for e in kept { if !places.contains(e.line) { places.push(e.line) } }
+    if !is_introduced(kept) && places.len().to_i64() < given.needed { return .None }
+    // By line, those of the same line as they came.
+    for i in 1..kept.len() {
+        let j = i
+        while j > 0 && kept[j - 1].line > kept[j].line {
+            kept.swap(j - 1, j)
+            j -= 1
+        }
+    }
+    .Some(Name { label: label.clone(), name, evidence: kept })
+}
+
+/// The evidence is real: the name is written in that line, and the line sits where its kind says.
+priv fn holds(e: Evidence, label: str, lines: [Line]) -> bool {
+    if e.line < 0 || e.line >= lines.len().to_i64() { return false }
+    let place = e.line.to_u64()
+    if !contains_words(lines[place].text, e.said) { return false }
+    let speaker: view str = lines[place].speaker
+    if e.kind == .Introduced { return same(speaker, label) }
+    if same(speaker, label) { return false }
+    // The nearest other voice, within three lines, is this one.
+    for step in 1u64..4u64 {
+        if e.kind == .CalledNext {
+            if place + step >= lines.len() { return false }
+            if !same(lines[place + step].speaker, speaker) { return same(lines[place + step].speaker, label) }
+        } else {
+            if step > place { return false }
+            if !same(lines[place - step].speaker, speaker) { return same(lines[place - step].speaker, label) }
+        }
+    }
+    false
+}
+
+/// The participant the name stands for, or the name itself when the voice introduced itself with a name not listed.
+priv fn resolve(name: str, evidence: [Evidence], participants: [str]) -> Option<str> {
+    let plain = fold(name)
+    for participant in participants { if same(fold(participant), plain) { return .Some(participant.clone()) } }
+    // Speech recognition may have spelled it its own way: one participant whose name it resembles.
+    let similar: Option<str> = .None
+    let count = 0u64
+    for participant in participants {
+        let is_similar = false
+        for e in evidence { if matches(e.said, participant, true) { is_similar = true; break } }
+        if is_similar {
+            count += 1
+            similar = .Some(participant.clone())
+        }
+    }
+    if count == 1 { return similar }
+    let bytes: [u8] = name
+    let cleaned = baruch_core.text.joined(bytes, baruch_core.text.pieces(bytes, .White), " ")
+    if count > 0 || !is_introduced(evidence) || cleaned.len() == 0 || baruch_core.text.count(cleaned) > 40 { return .None }
+    .Some(baruch_core.text.text_of(cleaned))
+}
+
+// MARK: Showing
+
+@derive(bind.Pack)
+pub struct Shown {
+    pub label: str
+    pub name: str
+}
+
+/// What to show for each voice: its name, or "Speaker 2", "Speaker 3"… in the order they first spoke ("Me" is 1).
+pub fn display_names(lines: [Line], names: [Name]) -> Vec<Shown> {
+    let result: Vec<Shown> = [Shown { label: ME.clone(), name: ME.clone() }]
+    let next = 2u64
+    for line in lines {
+        let is_there = false
+        for shown in result { if same(shown.label, line.speaker) { is_there = true } }
+        if is_there { continue }
+        let name: Option<str> = .None
+        for n in names { if name is .None && same(n.label, line.speaker) { name = .Some(n.name.clone()) } }
+        if name is .None {
+            name = .Some("Speaker $next")
+            next += 1
+        }
+        result.push(Shown { label: line.speaker.clone(), name: name ?? "" })
+    }
+    result
+}
+
+// MARK: Before asking
+
+/// Whether the words could name someone: a participant's name, a phrase people introduce or address each other with, or, in English, a
+/// capital letter inside a sentence.
+pub fn may_name(texts: [str], participants: [str]) -> bool {
+    let names: Vec<str> = []
+    for participant in participants {
+        for word in words(participant) { if baruch_core.text.count(word) > 2 { names.push(word.clone()) } }
+    }
+    for text in texts {
+        let lower = baruch_core.text.lower(text)
+        for cue in CUES { if baruch_core.text.contains(lower, cue) { return true } }
+        if names.len() > 0 { for word in words(text) { if has_same(names, word) { return true } } }
+        if has_capital_inside(text) { return true }
+    }
+    false
+}
+
+priv const CUES: [str; 15] = [
+    "my name", "this is ", "i'm ", "i am ", " here", "thanks", "thank you", "hey ", "hi ",
+    "שמי", "קוראים לי", "אני ", "כאן ", "תודה", "היי",
+]
+
+priv fn has_capital_inside(text: [u8]) -> bool {
+    // The last character of the word before, or 0 for none.
+    let before = 0u32
+    let has_before = false
+    let start = 0u64
+    let at = 0u64
+    while at <= text.len() {
+        let end = if at < text.len() { baruch_core.text.character_end(text, at) } else { at }
+        if at == text.len() || (end == at + 1 && text[at] == ' ') {
+            if start < at {
+                let word = text[start..at]
+                if has_before && !(before == '.' || before == '?' || before == '!' || before == 0x2026) && word != b"I"
+                    && baruch_core.text.count(word) > 2 && baruch_core.text.is_capital(word[..baruch_core.text.character_end(word, 0)]) {
+                    return true
+                }
+                let last = baruch_core.text.character_before(word, word.len())
+                let (c, size) = baruch_core.text.decode(word, last)
+                before = if last + size == word.len() { c } else { 0 }
+                has_before = true
+            }
+            start = end
+        }
+        if at == text.len() { break }
+        at = end
+    }
+    false
+}
+
+/// How often a voice was given a name.
+@derive(bind.Pack)
+pub struct Count {
+    pub name: str
+    pub times: i64
+}
+
+/// The name that was given more often than all others together, by its place.
+pub fn given_most(counts: [Count]) -> Option<u64> {
+    let total = 0i64
+    let best = 0u64
+    for i in 0..counts.len() {
+        total += counts[i].times
+        if counts[i].times > counts[best].times { best = i }
+    }
+    if counts.len() > 0 && 2 * counts[best].times > total { .Some(best) } else { .None }
+}

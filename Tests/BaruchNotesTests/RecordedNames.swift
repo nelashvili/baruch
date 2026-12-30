@@ -6,7 +6,7 @@ import Testing
 @MainActor
 struct RecordedNames {
     @Test func recordedNamesStillHold() async {
-        await #expect(processExitsWith: .success) { @MainActor in try await RecordedNames.all().check("speaker-names.jsonl", atLeast: 400) }
+        await #expect(processExitsWith: .success) { @MainActor in try await RecordedNames.all().check("speaker-names.jsonl", atLeast: 400, ported: ["words", "fold", "matches", "check", "displayNames", "rename"]) }
     }
 
     struct Voice: Codable { var speaker, text: String }
@@ -161,6 +161,8 @@ struct RecordedNames {
             ("Dana", "$1\\", [], ["Dana"]), ("", "Dana", [], ["Hi"]), ("Dana", "Dana", ["Dana Levi"], ["Dana"]), ("Dana", "", [], ["Dana, hi"]),
             ("José", "Pepe", [], ["José", "Jose\u{301}", "Jose", "JOSÉ"]), ("Jose\u{301}", "Pepe", [], ["José", "Jose\u{301}x"]), ("ا", "ب", [], ["ا او"]),
             ("(Dana)", "Omri", [], ["x(Dana)y", "(Dana) (Dana)"]), (" Dana", "Omri", [], ["a Dana", " Dana"]), ("Dana · Board Room", "Omri · Board Room", ["Dana"], ["Dana · Board Room said, and Dana"]),
+            // Two longer names of equal length: the first in the text counts.
+            ("Dan", "Max", ["AAAAA Dan", "Dan B Dan"], ["AAAAA Dan B Dan", "Dan B Dan", "Dan B Dan B Dan", "AAAAA Dan, Dan"]), ("Dan", "Max", ["Dan B Dan", "AAAAA Dan"], ["AAAAA Dan B Dan"]),
             ("👩🏽", "Dana", [], ["👩🏽 and 👩🏽‍💻", "a👩🏽b"]),
         ]
         return cases.flatMap { was, name, others, texts in texts.map { Rename(was: was, name: name, others: others, text: $0) } }

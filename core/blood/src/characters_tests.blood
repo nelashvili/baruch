@@ -1,0 +1,20 @@
+namespace baruch_core.text
+
+test "equal however accents are written" {
+    assert same("Jos\u{e9}", "Jose\u{301}")
+    assert !same("Jose", "Jos\u{e9}")
+    assert contains("Jose\u{301} said", "Jos\u{e9}")
+    assert !contains("Jose\u{301}", "Jose")
+    assert find("ab\u{e9}cd", "cd", 0) == Option.Some((4, 6))
+}
+
+test "characters are what people see as one" {
+    assert count("a\r\nb") == 3
+    assert end_of("\u{1f469}\u{1f3fd}\u{200d}\u{1f4bb}x", 1) == 15
+}
+
+test "folds as Foundation does" {
+    for (text, want) in [("\u{c9}COLE", "ecole"), ("Stra\u{df}e", "strasse"), ("נוֹעם", "נוֹעם"), ("\u{ff24}ana", "dana")] {
+        assert text_of(folded(text)) == want
+    }
+}

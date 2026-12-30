@@ -1,0 +1,87 @@
+import CBaruchCore
+import Synchronization
+
+/// A function of the core that keeps nothing between calls: all it needs goes in, and all that comes of it goes out. Any thread may call one.
+///
+/// Whoever calls it says how the old Swift does the same. That answers when the core fails, for this one call, so nothing is lost.
+public struct CoreFunction: Sendable {
+    typealias Call = @convention(c) (UnsafePointer<UInt8>?, Int, UnsafeMutablePointer<UInt8>?, Int) -> Int64
+
+    let name: StaticString
+    let call: Call
+
+    init(_ name: StaticString, _ call: @escaping Call) { (self.name, self.call) = (name, call) }
+
+    /// `read` has to read all that `write`'s function gives. `room` is a guess at its bytes: with too little the work is done twice.
+    public func ask<Answer, Failure>(room: Int = 1024, _ write: (inout Packer) -> Void, read: (inout Unpacker) throws -> Answer,
+                                     orSwift swift: () throws(Failure) -> Answer) throws(Failure) -> Answer {
+        guard usesBlood, Self.mode.isBlood else { return try swift() }
+        do {
+            let answer = try ask(room: room, write, read)
+            Self.mode.count(failed: false)
+            return answer
+        } catch {
+            logFailure(of: name, error)
+            Self.mode.count(failed: true)
+            return try swift()
+        }
+    }
+
+    private func ask<Answer>(room: Int, _ write: (inout Packer) -> Void, _ read: (inout Unpacker) throws -> Answer) throws -> Answer {
+        if Self.mode.isBroken { throw CoreError.unreadable }
+        var input = Packer()
+        write(&input)
+        func attempt(_ room: Int) throws -> (needed: Int, answer: Answer?) {
+            try withUnsafeTemporaryAllocation(of: UInt8.self, capacity: room) { out in
+                let needed = Int(try input.bytes.withUnsafeBufferPointer { input in
+                    try checked { call(input.baseAddress, input.count, out.baseAddress, out.count) }
+                })
+                guard needed >= 0 else { throw CoreError.unreadable }
+                guard needed <= room else { return (needed, nil) }
+                var output = Unpacker(UnsafeBufferPointer(rebasing: out[..<needed]))
+                let answer = try read(&output)
+                guard output.isDone else { throw CoreError.unreadable }
+                return (needed, answer)
+            }
+        }
+        let first = try attempt(room)
+        if let answer = first.answer { return answer }
+        guard let answer = try attempt(first.needed).answer else { throw CoreError.unreadable }
+        return answer
+    }
+
+    /// For tests, which check both languages and what happens when the core fails.
+    public static let mode = Mode()
+
+    public final class Mode: Sendable {
+        public enum Kind: Int, Sendable { case blood, swift, broken }
+        private let kind = Atomic(0), answers = Atomic(0), failures = Atomic(0)
+
+        /// For the whole process, so only in one of its own.
+        public func set(_ new: Kind) { kind.store(new.rawValue, ordering: .relaxed) }
+        /// How often the core answered, and how often it failed and Swift did.
+        public var counts: (answers: Int, failures: Int) { (answers.load(ordering: .relaxed), failures.load(ordering: .relaxed)) }
+
+        var isBlood: Bool { kind.load(ordering: .relaxed) != Kind.swift.rawValue }
+        var isBroken: Bool { kind.load(ordering: .relaxed) == Kind.broken.rawValue }
+        func count(failed: Bool) {
+            if failed { failures.wrappingAdd(1, ordering: .relaxed) } else { answers.wrappingAdd(1, ordering: .relaxed) }
+        }
+    }
+}
+
+// Names of speakers: exports_names.blood.
+extension CoreFunction {
+    public static let nameWords = CoreFunction("names", baruch_names_words)
+    public static let namesMatch = CoreFunction("names", baruch_names_match)
+    public static let checkNames = CoreFunction("names", baruch_names_check)
+    public static let displayNames = CoreFunction("names", baruch_names_display)
+    public static let mayNameSomeone = CoreFunction("names", baruch_names_may_be_said)
+    public static let nameGivenMost = CoreFunction("names", baruch_names_given_most)
+    public static let rename = CoreFunction("renaming", baruch_rename)
+    public static let labels = CoreFunction("speaker labels", baruch_labels)
+    public static let clearTileName = CoreFunction("speaker labels", baruch_labels_clear_name)
+    public static let isRoom = CoreFunction("speaker labels", baruch_labels_is_room)
+    public static let renameGiven = CoreFunction("given names", baruch_given_rename)
+    public static let applyGiven = CoreFunction("given names", baruch_given_apply)
+}

@@ -1,3 +1,4 @@
+import BaruchBlood
 import BaruchNotes
 import Foundation
 import os
@@ -25,8 +26,10 @@ final class SpokenNames {
     /// The name each voice was given, when one was given more often than all others together.
     var names: [Key: String] {
         tally.compactMapValues { counts in
-            let total = counts.values.reduce(0, +)
-            return counts.max { $0.value < $1.value }.flatMap { 2 * $0.value > total ? $0.key : nil }
+            let counts = Array(counts)
+            return CoreFunction.nameGivenMost.ask { $0.put(counts) { $0.put($1.key, $1.value) } } read: {
+                try $0.optional { try $0.place(in: counts).key }
+            } orSwift: { SpokenNamesInSwift.givenMost(counts) }
         }
     }
 
@@ -99,16 +102,9 @@ final class SpokenNames {
     /// Whether the words could name someone: a participant's name, a phrase people introduce or address each other with,
     /// or, in English, a capital letter inside a sentence.
     nonisolated static func mayName(_ texts: [String], participants: [String]) -> Bool {
-        let names = Set(participants.flatMap(SpeakerNamer.words).filter { $0.count > 2 })
-        let cues = ["my name", "this is ", "i'm ", "i am ", " here", "thanks", "thank you", "hey ", "hi ",
-                    "שמי", "קוראים לי", "אני ", "כאן ", "תודה", "היי"]
-        return texts.contains { text in
-            let lower = text.lowercased()
-            if cues.contains(where: lower.contains) || !names.isDisjoint(with: SpeakerNamer.words(text)) { return true }
-            let words = text.split(separator: " ")
-            return zip(words, words.dropFirst()).contains { before, word in
-                word.first?.isUppercase == true && word.count > 2 && word != "I" && !".?!…".contains(before.last ?? " ")
-            }
-        }
+        CoreFunction.mayNameSomeone.ask {
+            $0.put(texts)
+            $0.put(participants)
+        } read: { try $0.bool() } orSwift: { SpokenNamesInSwift.mayName(texts, participants: participants) }
     }
 }

@@ -1,0 +1,387 @@
+namespace baruch_core.labels
+
+// What each line is shown as, from voices, the names on the tiles of the meeting window and names said aloud. The port of
+// Sources/BaruchKit/SpeakerLabels.swift, which explains the rules. A wrong name is worse than none.
+
+@derive(Copy, Eq, bind.Pack)
+pub enum Side { Me, Them }
+
+/// One voice on one side.
+@derive(Copy, Eq, bind.Pack)
+pub struct Key {
+    pub side: Side
+    pub voice: i64
+}
+
+/// A name read off the meeting window during a line, and how often.
+@derive(bind.Pack)
+pub struct Seen {
+    pub name: str
+    pub times: i64
+}
+
+@derive(bind.Pack)
+pub struct Line {
+    pub side: Side
+    pub voice: Option<i64>
+    pub seen: Vec<Seen>
+}
+
+@derive(bind.Pack)
+pub struct Voice {
+    pub id: i64
+    /// Of unit length.
+    pub direction: Vec<f32>
+    pub seconds: f64
+}
+
+@derive(bind.Pack)
+pub struct Named {
+    pub key: Key
+    pub name: str
+}
+
+@derive(Copy, bind.Pack)
+pub struct Numbered {
+    pub key: Key
+    pub number: i64
+}
+
+/// What the caller wants to know. The rest of `Found` stays empty.
+@derive(Copy, Eq, bind.Pack)
+pub enum Question { UserVoice, RoomVoices, TileNames, Rooms, Unnamed, Numbers, Names }
+
+@derive(bind.Pack)
+pub struct Facts {
+    pub question: Question
+    pub lines: Vec<Line>
+    pub them: Vec<Voice>
+    pub mine: Vec<Voice>
+    /// The user's voice, learned from earlier calls.
+    pub my_voice: Option<Vec<f32>>
+    /// Names said aloud, per voice.
+    pub spoken: Vec<Named>
+    /// The numbers voices already have.
+    pub numbers: Vec<Numbered>
+    /// Only the microphone is heard.
+    pub microphone_only: bool
+}
+
+@derive(bind.Pack)
+pub enum Person {
+    /// Only the place is known.
+    Nobody
+    Known { name: str }
+    /// "Speaker 2", which the host writes in its own language.
+    Speaker { number: i64 }
+    /// A voice that says nothing about whose it is.
+    Someone
+}
+
+/// Who a line is shown as, with the meeting room they are in if it joined as one.
+@derive(bind.Pack)
+pub struct Label {
+    pub person: Person
+    pub place: Option<str>
+}
+
+@derive(bind.Pack)
+pub struct Tile {
+    pub voice: i64
+    pub name: str
+}
+
+@derive(bind.Pack)
+pub struct Found {
+    pub user_voice: Option<i64> = .None
+    pub room_voices: Vec<i64> = []
+    pub tiles: Vec<Tile> = []
+    pub rooms: Vec<str> = []
+    pub unnamed: Vec<Key> = []
+    pub numbers: Vec<Numbered> = []
+    /// One for each line, none for plain "Me" or "Them".
+    pub names: Vec<Option<Label>> = []
+}
+
+/// The microphone voice most like the stored voice is the user, if it is at least this like it.
+priv const IS_USER: f32 = 0.5
+/// Voices less alike than this are two people.
+priv const IS_OTHER: f32 = 0.6
+/// Seconds a voice needs before it counts as another person.
+priv const PERSON_SECONDS: f64 = 20.0
+/// A microphone voice this like one of the other side's is them, heard from the speakers.
+priv const IS_ECHO: f32 = 0.65
+
+pub fn answer(f: Facts) -> Found {
+    match f.question {
+        .UserVoice => Found { user_voice: f.user_voice() },
+        .RoomVoices => Found { room_voices: f.room_voices() },
+        .TileNames => Found { tiles: f.tile_names() },
+        .Rooms => Found { rooms: f.rooms(f.tile_names()) },
+        .Unnamed => Found { unnamed: f.unnamed() },
+        .Numbers => Found { numbers: f.all_numbers(f.named_voices()) },
+        .Names => Found { names: f.names() },
+    }
+}
+
+priv fn alike(a: [f32], b: [f32]) -> f32 { baruch_core.voices.cosine(a, b) }
+
+/// The microphone voice that is the user. None until the user's voice was learned: the voice heard most is often someone else.
+priv fn Facts.user_voice(f: Facts) -> Option<i64> {
+    let .Some(mine) = f.my_voice else { return .None }
+    let best: Option<u64> = .None
+    let best_score = 0.0f32
+    for i in 0..f.mine.len() {
+        let score = alike(f.mine[i].direction, mine)
+        if best is .None || best_score < score {
+            best = .Some(i)
+            best_score = score
+        }
+    }
+    let .Some(i) = best else { return .None }
+    if best_score >= (if f.microphone_only { IS_OTHER } else { IS_USER }) { .Some(f.mine[i].id) } else { .None }
+}
+
+/// Microphone voices of other people in the room with the user.
+priv fn Facts.room_voices(f: Facts) -> Vec<i64> {
+    let .Some(mine) = f.my_voice else { return [] }
+    let user: Option<u64> = .None
+    if f.user_voice() is .Some(id) {
+        for i in 0..f.mine.len() { if user is .None && f.mine[i].id == id { user = .Some(i) } }
+    }
+    let result: Vec<i64> = []
+    for voice in f.mine {
+        if !(voice.seconds >= PERSON_SECONDS) { continue }
+        let like_mine = alike(voice.direction, mine)
+        if user is .Some(u) {
+            if voice.id == f.mine[u].id || !(alike(voice.direction, f.mine[u].direction) < IS_OTHER) || !(like_mine < IS_OTHER) { continue }
+            let is_echo = false
+            for other in f.them { if alike(voice.direction, other.direction) >= IS_ECHO { is_echo = true } }
+            if is_echo { continue }
+        } else if !f.microphone_only || !(like_mine < IS_USER) {
+            // Without the other side, the user may just not have spoken yet.
+            continue
+        }
+        if !result.contains(voice.id) { result.push(voice.id) }
+    }
+    result
+}
+
+/// Microphone voices that get a number or a name. With only the microphone, that is every voice but the user's once there are two. Without a
+/// stored voice one of them is the user.
+priv fn Facts.named_voices(f: Facts) -> Vec<i64> {
+    if !f.microphone_only { return f.room_voices() }
+    let voices: Vec<i64> = []
+    for line in f.lines { if line.voice is .Some(voice) { if !voices.contains(voice) { voices.push(voice) } } }
+    if voices.len() < 2 { return f.room_voices() }
+    let .Some(user) = f.user_voice() else { return voices }
+    [voice for voice in voices if voice != user]
+}
+
+priv fn add(mut seen: Vec<Seen>, name: str, times: i64) {
+    for i in 0..seen.len() {
+        if baruch_core.text.same(seen[i].name, name) {
+            seen[i].times += times
+            return
+        }
+    }
+    seen.push(Seen { name: name.clone(), times })
+}
+
+/// The top name when it is clear, by its place: seen twice or more, and four times in five.
+pub fn clear_name(seen: [Seen]) -> Option<u64> {
+    let total = 0i64
+    let best = 0u64
+    for i in 0..seen.len() {
+        total += seen[i].times
+        if seen[i].times > seen[best].times { best = i }
+    }
+    if seen.len() > 0 && seen[best].times >= 2 && seen[best].times.to_f64() >= 0.8 * total.to_f64() { .Some(best) } else { .None }
+}
+
+/// The tile name each of the other side's voices clearly had.
+priv fn Facts.tile_names(f: Facts) -> Vec<Tile> {
+    let voices: Vec<i64> = []
+    let seen: Vec<Vec<Seen>> = []
+    for line in f.lines {
+        if line.side != .Them || line.seen.len() == 0 { continue }
+        let .Some(voice) = line.voice else { continue }
+        let place = voices.len()
+        for i in 0..voices.len() { if voices[i] == voice { place = i } }
+        if place == voices.len() {
+            voices.push(voice)
+            seen.push([])
+        }
+        for s in line.seen { add(mut seen[place], s.name, s.times) }
+    }
+    let result: Vec<Tile> = []
+    for i in 0..voices.len() { if clear_name(seen[i]) is .Some(top) { result.push(Tile { voice: voices[i], name: seen[i][top].name.clone() }) } }
+    result
+}
+
+/// Tile names that stand for a room with several people in it: named like a room, or shown for voices that are clearly two people (unlike
+/// voices, or different names said aloud). One person's voice split in two keeps a plain name.
+priv fn Facts.rooms(f: Facts, tiles: [Tile]) -> Vec<str> {
+    let result: Vec<str> = []
+    for i in 0..tiles.len() {
+        let name = tiles[i].name.clone()
+        if baruch_core.text.any_same(result, name) { continue }
+        if looks_like_room(name) {
+            result.push(name)
+            continue
+        }
+        let voices: Vec<i64> = [tile.voice for tile in tiles if baruch_core.text.same(tile.name, name)]
+        if voices.len() < 2 { continue }
+        let said: Vec<str> = []
+        for voice in voices {
+            if f.said(Key { side: .Them, voice }) is .Some(place) {
+                let plain = baruch_core.names.fold(f.spoken[place].name)
+                if !baruch_core.text.any_same(said, plain) { said.push(plain) }
+            }
+        }
+        if said.len() > 1 || f.has_two_people(voices) { result.push(name) }
+    }
+    result
+}
+
+priv fn Facts.has_two_people(f: Facts, voices: Vec<i64>) -> bool {
+    for a in f.them {
+        if !voices.contains(a.id) || !(a.seconds >= PERSON_SECONDS) { continue }
+        for b in f.them {
+            if a.id < b.id && voices.contains(b.id) && b.seconds >= PERSON_SECONDS && alike(a.direction, b.direction) < IS_OTHER { return true }
+        }
+    }
+    false
+}
+
+/// Names that meeting-room devices usually get.
+pub fn looks_like_room(name: str) -> bool {
+    for word in baruch_core.names.words(name) { if baruch_core.text.any_same(ROOMS, word) { return true } }
+    false
+}
+
+priv const ROOMS: [str; 9] = ["room", "rooms", "conference", "boardroom", "huddle", "auditorium", "lounge", "חדר", "ישיבות"]
+
+/// The place in `spoken` of the name said for a voice.
+priv fn Facts.said(f: Facts, key: Key) -> Option<u64> {
+    for i in 0..f.spoken.len() { if f.spoken[i].key == key { return .Some(i) } }
+    .None
+}
+
+/// Voices worth naming from what was said: people in the room, and the other side's voices with no name on screen (or only a room's), that
+/// spoke at least twice.
+priv fn Facts.unnamed(f: Facts) -> Vec<Key> {
+    let tiles = f.tile_names()
+    let rooms = f.rooms(tiles)
+    let room = f.named_voices()
+    let counts: Vec<Numbered> = []
+    for line in f.lines {
+        let .Some(voice) = line.voice else { continue }
+        let key = Key { side: line.side, voice }
+        let is_new = true
+        for i in 0..counts.len() {
+            if counts[i].key == key {
+                counts[i].number += 1
+                is_new = false
+                break
+            }
+        }
+        if is_new { counts.push(Numbered { key, number: 1 }) }
+    }
+    let result: Vec<Key> = []
+    for count in counts {
+        if count.number < 2 || f.said(count.key) is .Some(_) { continue }
+        let is_wanted = true
+        match count.key.side {
+            .Me => { is_wanted = room.contains(count.key.voice) }
+            .Them => { for tile in tiles { if tile.voice == count.key.voice { is_wanted = baruch_core.text.any_same(rooms, tile.name) } } }
+        }
+        if is_wanted { result.push(count.key) }
+    }
+    result
+}
+
+/// A number for every voice, in the order they were first heard, also for those with a name: it stays theirs if the name is withdrawn, and
+/// nobody else gets it when they are named. "Me" is 1.
+priv fn Facts.all_numbers(f: Facts, room: Vec<i64>) -> Vec<Numbered> {
+    let all = f.numbers.clone()
+    let most: Option<i64> = .None
+    for n in all { if most is .Some(m) && m >= n.number { continue }; most = .Some(n.number) }
+    for line in f.lines {
+        let .Some(voice) = line.voice else { continue }
+        if line.side == .Me && !room.contains(voice) { continue }
+        let key = Key { side: line.side, voice }
+        if number_of(all, key) != 0 || has_number(all, key) { continue }
+        let next = (most ?? 1) + 1
+        all.push(Numbered { key, number: next })
+        most = .Some(next)
+    }
+    all
+}
+
+priv fn has_number(all: [Numbered], key: Key) -> bool {
+    for n in all { if n.key == key { return true } }
+    false
+}
+
+priv fn number_of(all: [Numbered], key: Key) -> i64 {
+    for n in all { if n.key == key { return n.number } }
+    0
+}
+
+/// On the user's side only people in the room get a name, which is just the person: the views add that they are in the room.
+priv fn Facts.names(f: Facts) -> Vec<Option<Label>> {
+    let tiles = f.tile_names()
+    let rooms = f.rooms(tiles)
+    let room = f.named_voices()
+    let user = f.user_voice()
+    let all = f.all_numbers(room)
+    let first_them: Option<i64> = .None
+    let many_them = false
+    for line in f.lines {
+        if line.side == .Me { continue }
+        let .Some(voice) = line.voice else { continue }
+        if first_them is .Some(first) { if first != voice { many_them = true } } else { first_them = .Some(voice) }
+    }
+    [f.label(line, tiles, rooms, room, user, all, many_them) for line in f.lines]
+}
+
+priv fn Facts.label(f: Facts, line: Line, tiles: [Tile], rooms: [str], room: Vec<i64>, user: Option<i64>, all: [Numbered], many_them: bool) -> Option<Label> {
+    let person: Option<Person> = .None
+    let is_said = false
+    if line.voice is .Some(voice) {
+        let key = Key { side: line.side, voice }
+        if f.said(key) is .Some(place) {
+            person = .Some(.Known { name: f.spoken[place].name.clone() })
+            is_said = true
+        } else {
+            person = .Some(.Speaker { number: number_of(all, key) })
+        }
+    }
+    if line.side == .Me {
+        if line.voice is .Some(voice) { if room.contains(voice) { return .Some(Label { person: person ?? .Nobody, place: .None }) } }
+        let is_user = user is .Some(_) && line.voice == user
+        return if f.microphone_only && !is_user { .Some(Label { person: .Someone, place: .None }) } else { .None }
+    }
+    let own: Option<str> = if clear_name(line.seen) is .Some(top) { .Some(line.seen[top].name.clone()) } else { .None }
+    let voice_tile: Option<str> = .None
+    if line.voice is .Some(voice) {
+        for tile in tiles {
+            if tile.voice != voice { continue }
+            let is_backed = line.seen.len() == 0
+            for s in line.seen { if baruch_core.text.same(s.name, tile.name) { is_backed = true } }
+            if is_backed { voice_tile = .Some(tile.name.clone()) }
+        }
+    }
+    // What the screen showed during the line itself beats what its voice is called; a voice name the line's own sightings don't back up is
+    // left out, since two people can sound alike.
+    if own is .Some(name) { if !baruch_core.text.any_same(rooms, name) { return known(name) } }
+    let place = own
+    if place is .None { if voice_tile is .Some(name) { if baruch_core.text.any_same(rooms, name) { place = .Some(name.clone()) } } }
+    if place is .Some(_) { return .Some(Label { person: person ?? .Nobody, place }) }
+    if voice_tile is .Some(name) { return known(name) }
+    if line.seen.len() > 0 || !(is_said || many_them) { return .None }
+    if person is .Some(p) { .Some(Label { person: p.clone(), place: .None }) } else { .None }
+}
+
+priv fn known(name: str) -> Option<Label> { .Some(Label { person: .Known { name: name.clone() }, place: .None }) }

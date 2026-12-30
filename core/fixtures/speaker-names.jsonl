@@ -456,5 +456,10 @@
 {"call":"rename","in":{"name":"Omri","others":[],"text":"a Dana","was":" Dana"},"out":"a Dana"}
 {"call":"rename","in":{"name":"Omri","others":[],"text":" Dana","was":" Dana"},"out":"Omri"}
 {"call":"rename","in":{"name":"Omri · Board Room","others":["Dana"],"text":"Dana · Board Room said, and Dana","was":"Dana · Board Room"},"out":"Omri · Board Room said, and Dana"}
+{"call":"rename","in":{"name":"Max","others":["AAAAA Dan","Dan B Dan"],"text":"AAAAA Dan B Dan","was":"Dan"},"out":"AAAAA Dan B Max"}
+{"call":"rename","in":{"name":"Max","others":["AAAAA Dan","Dan B Dan"],"text":"Dan B Dan","was":"Dan"},"out":"Dan B Dan"}
+{"call":"rename","in":{"name":"Max","others":["AAAAA Dan","Dan B Dan"],"text":"Dan B Dan B Dan","was":"Dan"},"out":"Dan B Dan B Max"}
+{"call":"rename","in":{"name":"Max","others":["AAAAA Dan","Dan B Dan"],"text":"AAAAA Dan, Dan","was":"Dan"},"out":"AAAAA Dan, Max"}
+{"call":"rename","in":{"name":"Max","others":["Dan B Dan","AAAAA Dan"],"text":"AAAAA Dan B Dan","was":"Dan"},"out":"AAAAA Dan B Max"}
 {"call":"rename","in":{"name":"Dana","others":[],"text":"👩🏽 and 👩🏽‍💻","was":"👩🏽"},"out":"Dana and 👩🏽‍💻"}
 {"call":"rename","in":{"name":"Dana","others":[],"text":"a👩🏽b","was":"👩🏽"},"out":"a👩🏽b"}
