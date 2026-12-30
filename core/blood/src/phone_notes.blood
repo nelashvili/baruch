@@ -1,0 +1,435 @@
+namespace baruch_core.phone
+
+// Notes and answers: what CallNotes.swift does around notes_flow.blood. The flow decides with numbers, and here is what they stand for, what
+// each request says and what a reply changes.
+
+// MARK: What was said
+
+/// One or no space between words, and nothing else. None if nothing is left.
+pub fn cleaned(text: str) -> Option<str> {
+    let line = baruch_core.text.text_of(baruch_core.text.joined(text, baruch_core.text.pieces(text, .White), " "))
+    if line.len() == 0 { .None } else { .Some(line) }
+}
+
+priv fn all_cleaned(texts: Vec<str>) -> Vec<str> {
+    let result: Vec<str> = []
+    for text in texts { if cleaned(text) is .Some(line) { result.push(line) } }
+    result
+}
+
+/// Words with a space between them.
+priv fn spaced(text: [u8]) -> i64 {
+    let n = 0i64
+    for i in 0..text.len() { if text[i] != ' ' && (i == 0 || text[i - 1] == ' ') { n += 1 } }
+    n
+}
+
+priv fn has_hebrew(text: [u8]) -> bool {
+    for i in 1..text.len() { if text[i - 1] == 0xd7 && text[i] >= 0x90 && text[i] <= 0xaa { return true } }
+    false
+}
+
+priv fn has_latin(text: [u8]) -> bool {
+    for b in text { if (b | 32) >= 'a' && (b | 32) <= 'z' { return true } }
+    false
+}
+
+/// The language of these words, for looking for questions in them and answering in kind. The other side may have spoken another one since.
+pub fn Session.spoken_in(s: Session, text: str) -> baruch_core.prompts.Language {
+    if has_hebrew(text) { return .Hebrew }
+    if s.spoken_language == .Hebrew && has_latin(text) { .English } else { s.spoken_language }
+}
+
+priv fn Session.question_in(s: Session, mut w: World, text: str) -> Option<str> { w.question(text, s.spoken_in(text), s.user_name) }
+
+/// The talk has moved on since.
+priv fn Session.is_late(s: Session, w: World, time: f64) -> bool { if s.answers_within is .Some(within) { w.date - time > within } else { false } }
+
+/// Lines may come slightly out of order. One that may be the user's own gets no answer by itself, and doesn't count as a reply either.
+pub fn Session.note(mut s: Session, mut w: World, line: NoteLine, may_be_user: bool) {
+    if s.is_over || line.text.len() == 0 { return }
+    s.pauses_before = .Some(s.pauses.clone())
+    let place = 0u64
+    for i in 0..s.note_lines.len() { if s.note_lines[i].time <= line.time { place = i + 1 } }
+    let _ = try s.note_lines.insert(place, line.clone())
+    s.heard.push(line.text.clone())
+    let voice: baruch_core.notes_flow.Voice = if line.is_me { if line.name is .None { .User } else { .Room } } else if may_be_user { .Unsure } else { .Them }
+    // Looking for a question takes a moment, so only where it can matter.
+    let asks = voice == .Them && s.is_automatic && !s.is_late(w, line.time) && !s.is_paused(w, .Main, false) && s.question_in(mut w, line.text) is .Some(_)
+    let text = baruch_core.text.bytes(line.text)
+    let last = text[baruch_core.text.character_before(text, text.len())..]
+    s.tell_flow(mut w, .Heard(baruch_core.notes_flow.Heard {
+        line: s.heard.len().to_i64() - 1, voice, time: line.time, characters: line.characters.to_i64(), pieces: spaced(line.text),
+        words: baruch_core.text.word_count(line.text).to_i64(), asks, is_whole: last == b"." || last == b"?" || last == b"!",
+    }))
+    s.lookups_hear(mut w, line, s.spoken_in(line.text), s.is_late(w, line.time))
+    s.pauses_before = .None
+}
+
+/// Who said which lines, by their number.
+pub fn Session.name_notes(mut s: Session, names: Vec<Option<str>>) {
+    for i in 0..s.note_lines.len() {
+        let n = s.note_lines[i].n
+        s.note_lines[i].name = if n < names.len() { names[n].clone() } else { .None }
+        if s.microphone_only { s.note_lines[i].is_me = s.note_lines[i].name is .None }
+    }
+}
+
+/// The user named someone: the notes so far say so too, and those being written now.
+pub fn Session.rename_notes(mut s: Session, mut w: World, r: baruch_core.renaming.Renaming) {
+    s.notes = renamed_notes(r, s.notes)
+    s.memory = [renamed(r, fact) for fact in s.memory]
+    if !s.is_updating { return }
+    s.renamings.push(r.clone())
+    s.tell_flow(mut w, .Renamed(s.renamings.len().to_i64() - 1))
+}
+
+pub fn Session.speaks(mut s: Session, mut w: World, language: baruch_core.prompts.Language) {
+    if language == s.spoken_language { return }
+    s.spoken_language = language
+    s.tell_flow(mut w, .OtherLanguage)
+}
+
+pub fn Session.answers_by_itself(mut s: Session, mut w: World, is_on: bool) {
+    s.is_automatic = is_on
+    s.tell_flow(mut w, .Automatic(is_on))
+}
+
+/// Only what the user asks for. What is on screen stays.
+pub fn Session.quiet(mut s: Session, mut w: World, is_on: bool) {
+    if s.is_quiet == is_on { return }
+    s.is_quiet = is_on
+    s.tell_lookups(mut w, .Quiet { is_on }, .None)
+    s.tell_topics(mut w, .Quiet { is_on }, .None)
+    s.tell_flow(mut w, .Quiet(is_on))
+}
+
+pub fn Session.answer_now(mut s: Session, mut w: World, question: Option<str>) {
+    if s.is_over { return }
+    if question is .Some(q) {
+        s.asked.push(q.clone())
+        s.tell_flow(mut w, .Ask { question: .Some(s.asked.len().to_i64() - 1) })
+    } else {
+        s.tell_flow(mut w, .Ask { question: .None })
+    }
+}
+
+pub fn Session.update_notes(mut s: Session, mut w: World, by_itself: bool) { if !s.is_updating { s.tell_flow(mut w, .Update { by_itself }) } }
+
+/// The questions on screen: the one asked last, what the user could ask, and then earlier ones.
+pub fn Session.questions_on_screen(s: Session) -> Vec<str> {
+    let asked: Vec<str> = []
+    for i in 0..s.answers.len() { if s.answers[s.answers.len() - 1 - i].question is .Some(q) { asked.push(q.clone()) } }
+    let all: Vec<str> = []
+    if asked.len() > 0 { all.push(asked[0].clone()) }
+    for q in s.notes.follow_ups { all.push(q.clone()) }
+    for i in 1..std.num.max(asked.len(), 1) { all.push(asked[i].clone()) }
+    all
+}
+
+// MARK: What the flow says
+
+pub fn Session.tell_flow(mut s: Session, mut w: World, event: baruch_core.notes_flow.Event) {
+    let is_paused = s.is_paused(w, .Main, false)
+    // As the clock in NotesFlow.swift, which begins at 1.
+    let ms = if event == .Start { w.ms + 1 } else { w.ms }
+    let now = baruch_core.notes_flow.Moment { ms, date: w.date, notes_paused: is_paused, answers_paused: is_paused, hints_paused: is_paused }
+    for action in s.flow.step(event, now) { s.do_flow(mut w, action) }
+}
+
+priv fn Session.do_flow(mut s: Session, mut w: World, action: baruch_core.notes_flow.Action) {
+    match action {
+        .AskNotes { request, by_hand, context, new, seconds, .. } => s.ask_notes(mut w, request, by_hand, context, new, seconds),
+        .AskAnswer { request, answer, detected, question, recent } => s.ask_answer(mut w, request, answer, detected, question, recent),
+        .AskHints { request, answer, recent } => s.ask_hints(mut w, request, answer, recent),
+        .AskFinal { request, seconds } => s.ask_final(mut w, request, seconds),
+        .Cancel { request } => {
+            s.cancel(mut w, .Flow { request })
+            s.forget(request)
+        }
+        .Add { answer, question } => {
+            let id = s.id_of(mut w, answer)
+            s.answers.push(Answer { number: answer, id, question: if question is .Some(q) { .Some(s.asked[q.to_u64()].clone()) } else { .None }, text: "", state: .Writing, replied_at: .None })
+        }
+        .Show(shown) => s.show_answer(mut w, shown),
+        .Remove { answer } => { s.answers.retain { a => a.number != answer } }
+        .StepBack { answer } => { for i in 0..s.answers.len() { if s.answers[i].number == answer { s.answers[i].replied_at = .Some(w.date) } } }
+        .SetHints { answer, request } => {
+            let .Some(asking) = s.asking_for(request) else { return }
+            for i in 0..s.answers.len() { if s.answers[i].number == answer { s.answers[i].text = asking.written.clone() } }
+        }
+        .Current { answer } => s.current_answer = if answer is .Some(a) { .Some(s.id_of(mut w, a)) } else { .None },
+        .TakeNotes { request, renamed } => s.take_notes(request, renamed),
+        .NotesFailed { request } => s.notes_error = s.flow_failure(request),
+        .UpdateEnded => s.is_updating = false,
+        .FinalDone { .. } | .NothingSaid => {
+            s.final_ask = .None
+            let notes = std.mem.replace(mut s.summary, .None) ?? FinalNotes { summary: "", decisions: [], items: [], corrections: .None }
+            let title = std.mem.replace(mut s.summary_title, .None)
+            w.final_came(s.key, notes, title)
+        }
+        .FinalFailed { request } => {
+            s.final_ask = .None
+            w.final_failed(s.key, s.flow_failure(request) ?? wrong_format())
+        }
+        .Over => {
+            s.is_over = true
+            s.stop_lookups(mut w)
+        }
+        // Nothing is kept ready on the phone, and nobody is told what was skipped.
+        .GetReady { .. } | .Skipped { .. } => {}
+    }
+}
+
+priv fn Session.id_of(mut s: Session, mut w: World, answer: i64) -> str {
+    for known in s.answer_ids { if known.answer == answer { return known.id.clone() } }
+    let id = w.new_id()
+    s.answer_ids.push(AnswerID { answer, id: id.clone() })
+    id
+}
+
+priv fn Session.asking_for(s: Session, request: i64) -> Option<Asking> {
+    for one in s.asking { if one.request == request { return .Some(one.clone()) } }
+    .None
+}
+
+priv fn Session.flow_failure(s: Session, request: i64) -> Option<Failure> {
+    for one in s.flow_failures { if one.request == request { return .Some(one.failure.clone()) } }
+    .None
+}
+
+priv fn Session.forget(mut s: Session, request: i64) {
+    s.asking.retain { a => a.request != request }
+    s.updates.retain { u => u.request != request }
+    s.flow_failures.retain { f => f.request != request }
+}
+
+priv fn Session.show_answer(mut s: Session, mut w: World, shown: baruch_core.notes_flow.Shown) {
+    let .Some(asking) = s.asking_for(shown.request) else { return }
+    let state: AnswerState = match shown.state { .Writing => .Writing, .Done => .Done, .Failed => .Failed(s.flow_failure(shown.request) ?? wrong_format()) }
+    let entry = Answer { number: shown.answer, id: s.id_of(mut w, shown.answer), question: asking.question.clone(), text: asking.written.clone(), state, replied_at: .None }
+    for i in 0..s.answers.len() {
+        if s.answers[i].number != shown.answer { continue }
+        entry.replied_at = s.answers[i].replied_at
+        s.answers[i] = entry
+        return
+    }
+    s.answers.push(entry)
+}
+
+// MARK: Requests
+
+priv fn Session.setting(s: Session) -> baruch_core.prompts.Setting {
+    let background = baruch_core.replies.with_briefing(baruch_core.replies.Backgrounds { briefing: s.briefing_in_notes(), background: s.background.clone() })
+    baruch_core.prompts.Setting { user_name: s.user_name.clone(), participants: s.participants.clone(), background }
+}
+
+pub fn Session.briefing_in_notes(s: Session) -> str { if s.briefing is .Some(b) { baruch_core.text.text_of(baruch_core.text.trimmed(b)) } else { "" } }
+
+pub fn World.lines(w: World, lines: [NoteLine]) -> Vec<baruch_core.prompts.Line> {
+    [baruch_core.prompts.Line { time: w.zone.time(l.time + EPOCH), speaker: if l.is_me { .Me } else { .Them }, name: l.name.clone(), text: l.text.clone() } for l in lines]
+}
+
+priv fn Session.span(s: Session, w: World, span: baruch_core.notes_flow.Span) -> Vec<baruch_core.prompts.Line> {
+    let count = s.note_lines.len()
+    let from = std.num.min(span.from.to_u64(), count)
+    let to = std.num.min(from + span.count.to_u64(), count)
+    w.lines(s.note_lines.slice(from, to))
+}
+
+priv fn Session.ask_notes(
+    mut s: Session, mut w: World, request: i64, by_hand: bool, context: baruch_core.notes_flow.Span, new: Vec<baruch_core.notes_flow.Span>, seconds: i64,
+) {
+    s.is_updating = true
+    let lines: Vec<baruch_core.prompts.Line> = []
+    for span in new { lines.append_move(s.span(w, span)) }
+    let someone = SOMEONE.clone()
+    let ask = asks.Ask.plain(asks.Plain {
+        job: .Notes, instructions: .NotesInstructions { language: s.notes_language, spoken: s.spoken_language, microphone_only: s.microphone_only, someone },
+        prompt: .Notes { setting: s.setting(), previous: s.notes.clone(), memory: s.memory.clone(), context: s.span(w, context), new: lines, slide: "" },
+        schema: .Some(.NotesSchema), seconds: seconds.to_f64(), is_by_hand: by_hand,
+    })
+    s.updates.push(NotesReply {
+        request, memory_is_full: baruch_core.memory.is_full(s.memory), notes: baruch_core.prompts.Notes { summary: "", decisions: [], follow_ups: [] }, memory: .None,
+    })
+    s.send(mut w, .Flow { request }, ask, .None)
+}
+
+priv fn Session.ask_final(mut s: Session, mut w: World, request: i64, seconds: i64) {
+    if s.final_ask is .None {
+        let someone = SOMEONE.clone()
+        s.final_ask = .Some(asks.Ask.plain(asks.Plain {
+            job: .FinalNotes, instructions: .SummaryInstructions { language: s.notes_language, microphone_only: s.microphone_only, someone },
+            prompt: .Summary { setting: s.setting(), lines: w.lines(s.note_lines), slides: [] }, schema: .Some(.SummarySchema), effort: .High,
+            seconds: seconds.to_f64(), is_by_hand: true,
+        }))
+    }
+    // The second try is the same as the first.
+    if s.final_ask.clone() is .Some(ask) { s.send(mut w, .Flow { request }, ask, .None) }
+}
+
+/// The last minutes, and what goes with them for an answer or hints.
+priv fn Session.talk(mut s: Session, w: World, recent: baruch_core.notes_flow.Span, question: Option<str>) -> baruch_core.prompts.Talk {
+    let found: Vec<baruch_core.prompts.Fact> = []
+    for card in s.shown { for fact in card.facts { found.push(baruch_core.prompts.Fact { text: fact.text.clone(), source: fact.source.clone() }) } }
+    if found.len() > 12 { found = found.slice(found.len() - 12, found.len()) }
+    baruch_core.prompts.Talk {
+        setting: s.setting(), files: s.file_text(question), found, notes: s.notes.clone(), memory: s.memory.clone(), recent: s.span(w, recent), slide: "", question: question.clone(),
+    }
+}
+
+/// What the files say about a question, found here so that the answer needn't wait. Little enough not to slow it down.
+priv fn Session.file_text(s: Session, question: Option<str>) -> Vec<baruch_core.prompts.Fact> {
+    if s.files.len() == 0 { return [] }
+    let talk = if question is .Some(q) { q.clone() } else {
+        let from = if s.note_lines.len() > 4 { s.note_lines.len() - 4 } else { 0u64 }
+        std.text.join([l.text.clone() for l in s.note_lines.slice(from, s.note_lines.len())], " ")
+    }
+    [baruch_core.prompts.Fact { text: e.text.clone(), source: e.source.clone() } for e in excerpts(s.files, talk, 6000, false)]
+}
+
+priv fn Session.ask_answer(
+    mut s: Session, mut w: World, request: i64, answer: i64, detected: bool, question: baruch_core.notes_flow.Question, recent: baruch_core.notes_flow.Span,
+) {
+    let words: Option<str> = match question {
+        .Nothing => .None,
+        .Given(number) => .Some(s.asked[number.to_u64()].clone()),
+        .Heard(numbers) => {
+            let said = std.text.join([s.heard[n.to_u64()].clone() for n in numbers], " ")
+            .Some(s.question_in(mut w, said) ?? said)
+        }
+    }
+    let _ = s.id_of(mut w, answer)
+    s.asking.push(Asking { request, answer, question: words.clone(), written: "", detected, is_hints: false })
+    let someone = SOMEONE.clone()
+    let ask = asks.Ask.plain(asks.Plain {
+        job: .Answer, instructions: .AnswerInstructions { language: s.spoken_in(words ?? ""), microphone_only: s.microphone_only, someone },
+        prompt: .Answer { talk: s.talk(w, recent, words), detected }, seconds: 40.0, is_by_hand: !detected,
+    })
+    s.send(mut w, .Flow { request }, ask, .None)
+}
+
+priv fn Session.ask_hints(mut s: Session, mut w: World, request: i64, answer: i64, recent: baruch_core.notes_flow.Span) {
+    let place: Option<u64> = .None
+    for i in 0..s.answers.len() { if s.answers[i].number == answer { place = .Some(i) } }
+    let .Some(i) = place else { return }
+    let question = s.answers[i].question.clone()
+    let hints = s.answers[i].text.clone()
+    s.asking.push(Asking { request, answer, question: question.clone(), written: "", detected: false, is_hints: true })
+    let someone = SOMEONE.clone()
+    let ask = asks.Ask.plain(asks.Plain {
+        job: .Hints, instructions: .HintsInstructions { language: s.spoken_in(question ?? ""), microphone_only: s.microphone_only, someone },
+        prompt: .Hints { talk: s.talk(w, recent, question), hints }, seconds: 40.0,
+    })
+    s.send(mut w, .Flow { request }, ask, .None)
+}
+
+// MARK: Replies
+
+/// The next piece of an answer.
+pub fn Session.wrote(mut s: Session, mut w: World, request: i64, text: str) {
+    for i in 0..s.asking.len() {
+        if s.asking[i].request != request || s.asking[i].is_hints { continue }
+        s.asking[i].written.push(text)
+        // Only a detected one can turn out to be no question.
+        return s.tell_flow(mut w, .Wrote { request, text: if s.asking[i].detected { text.clone() } else { "" } })
+    }
+}
+
+pub fn Session.flow_came(mut s: Session, mut w: World, request: i64, what: Came) {
+    match what {
+        .Replied(reply) => if s.take_reply(mut w, request, reply) is .Some(failure) { s.flow_failed(mut w, request, failure) },
+        .Failed(failure) => s.flow_failed(mut w, request, failure),
+    }
+    s.forget(request)
+}
+
+priv fn Session.flow_failed(mut s: Session, mut w: World, request: i64, failure: Failure) {
+    s.flow_failures.push(FlowFailure { request, failure: failure.clone() })
+    let problem: baruch_core.notes_flow.Problem = if failure == .Paused { .Paused } else if failure.may_pass() { .MayPass } else { .Lasting }
+    s.tell_flow(mut w, .Failed { request, problem })
+}
+
+priv fn Session.take_reply(mut s: Session, mut w: World, request: i64, reply: Reply) -> Option<Failure> {
+    for i in 0..s.updates.len() {
+        if s.updates[i].request != request { continue }
+        let .Some((notes, memory)) = notes_in(reply.json) else { return .Some(wrong_format()) }
+        s.updates[i].notes = notes
+        s.updates[i].memory = memory.clone()
+        let has_memory: Option<bool> = if memory is .Some(facts) {
+            let after = baruch_core.memory.updated(baruch_core.memory.Update { facts: s.memory.clone(), new: facts.clone(), is_whole: s.updates[i].memory_is_full })
+            .Some(after.len() > 0)
+        } else { .None }
+        s.tell_flow(mut w, .NotesCame { request, memory: has_memory })
+        return .None
+    }
+    for i in 0..s.asking.len() {
+        if s.asking[i].request != request { continue }
+        let text = baruch_core.text.text_of(baruch_core.text.trimmed(reply.text))
+        s.asking[i].written = text.clone()
+        s.tell_flow(mut w, .Replied { request, text })
+        return .None
+    }
+    let .Some((notes, title)) = summary_in(reply.json) else { return .Some(wrong_format()) }
+    s.summary = .Some(s.put_right(notes))
+    s.summary_title = if title is .Some(t) { cleaned(t) } else { .None }
+    s.tell_flow(mut w, .FinalCame { request })
+    .None
+}
+
+priv fn notes_in(json: [u8]) -> Option<(baruch_core.prompts.Notes, Option<Vec<str>>)> {
+    try {
+        let j = Json.of(json)?
+        let notes = j.notes(0)?
+        let memory: Option<Vec<str>> = try { j.maybe_texts(0, "memory")? } catch { _ => .None }
+        if memory is .None {
+            let one: Option<str> = try { j.maybe_text(0, "memory")? } catch { _ => .None }
+            if one is .Some(fact) { memory = .Some([fact.clone()]) }
+        }
+        Option.Some((notes, memory))
+    } catch { _ => .None }
+}
+
+priv fn summary_in(json: [u8]) -> Option<(FinalNotes, Option<str>)> {
+    try {
+        let j = Json.of(json)?
+        Option.Some((j.final_notes(0)?, j.maybe_text(0, "title")?))
+    } catch { _ => .None }
+}
+
+priv fn Session.take_notes(mut s: Session, request: i64, given: Vec<i64>) {
+    for update in s.updates {
+        if update.request != request { continue }
+        let notes = baruch_core.prompts.Notes { summary: update.notes.summary.clone(), decisions: all_cleaned(update.notes.decisions), follow_ups: all_cleaned(update.notes.follow_ups) }
+        if notes.follow_ups.len() > 3 { notes.follow_ups = notes.follow_ups.slice(0, 3) }
+        let facts = update.memory.clone()
+        for place in given {
+            let r = s.renamings[place.to_u64()].clone()
+            notes = renamed_notes(r, notes)
+            if facts is .Some(all) { facts = .Some([renamed(r, fact) for fact in all]) }
+        }
+        s.notes = notes
+        if facts is .Some(new) { s.memory = baruch_core.memory.updated(baruch_core.memory.Update { facts: s.memory.clone(), new: new.clone(), is_whole: update.memory_is_full }) }
+        s.notes_error = .None
+        return
+    }
+}
+
+/// Of the corrections only what is really in the transcript, and never a whole sentence: this repairs words, it doesn't rewrite.
+priv fn Session.put_right(s: Session, notes: FinalNotes) -> FinalNotes {
+    let items: Vec<baruch_core.calls.Item> = []
+    for item in notes.items {
+        let .Some(task) = cleaned(item.task) else { continue }
+        items.push(baruch_core.calls.Item { task, owner: cleaned(item.owner ?? ""), due: cleaned(item.due ?? "") })
+    }
+    let corrections: Option<Vec<baruch_core.calls.Fix>> = .None
+    if notes.corrections is .Some(fixes) {
+        corrections = .Some([f.clone() for f in fixes if f.meant.len() > 0 && !baruch_core.text.same(f.heard, f.meant) && spaced(f.heard) <= 4 && s.was_said(f.heard)])
+    }
+    FinalNotes { summary: notes.summary.clone(), decisions: all_cleaned(notes.decisions), items, corrections }
+}
+
+priv fn Session.was_said(s: Session, words: str) -> bool {
+    for line in s.note_lines { if baruch_core.replies.is_heard(words, line.text) { return true } }
+    false
+}

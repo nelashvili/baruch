@@ -1,6 +1,7 @@
 # The phone next to the Mac
 
-What Baruch does on the Mac, and how far the phone is. "Tested" means tried on a Pixel 10 Pro XL with Android 17 on 26 December 2026. Most of it was tried
+What Baruch does on the Mac, and how far the phone is. "Same code" is the rules in `core/blood`; around them the Mac has Swift and the phone
+has Blood (`core/phone.md`). The tests below were with the phone's Swift, before that. "Tested" means tried on a Pixel 10 Pro XL with Android 17 on 26 December 2026. Most of it was tried
 with a stand-in app that plays made-up speech as the other side of an internet call, with the phone's own microphone silenced.
 
 ## The same
@@ -32,6 +33,7 @@ with a stand-in app that plays made-up speech as the other side of an internet c
 - **Setup.** Developer options and wireless debugging, once. After a restart the phone needs Wi-Fi once before Baruch can hear calls.
 - **The sound of a call is on the phone's disk** during the call and for 10 minutes to 72 hours after it, as chosen in Settings. Until then it can be played, shared, saved, or kept for good. The Mac never writes it.
 - **Deleting a call is for good.** The phone has no Trash.
+- **Shared text** has English dates unless the notes are in Hebrew. A Mac can also write notes in other languages, with their dates.
 
 ## Missing
 
@@ -44,4 +46,5 @@ with a stand-in app that plays made-up speech as the other side of an internet c
 - WhatsApp, Zoom and Google Meet calls with this version of the app.
 - Bluetooth headsets, and how much battery an hour takes.
 - Whether the connection to the phone survives developer options being turned off.
+- Calls in Blood on a phone. So far they were only compared with what the Swift did, on a Mac.
 - Any phone other than this one.

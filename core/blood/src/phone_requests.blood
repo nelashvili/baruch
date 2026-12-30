@@ -1,0 +1,189 @@
+namespace baruch_core.phone
+
+// Requests on their way: what PhoneAssistant.swift, PausingAssistant.swift and the counting around them did. The host sends each one and says
+// what came of it.
+
+pub struct Transcripts {
+    pub folder: str
+    pub files: Vec<Transcript>
+}
+
+pub struct Transcript {
+    pub path: str
+    pub text: str
+}
+
+pub enum Came { Replied(Reply), Failed(Failure) }
+
+pub fn World.later(mut w: World, session: u64, what: Later) { w.queue.push(Waiting { session, what }) }
+
+/// What comes of it goes to `Session.came`, unless it is cancelled before.
+pub fn Session.send(mut s: Session, mut w: World, purpose: Purpose, ask: asks.Ask, transcripts: Option<Transcripts>) {
+    if w.is_careful { return w.later(s.key, .Held { purpose }) }
+    let key = ask.key()
+    let begun = baruch_core.pauses.begin(baruch_core.pauses.Begin { pauses: s.pauses.clone(), key: key.clone(), job: ask.job(), is_by_hand: ask.is_by_hand(), now: w.date })
+    s.pauses = begun.pauses.clone()
+    let .Some(tries) = begun.tries else { return w.later(s.key, .Held { purpose }) }
+    s.requests += 1
+    if ask.job() == .Topic { s.topic_requests += 1 }
+    w.last_request += 1
+    let folder: Option<str> = .None
+    if transcripts is .Some(all) {
+        folder = .Some(all.folder.clone())
+        for file in all.files { w.out.push(.WriteTranscript { path: file.path.clone(), text: file.text.clone() }) }
+    }
+    w.open.push(Open {
+        id: w.last_request, session: s.key, purpose, key, job: ask.job(), tries: tries.clone(), began: w.date, seconds: ask.seconds(),
+        by: w.ms + (ask.seconds() * 1000.0).to_i64(), wants_json: ask.has_schema(), folder,
+    })
+    w.out.push(.Tell { kind: "ask", id: w.last_request, body: baruch_core.text.bytes(ask.json()).to_vec() })
+}
+
+/// Its reply isn't waited for any more.
+pub fn Session.cancel(mut s: Session, mut w: World, purpose: Purpose) {
+    let mine = s.key
+    let all: Vec<Waiting> = []
+    for one in w.queue {
+        let is_it = one.session == mine && (one.what == .Held { purpose } || one.what == .Late { purpose } || one.what == .Listed { purpose })
+        if !is_it { all.push(one.clone()) }
+    }
+    w.queue = all
+    for i in 0..w.open.len() {
+        if w.open[i].session != mine || w.open[i].purpose != purpose { continue }
+        let one = w.take(i)
+        w.call_off(one)
+        s.ended(w, one, .Unknown)
+        return
+    }
+}
+
+pub fn Session.is_asking(s: Session, w: World, purpose: Purpose) -> bool {
+    for one in w.open { if one.session == s.key && one.purpose == purpose { return true } }
+    for one in w.queue { if one.session == s.key && (one.what == .Held { purpose } || one.what == .Late { purpose }) { return true } }
+    false
+}
+
+/// Out of the list of those the host is answering.
+pub fn World.take(mut w: World, place: u64) -> Open {
+    let one = w.open[place].clone()
+    let left: Vec<Open> = []
+    for i in 0..w.open.len() { if i != place { left.push(w.open[i].clone()) } }
+    w.open = left
+    if one.folder is .Some(folder) { w.out.push(.RemoveTranscripts { folder: folder.clone() }) }
+    one
+}
+
+/// The host stops the one it is answering.
+pub fn World.call_off(mut w: World, one: Open) { w.out.push(.Tell { kind: "cancel", id: one.id, body: b"{}".to_vec() }) }
+
+/// What that says about the AI.
+pub fn Session.ended(mut s: Session, w: World, one: Open, outcome: baruch_core.pauses.Outcome) {
+    s.pauses = baruch_core.pauses.end(baruch_core.pauses.End {
+        pauses: s.pauses.clone(), key: one.key.clone(), job: one.job, began: one.began, tries: one.tries.clone(), outcome: outcome.clone(), now: w.date,
+    })
+}
+
+pub fn Session.failed(mut s: Session, mut w: World, one: Open, failure: Failure) {
+    let ending: baruch_core.pauses.Ending = match failure {
+        .TimedOut => .TimedOut { within: one.seconds },
+        .Cancelled | .Paused => .LeftOff,
+        _ => if failure == wrong_format() { .WrongFormat } else { .Failed },
+    }
+    let outcome: baruch_core.pauses.Outcome = match ending.says() {
+        .Works => .Worked,
+        .Nothing => .Unknown,
+        .Fails => match failure.in_pauses() {
+            .Some(problem) => {
+                s.pause_failures.push(failure.clone())
+                .Failed(baruch_core.pauses.Failure { id: s.pause_failures.len() - 1, problem })
+            }
+            .None => .Unknown,
+        },
+    }
+    s.ended(w, one, outcome)
+    s.came(mut w, one.purpose, .Failed(failure.clone()))
+}
+
+/// A piece of a reply, or all of it, as SharedCall gives it.
+pub fn Session.replied(mut s: Session, mut w: World, place: u64, text: str, error: Option<str>, is_end: bool, tokens: i64, usd: f64) {
+    if error is .Some(e) {
+        let one = w.take(place)
+        return s.failed(mut w, one, failure_in(e))
+    }
+    if !is_end {
+        if !w.open[place].wants_json && w.open[place].purpose is .Flow { request } { s.wrote(mut w, request, text) }
+        return
+    }
+    let one = w.take(place)
+    let json: Vec<u8> = []
+    if one.wants_json {
+        let .Some((from, to)) = baruch_core.json.object_in(text) else { return s.failed(mut w, one, wrong_format()) }
+        json = baruch_core.text.bytes(text)[from..to].to_vec()
+    }
+    s.tokens += tokens
+    s.ended(w, one, .Worked)
+    // The price on screen is that of the notes, the answers and what was looked up.
+    match one.purpose { .Flow { .. } | .Lookup { .. } | .Topic { .. } => s.usd += usd, .Names | .Briefing | .Translation { .. } => {} }
+    s.came(mut w, one.purpose, .Replied(Reply { text: text.clone(), json }))
+}
+
+priv fn Session.came(mut s: Session, mut w: World, purpose: Purpose, what: Came) {
+    match purpose {
+        .Flow { request } => s.flow_came(mut w, request, what),
+        .Lookup { request } => s.lookup_came(mut w, request, what),
+        .Topic { request } => s.topic_came(mut w, request, what),
+        .Names => s.names_came(mut w, what),
+        .Briefing => s.briefing_came(mut w, what),
+        .Translation { request } => s.translation_came(mut w, request, what),
+    }
+}
+
+/// Something that had to wait until all that went on was done.
+pub fn Session.go_on(mut s: Session, mut w: World, what: Later) {
+    match what {
+        .Held { purpose } => s.came(mut w, purpose, .Failed(.Paused)),
+        .Late { purpose } => s.came(mut w, purpose, .Failed(.TimedOut)),
+        .Listed { purpose } => s.listed(mut w, purpose),
+        .Turn => s.tell_translations(mut w, .Turn),
+        .AskedAbout { request, .. } => s.tell_translations(mut w, .Answered { request, availability: s.availability(w) }),
+        .NotTranslated { request } => s.tell_translations(mut w, .Translated { request, has_text: false }),
+        .Named => s.named(mut w),
+    }
+}
+
+/// The tools are known from the start, so there is nothing to wait for.
+priv fn Session.listed(mut s: Session, mut w: World, purpose: Purpose) {
+    match purpose {
+        .Lookup { request } => s.tell_lookups(mut w, .Listed { request }, .None),
+        .Topic { request } => s.tell_topics(mut w, .Listed { request }, .None),
+        .Briefing => s.ask_briefing(mut w),
+        _ => {}
+    }
+}
+
+// MARK: Pauses
+
+/// Whether a request that nobody asked for wouldn't be sent now.
+pub fn Session.is_paused(s: Session, w: World, model: asks.Model, uses_tools: bool) -> bool {
+    let key = baruch_core.pauses.Key { model: model.name(), uses_tools }
+    if s.pauses_before is .Some(before) { before.is_paused(key, w.date) } else { s.pauses.is_paused(key, w.date) }
+}
+
+pub struct Pause {
+    pub failure: Failure
+    pub job: baruch_core.pauses.Job
+    /// Answers and notes go on.
+    pub is_only_lookups: bool
+}
+
+/// Why the AI is left alone, if it is.
+pub fn Session.pause(s: Session) -> Option<Pause> {
+    let .Some(shown) = s.pauses.shown() else { return .None }
+    let outage = s.pauses.outages[shown.place]
+    .Some(Pause { failure: s.pause_failures[outage.error.id].clone(), job: outage.job, is_only_lookups: shown.is_only_lookups })
+}
+
+/// The user changed something that may help, such as the key.
+pub fn Session.start_over(mut s: Session) {
+    s.pauses = baruch_core.pauses.Pauses { outages: [], failures: [], last_worked: [], main: baruch_core.pauses.Key { model: "main", uses_tools: false } }
+}

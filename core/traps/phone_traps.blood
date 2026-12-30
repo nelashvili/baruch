@@ -1,0 +1,13 @@
+namespace baruch_core.phone
+
+// Real traps in the middle of a step, for the tests of the phone. Not in the core that ships: Android/core/host.sh makes a copy that calls this
+// where a reply is taken, an answer grows, a call is saved and the screen is told.
+
+/// TRAP1 in the text stops it the first time an event is tried, TRAP2 also the second time, TRAP3 also when only what mustn't be lost is done, and TRAP4 always.
+pub fn World.trap_if(w: World, text: str) {
+    let limit = if baruch_core.text.contains(text, "TRAP4") { 4u64 } else if baruch_core.text.contains(text, "TRAP3") { 3u64 } else if baruch_core.text.contains(text, "TRAP2") { 2u64 } else if baruch_core.text.contains(text, "TRAP1") { 1u64 } else { 0u64 }
+    if w.level < limit {
+        let nothing: Vec<u8> = []
+        let _ = nothing[w.level + 1]
+    }
+}

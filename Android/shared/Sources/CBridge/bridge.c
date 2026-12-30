@@ -51,7 +51,7 @@ void bridge_send(const char *kind, int id, const char *body) {
 }
 
 /// Once, on the main thread.
-JNIEXPORT void JNICALL Java_com_elashvili_baruch_SharedCall_attach(JNIEnv *env, jobject self) {
+JNIEXPORT void JNICALL Java_com_elashvili_baruch_CallCore_attach(JNIEnv *env, jobject self) {
     (*env)->GetJavaVM(env, &vm);
     ALooper_addFd(ALooper_forThread(), _dispatch_get_main_queue_handle_4CF(), ALOOPER_POLL_CALLBACK, ALOOPER_EVENT_INPUT, drain, NULL);
     listener = (*env)->NewGlobalRef(env, self);
@@ -59,14 +59,14 @@ JNIEXPORT void JNICALL Java_com_elashvili_baruch_SharedCall_attach(JNIEnv *env, 
 }
 
 /// On the main thread.
-JNIEXPORT void JNICALL Java_com_elashvili_baruch_SharedCall_perform(JNIEnv *env, jobject self, jbyteArray command) {
+JNIEXPORT void JNICALL Java_com_elashvili_baruch_CallCore_send(JNIEnv *env, jobject self, jbyteArray command) {
     (void)self;
     char *json = text(env, command);
     baruch_perform(json);
     free(json);
 }
 
-JNIEXPORT void JNICALL Java_com_elashvili_baruch_SharedCall_reply(JNIEnv *env, jobject self, jint id, jbyteArray reply) {
+JNIEXPORT void JNICALL Java_com_elashvili_baruch_CallCore_answer(JNIEnv *env, jobject self, jint id, jbyteArray reply) {
     (void)self;
     char *json = text(env, reply);
     baruch_reply(id, json);

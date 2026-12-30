@@ -1,0 +1,414 @@
+namespace baruch_core.phone
+
+// Saved calls on the phone: SavedCall.swift, which says what the fields are. Files of every version of Baruch are read as Swift reads them: one
+// without a field that was always there, or with a language this version doesn't know, can't be read and is then never touched. Fields
+// it doesn't know are skipped, and so are gone once the call is written again. That was so before too, and it is why a new field is
+// always one that can be missing.
+
+pub struct SavedLine {
+    pub id: str
+    pub is_me: bool
+    /// In seconds since 2001, as all times here.
+    pub time: f64
+    pub text: str
+    pub name: Option<str>
+    pub translation: Option<str>
+}
+
+pub struct FinalNotes {
+    pub summary: str
+    pub decisions: Vec<str>
+    pub items: Vec<baruch_core.calls.Item>
+    pub corrections: Option<Vec<baruch_core.calls.Fix>>
+}
+
+pub struct SavedLookup {
+    pub id: str
+    pub time: f64
+    pub query: str
+    pub is_web: bool
+    pub facts: Vec<baruch_core.prompts.Fact>
+    pub is_file: Option<bool>
+    pub is_about_call: Option<bool>
+}
+
+pub struct SavedCall {
+    pub id: str
+    pub title: str
+    pub app_name: str
+    pub began: f64
+    pub duration: f64
+    pub is_hebrew: bool
+    pub language: Option<baruch_core.prompts.Language>
+    pub user_name: str
+    pub participants: Vec<str>
+    pub background: str
+    pub transcript: Vec<SavedLine>
+    pub notes: baruch_core.prompts.Notes
+    pub final_notes: Option<FinalNotes>
+    pub microphone_only: Option<bool>
+    pub lookups: Option<Vec<SavedLookup>>
+    pub files: Option<Vec<str>>
+}
+
+// MARK: Languages
+
+priv const LANGUAGES: [str; 12] = ["english", "hebrew", "german", "french", "spanish", "russian", "portuguese", "japanese", "korean", "chinese", "simplifiedChinese", "italian"]
+
+pub fn code(l: baruch_core.prompts.Language) -> str { LANGUAGES[number(l)].clone() }
+
+/// In the order of `Language`.
+pub fn number(l: baruch_core.prompts.Language) -> u64 {
+    match l {
+        .English => 0, .Hebrew => 1, .German => 2, .French => 3, .Spanish => 4, .Russian => 5, .Portuguese => 6, .Japanese => 7, .Korean => 8, .Chinese => 9,
+        .SimplifiedChinese => 10, .Italian => 11,
+    }
+}
+
+pub fn numbered(n: u64) -> baruch_core.prompts.Language {
+    match n {
+        1 => .Hebrew, 2 => .German, 3 => .French, 4 => .Spanish, 5 => .Russian, 6 => .Portuguese, 7 => .Japanese, 8 => .Korean, 9 => .Chinese,
+        10 => .SimplifiedChinese, 11 => .Italian, _ => .English,
+    }
+}
+
+pub fn language_called(code: str) -> Option<baruch_core.prompts.Language> {
+    for i in 0..LANGUAGES.len() { if LANGUAGES[i] == code { return .Some(numbered(i)) } }
+    .None
+}
+
+pub fn Json.maybe_language(j: Json, at: u64, name: str) -> Option<baruch_core.prompts.Language> fails { Unreadable } {
+    let .Some(code) = j.maybe_text(at, name)? else { return .None }
+    let language = language_called(code)
+    if language is .None { fail Unreadable { field: name.clone() } }
+    language
+}
+
+// MARK: Reading
+
+pub fn SavedCall.read(file: [u8]) -> SavedCall fails { Unreadable } {
+    let j = Json.of(file)?
+    let transcript: Vec<SavedLine> = []
+    for line in j.list(0, "transcript")? {
+        transcript.push(SavedLine {
+            id: j.id(line, "id")?, is_me: j.flag(line, "isMe")?, time: j.number(line, "time")?, text: j.text(line, "text")?, name: j.maybe_text(line, "name")?,
+            translation: j.maybe_text(line, "translation")?,
+        })
+    }
+    let notes = j.place(0, "notes")?
+    let final_notes: Option<FinalNotes> = if j.find(0, "final") is .Some(place) { .Some(j.final_notes(place)?) } else { .None }
+    let lookups: Option<Vec<SavedLookup>> = .None
+    if j.maybe_list(0, "lookups")? is .Some(places) {
+        let all: Vec<SavedLookup> = []
+        for place in places { all.push(j.saved_lookup(place)?) }
+        lookups = .Some(move all)
+    }
+    SavedCall {
+        id: j.id(0, "id")?, title: j.text(0, "title")?, app_name: j.text(0, "appName")?, began: j.number(0, "began")?, duration: j.number(0, "duration")?,
+        is_hebrew: j.flag(0, "isHebrew")?, language: j.maybe_language(0, "language")?, user_name: j.text(0, "userName")?, participants: j.texts(0, "participants")?,
+        background: j.text(0, "background")?, transcript, notes: j.notes(notes)?, final_notes, microphone_only: j.maybe_flag(0, "microphoneOnly")?, lookups,
+        files: j.maybe_texts(0, "files")?,
+    }
+}
+
+pub fn Json.notes(j: Json, at: u64) -> baruch_core.prompts.Notes fails { Unreadable } {
+    baruch_core.prompts.Notes { summary: j.text(at, "summary")?, decisions: j.texts(at, "decisions")?, follow_ups: j.texts(at, "followUps")? }
+}
+
+/// Also the reply that they are made of.
+pub fn Json.final_notes(j: Json, at: u64) -> FinalNotes fails { Unreadable } {
+    let items: Vec<baruch_core.calls.Item> = []
+    for place in j.list(at, "actionItems")? { items.push(baruch_core.calls.Item { task: j.text(place, "task")?, owner: j.maybe_text(place, "owner")?, due: j.maybe_text(place, "due")? }) }
+    let corrections: Option<Vec<baruch_core.calls.Fix>> = .None
+    if j.maybe_list(at, "corrections")? is .Some(places) {
+        let fixes: Vec<baruch_core.calls.Fix> = []
+        for place in places { fixes.push(baruch_core.calls.Fix { heard: j.text(place, "heard")?, meant: j.text(place, "meant")? }) }
+        corrections = .Some(move fixes)
+    }
+    FinalNotes { summary: j.text(at, "summary")?, decisions: j.texts(at, "decisions")?, items, corrections }
+}
+
+priv fn Json.saved_lookup(j: Json, at: u64) -> SavedLookup fails { Unreadable } {
+    let facts: Vec<baruch_core.prompts.Fact> = []
+    for place in j.list(at, "facts")? { facts.push(baruch_core.prompts.Fact { text: j.text(place, "text")?, source: j.text(place, "source")? }) }
+    SavedLookup {
+        id: j.id(at, "id")?, time: j.number(at, "time")?, query: j.text(at, "query")?, is_web: j.flag(at, "isWeb")?, facts, is_file: j.maybe_flag(at, "isFile")?,
+        is_about_call: j.maybe_flag(at, "isAboutCall")?,
+    }
+}
+
+// MARK: Writing
+
+pub fn SavedCall.written(c: SavedCall) -> Vec<u8> {
+    let w = Writer.new()
+    c.write(mut w)
+    w.bytes()
+}
+
+pub fn SavedCall.write(c: SavedCall, mut w: Writer) {
+    w.open()
+    w.put_text("id", c.id)
+    w.put_text("title", c.title)
+    w.put_text("appName", c.app_name)
+    w.put_number("began", c.began)
+    w.put_number("duration", c.duration)
+    w.put_flag("isHebrew", c.is_hebrew)
+    if c.language is .Some(l) { w.put_text("language", code(l)) }
+    w.put_text("userName", c.user_name)
+    w.put_texts("participants", c.participants)
+    w.put_text("background", c.background)
+    w.name("transcript")
+    w.open_list()
+    for line in c.transcript { line.write(mut w) }
+    w.close_list()
+    w.name("notes")
+    w.notes(c.notes)
+    if c.final_notes is .Some(notes) {
+        w.name("final")
+        w.open()
+        w.put_text("summary", notes.summary)
+        w.put_texts("decisions", notes.decisions)
+        w.name("actionItems")
+        w.open_list()
+        for item in notes.items {
+            w.open()
+            w.put_text("task", item.task)
+            w.put_some("owner", item.owner)
+            w.put_some("due", item.due)
+            w.close()
+        }
+        w.close_list()
+        if notes.corrections is .Some(fixes) {
+            w.name("corrections")
+            w.open_list()
+            for fix in fixes {
+                w.open()
+                w.put_text("heard", fix.heard)
+                w.put_text("meant", fix.meant)
+                w.close()
+            }
+            w.close_list()
+        }
+        w.close()
+    }
+    w.put_some_flag("microphoneOnly", c.microphone_only)
+    if c.lookups is .Some(lookups) {
+        w.name("lookups")
+        w.open_list()
+        for lookup in lookups {
+            w.open()
+            w.put_text("id", lookup.id)
+            w.put_number("time", lookup.time)
+            w.put_text("query", lookup.query)
+            w.put_flag("isWeb", lookup.is_web)
+            w.facts(lookup.facts)
+            w.put_some_flag("isFile", lookup.is_file)
+            w.put_some_flag("isAboutCall", lookup.is_about_call)
+            w.close()
+        }
+        w.close_list()
+    }
+    if c.files is .Some(files) { w.put_texts("files", files) }
+    w.close()
+}
+
+pub fn SavedLine.write(l: SavedLine, mut w: Writer) {
+    w.open()
+    w.put_text("id", l.id)
+    w.put_flag("isMe", l.is_me)
+    w.put_number("time", l.time)
+    w.put_text("text", l.text)
+    w.put_some("name", l.name)
+    w.put_some("translation", l.translation)
+    w.close()
+}
+
+pub fn Writer.notes(mut w: Writer, n: baruch_core.prompts.Notes) {
+    w.open()
+    w.put_text("summary", n.summary)
+    w.put_texts("decisions", n.decisions)
+    w.put_texts("followUps", n.follow_ups)
+    w.close()
+}
+
+pub fn Writer.facts(mut w: Writer, facts: Vec<baruch_core.prompts.Fact>) {
+    w.name("facts")
+    w.open_list()
+    for fact in facts {
+        w.open()
+        w.put_text("text", fact.text)
+        w.put_text("source", fact.source)
+        w.close()
+    }
+    w.close_list()
+}
+
+// MARK: What it says
+
+/// What the notes are in, which older files don't say.
+pub fn SavedCall.notes_language(c: SavedCall) -> baruch_core.prompts.Language { c.language ?? (if c.is_hebrew { .Hebrew } else { .English }) }
+
+/// What a call is called until its notes name it.
+pub fn SavedCall.first_title(c: SavedCall) -> str { title_of(c.app_name, c.participants, c.microphone_only ?? false) }
+
+pub fn title_of(app: str, participants: Vec<str>, microphone_only: bool) -> str {
+    let people = listed_people(participants)
+    if microphone_only { return if people.len() == 0 { "Conversation" } else { "Conversation with $people" } }
+    if participants.len() == 0 { "$app call" } else { "Call with $people" }
+}
+
+priv fn SavedCall.summary(c: SavedCall) -> str { if c.final_notes is .Some(n) { n.summary.clone() } else { c.notes.summary.clone() } }
+priv fn SavedCall.decisions(c: SavedCall) -> Vec<str> { if c.final_notes is .Some(n) { n.decisions.clone() } else { c.notes.decisions.clone() } }
+
+priv fn SavedCall.plain_transcript(c: SavedCall) -> baruch_core.calls.Transcript {
+    let fixes: Vec<baruch_core.calls.Fix> = []
+    if c.final_notes is .Some(n) && n.corrections is .Some(all) { fixes = all.clone() }
+    baruch_core.calls.Transcript {
+        lines: [baruch_core.calls.Line { is_me: l.is_me, name: l.name.clone(), time: l.time, text: l.text.clone(), translation: l.translation.clone() } for l in c.transcript], fixes,
+    }
+}
+
+/// The transcript as it is shown.
+pub fn SavedCall.readable(c: SavedCall) -> Vec<SavedLine> {
+    [SavedLine { text: j.text.clone(), translation: j.translation.clone(), ..c.transcript[j.first].clone() } for j in baruch_core.calls.readable(c.plain_transcript())]
+}
+
+/// None if the call doesn't have it. Otherwise the text it was found in, or "" when that is the title.
+pub fn SavedCall.found(c: SavedCall, query: str) -> Option<str> {
+    let before: Vec<str> = [c.app_name.clone(), std.text.join(c.participants, ", "), c.summary()]
+    for decision in c.decisions() { before.push(decision.clone()) }
+    if c.final_notes is .Some(n) {
+        for item in n.items {
+            let parts: Vec<str> = [item.task.clone()]
+            if item.owner is .Some(owner) { parts.push(owner.clone()) }
+            if item.due is .Some(due) { parts.push(due.clone()) }
+            before.push(std.text.join(parts, " · "))
+        }
+    }
+    let after: Vec<str> = []
+    if c.lookups is .Some(lookups) {
+        for lookup in lookups {
+            after.push(lookup.query.clone())
+            for fact in lookup.facts { after.push(fact.text.clone()) }
+        }
+    }
+    if c.files is .Some(files) { for file in files { after.push(file.clone()) } }
+    after.push(c.background.clone())
+    baruch_core.calls.found(baruch_core.calls.Search { query: query.clone(), title: c.title.clone(), before, transcript: c.plain_transcript(), after })
+}
+
+// MARK: Sharing
+
+priv fn SavedCall.shareable(c: SavedCall) -> baruch_core.calls.Call {
+    let lookups: Vec<baruch_core.calls.Lookup> = []
+    if c.lookups is .Some(all) { for l in all { lookups.push(baruch_core.calls.Lookup { query: l.query.clone(), facts: l.facts.clone() }) } }
+    let items: Option<Vec<baruch_core.calls.Item>> = if c.final_notes is .Some(n) { .Some(n.items.clone()) } else { .None }
+    baruch_core.calls.Call {
+        language: c.notes_language(), is_right_to_left: c.is_hebrew, title: c.title.clone(), app_name: c.app_name.clone(), user_name: c.user_name.clone(),
+        participants: c.participants.clone(), summary: c.summary(), decisions: c.decisions(), items, files: c.files.clone() ?? [], lookups,
+    }
+}
+
+pub fn SavedCall.markdown(c: SavedCall, zone: Zone) -> str {
+    let language = c.notes_language()
+    baruch_core.calls.markdown(baruch_core.calls.Document {
+        call: c.shareable(), began: zone.long_day_and_time(c.began + EPOCH, language), length: length(c.duration, language),
+        lines: [baruch_core.calls.Said { is_me: l.is_me, name: l.name.clone(), time: zone.time_of_day(l.time + EPOCH, language), text: l.text.clone() } for l in c.readable()],
+    })
+}
+
+/// The notes without the transcript, as text and as HTML.
+pub fn SavedCall.shared(c: SavedCall, zone: Zone) -> (str, str) {
+    let shared = baruch_core.calls.Shared { call: c.shareable(), date: zone.long_day(c.began + EPOCH, c.notes_language()) }
+    (baruch_core.calls.plain_text(shared), baruch_core.calls.html(shared))
+}
+
+pub fn SavedCall.file_name(c: SavedCall, zone: Zone) -> str {
+    baruch_core.calls.file_name(baruch_core.calls.Named { title: c.title.clone(), date: zone.day(c.began + EPOCH) })
+}
+
+// MARK: For a call that continues it
+
+/// The notes as the side agent gets them, and the transcript that goes in a file. None without notes, which also leaves out a call that was
+/// over before anything was said.
+pub fn SavedCall.earlier(c: SavedCall, zone: Zone) -> Option<(baruch_core.calls.Earlier, str)> {
+    let summary = c.summary()
+    if summary.len() == 0 { return .None }
+    let people = c.participants.clone()
+    for line in c.transcript { if line.name is .Some(name) && !baruch_core.text.any_same(people, name) { people.push(name.clone()) } }
+    let open: Vec<str> = []
+    if c.final_notes is .Some(n) {
+        for item in n.items {
+            let owner = if item.owner is .Some(owner) { "$owner: " } else { "" }
+            let due = if item.due is .Some(due) { " ($due)" } else { "" }
+            open.push("$owner${item.task}$due")
+        }
+    } else {
+        open = c.notes.follow_ups.clone()
+    }
+    let said: Vec<str> = []
+    for line in c.readable() { said.push("${if line.is_me { "Me" } else { line.name.clone() ?? THEM.clone() }}: ${line.text}") }
+    let earlier = baruch_core.calls.Earlier { time: zone.local(c.began + EPOCH), title: c.title.clone(), people, summary, decisions: c.decisions(), open_items: open, path: .None }
+    .Some((earlier, std.text.join(said, "\n")))
+}
+
+// MARK: New names
+
+/// What a line without a name is shown as.
+pub const THEM: str = "Them"
+/// A voice that may be anyone's.
+pub const SOMEONE: str = "Someone"
+
+/// `text` is filled in for each text.
+pub fn renamings(was: str, name: str, names: Vec<str>) -> Vec<baruch_core.renaming.Renaming> {
+    // These are also just words.
+    if baruch_core.text.same(was, THEM) || baruch_core.text.same(was, SOMEONE) { return [] }
+    let others: Vec<str> = []
+    for other in names { if !baruch_core.text.same(other, was) && !baruch_core.text.any_same(others, other) { others.push(other.clone()) } }
+    let parts = baruch_core.calls.names_in_text(baruch_core.calls.Renamed { was: was.clone(), others: others.clone() })
+    [baruch_core.renaming.Renaming { was: part.clone(), name: name.clone(), others: others.clone(), text: "" } for part in parts]
+}
+
+pub fn renamed(r: baruch_core.renaming.Renaming, text: str) -> str { baruch_core.renaming.applied(baruch_core.renaming.Renaming { text: text.clone(), ..r.clone() }) }
+
+pub fn renamed_notes(r: baruch_core.renaming.Renaming, n: baruch_core.prompts.Notes) -> baruch_core.prompts.Notes {
+    baruch_core.prompts.Notes { summary: renamed(r, n.summary), decisions: [renamed(r, d) for d in n.decisions], follow_ups: [renamed(r, f) for f in n.follow_ups] }
+}
+
+pub fn SavedCall.apply(mut c: SavedCall, r: baruch_core.renaming.Renaming, to_title: bool) {
+    if to_title { c.title = renamed(r, c.title) }
+    c.notes = renamed_notes(r, c.notes)
+    let .Some(old) = c.final_notes else { return }
+    let items: Vec<baruch_core.calls.Item> = []
+    for item in old.items {
+        let owner: Option<str> = if item.owner is .Some(o) { .Some(renamed(r, o)) } else { .None }
+        items.push(baruch_core.calls.Item { task: renamed(r, item.task), owner, due: item.due.clone() })
+    }
+    c.final_notes = .Some(FinalNotes { summary: renamed(r, old.summary), decisions: [renamed(r, d) for d in old.decisions], items, corrections: old.corrections.clone() })
+}
+
+pub fn SavedCall.names(c: SavedCall) -> Vec<str> {
+    let names: Vec<str> = []
+    for line in c.transcript { if line.name is .Some(name) { names.push(name.clone()) } }
+    names
+}
+
+/// Everyone shown as `was`, in the transcript and the notes. False when nobody is.
+pub fn SavedCall.rename(mut c: SavedCall, was: str, name: str) -> bool {
+    let meant: Vec<bool> = []
+    for line in c.transcript { meant.push(if line.name is .Some(n) { baruch_core.text.same(n, was) } else { !line.is_me && baruch_core.text.same(was, THEM) }) }
+    if !meant.contains(true) { return false }
+    let had_first_title = baruch_core.text.same(c.title, c.first_title())
+    for r in renamings(was, name, c.names()) { c.apply(r, !had_first_title) }
+    for i in 0..meant.len() { if meant[i] { c.transcript[i].name = .Some(name.clone()) } }
+    true
+}
+
+/// Words that already mean something in a transcript, so nobody can be called that.
+pub fn is_reserved(name: str) -> bool {
+    let small = baruch_core.text.lower(name)
+    baruch_core.text.any_same(["me", "them", "someone"], small)
+}
+
+/// Whether a line heard in another language is reason enough for a translation. A word or two may only have sounded like one.
+pub fn is_surely_another_language(text: str) -> bool { baruch_core.text.pieces(text, .White).len() >= 3 }

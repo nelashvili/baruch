@@ -1,0 +1,499 @@
+namespace baruch_core.phone
+
+// From one event to the next. Each step works on a copy of the state (exports_phone.blood), so one that stops with a trap changes nothing.
+
+pub enum Event {
+    /// The JSON of a command, as SharedCall sends it.
+    Perform { json: Vec<u8> }
+    /// A piece of a reply, or all of it.
+    Reply { id: i64, json: Vec<u8> }
+    /// A saved call, one of those there when the app starts, and then that there are no more.
+    Saved { file: Vec<u8> }
+    Loaded
+    /// The file of the user's voice.
+    MyVoice { file: Vec<u8> }
+    /// How writing or deleting a file went: none as problem if it did.
+    Wrote { place: str, problem: Option<str> }
+    Deleted { place: str, problem: Option<str> }
+    /// Another time zone.
+    Zone { json: Vec<u8> }
+    /// Something is due.
+    Tick
+}
+
+/// What the phone tells before anything else.
+pub struct SetUp {
+    pub settings: Settings
+    pub folder: str
+    pub transcripts: str
+    pub seed: (u64, u64)
+    pub zone: Zone
+}
+
+/// How careful to be: 0 as always, 1 the same once more after a trap, 2 with only what mustn't be lost, and 3 with even less.
+pub const CAREFUL: u64 = 2
+
+pub fn Phone.new(up: SetUp, ms: i64, date: f64) -> Phone {
+    let world = World {
+        settings: up.settings.clone(), ms, date, zone: up.zone.clone(), seed: up.seed, made: 0, folder: up.folder.clone(), transcripts: up.transcripts.clone(), last_request: 0,
+        last_session: 0, current: 1, open: [], queue: [], out: [], left_over: [], files_left_over: [], told: Told.new(), entries: [], is_loaded: false, unreadable: 0, problem: .None,
+        failures: [], writings: [], my_voice: .None, has_my_voice: false, finders: Finders.none(), level: 0, is_careful: false,
+    }
+    let first = Session.new(mut world, "")
+    Phone { world, sessions: [first], open: .None, query: "", news_at: .Some(ms), rests_until: 0, sent: [[0u8; 32], [0u8; 32], [0u8; 32], [0u8; 32]] }
+}
+
+pub fn Phone.step(mut p: Phone, event: Event, level: u64) {
+    p.world.is_careful = level >= CAREFUL
+    match event {
+        .Perform { json } => p.perform(json),
+        .Reply { id, json } => p.reply(id, json, level),
+        .Saved { file } => p.world.load(file),
+        .Loaded => p.world.loaded(),
+        .MyVoice { file } => {
+            p.world.has_my_voice = true
+            p.world.my_voice = my_voice_in(file)
+        }
+        .Wrote { place, problem } => p.world.wrote(place, problem),
+        .Deleted { place, problem } => {
+            let session = p.world.deleted(place, problem is .None)
+            if session != 0 && level < CAREFUL { p.with(session) { mut s, mut w => s.tell_flow(mut w, .LeaveFinal) } }
+        }
+        .Zone { json } => if zone_in(json) is .Some(zone) { p.world.zone = zone },
+        .Tick => p.pass_time(level),
+    }
+    if level < CAREFUL { p.go_on() }
+    p.clear_up()
+    if p.news_at is .None { p.news_at = .Some(p.world.ms + 100) }
+}
+
+/// Does something with one of the sessions, if it is still there.
+priv fn Phone.with(mut p: Phone, key: u64, work: (mut Session, mut World) -> ()) {
+    for i in 0..p.sessions.len() { if p.sessions[i].key == key { return work(mut p.sessions[i], mut p.world) } }
+}
+
+/// What had to wait until the event was dealt with, and what that brings, until nothing is left to do.
+priv fn Phone.go_on(mut p: Phone) {
+    // Nothing goes on for so long. If it did, the rest would come with the next event.
+    for _ in 0..1000 {
+        if p.world.queue.len() > 0 {
+            let one = p.world.queue[0].clone()
+            p.world.queue = p.world.queue.slice(1, p.world.queue.len())
+            p.with(one.session) { mut s, mut w => s.go_on(mut w, one.what) }
+            continue
+        }
+        let last = p.sessions.len() - 1
+        if p.sessions[last].watch_questions(mut p.world) { continue }
+        for i in 0..p.sessions.len() {
+            if p.sessions[i].translates_until is .Some(until) && (p.world.ms >= until || !p.sessions[i].translations.has_lines_left()) { p.sessions[i].finish_translating(mut p.world) }
+        }
+        if !p.begin_final_notes() { break }
+    }
+    p.world.settle()
+}
+
+/// Of calls whose names are there. Whether there was one.
+priv fn Phone.begin_final_notes(mut p: Phone) -> bool {
+    for i in 0..p.world.writings.len() {
+        let one = p.world.writings[i].clone()
+        if !one.is_ready || one.session != 0 || one.is_written is .Some(_) { continue }
+        let .Some(call) = p.world.call(one.id) else {
+            // Deleted meanwhile.
+            p.world.writings[i].is_written = .Some(false)
+            return true
+        }
+        let key = one.names_of
+        if !one.is_live {
+            let s = Session.of_saved(mut p.world, call)
+            key = s.key
+            // The one on screen stays the last.
+            let _ = try p.sessions.insert(0, s)
+        }
+        p.world.writings[i].session = key
+        p.with(key) { mut s, mut w => s.tell_flow(mut w, .Finish { retry_after: 5000 }) }
+        return true
+    }
+    false
+}
+
+/// Only the notes of a call from before.
+priv fn Session.of_saved(mut w: World, call: SavedCall) -> Session {
+    let s = Session.new(mut w, call.id)
+    s.has_notes = true
+    s.background = call.background.clone()
+    s.user_name = call.user_name.clone()
+    s.participants = call.participants.clone()
+    s.microphone_only = call.microphone_only ?? false
+    s.notes_language = call.notes_language()
+    s.spoken_language = s.notes_language
+    for i in 0..call.transcript.len() {
+        let line = call.transcript[i].clone()
+        s.note(mut w, NoteLine { n: i + 1, is_me: line.is_me, time: line.time, name: line.name.clone(), text: line.text.clone(), characters: baruch_core.text.count(line.text) }, false)
+    }
+    s
+}
+
+/// Sessions that nothing goes on for any more.
+priv fn Phone.clear_up(mut p: Phone) {
+    let left: Vec<Session> = []
+    for i in 0..p.sessions.len() {
+        let key = p.sessions[i].key
+        let is_busy = i == p.sessions.len() - 1 || p.sessions[i].translates_until is .Some(_) || p.sessions[i].last_look is .Some(_) || p.world.is_needed(key)
+        if is_busy { left.push(p.sessions[i].clone()) } else { p.sessions[i].let_go_of_files(mut p.world) }
+    }
+    if left.len() < p.sessions.len() { p.sessions = left }
+}
+
+priv fn World.is_needed(w: World, session: u64) -> bool {
+    for one in w.writings { if one.is_written is .None && (one.names_of == session || one.session == session) { return true } }
+    for one in w.open { if one.session == session { return true } }
+    for one in w.queue { if one.session == session { return true } }
+    false
+}
+
+// MARK: Time
+
+@derive(Copy)
+priv enum Due {
+    Request { place: u64 }
+    KeepUp { session: u64 }
+    Held { session: u64, line: u64 }
+    FirstNotes { session: u64 }
+    Notes { session: u64 }
+    Lookup { session: u64 }
+    Topic { session: u64 }
+    Translation { session: u64 }
+    Names { session: u64 }
+    /// The last translations of a call that is over. `go_on` sees to it.
+    LastWords
+}
+
+priv fn sooner(mut best: Option<(i64, Due)>, at: Option<i64>, due: Due) {
+    let .Some(time) = at else { return }
+    if best is .Some((old, _)) && old <= time { return }
+    best = .Some((time, due))
+}
+
+priv fn Phone.next_due(p: Phone) -> Option<(i64, Due)> {
+    let best: Option<(i64, Due)> = .None
+    // Of what is due at the same time, what was asked for longest ago comes first.
+    for i in 0..p.world.open.len() { sooner(mut best, .Some(p.world.open[i].by), .Request { place: i }) }
+    for i in 0..p.sessions.len() {
+        let s: view Session = p.sessions[i]
+        sooner(mut best, s.keeps_up_at, .KeepUp { session: s.key })
+        sooner(mut best, s.first_notes_at, .FirstNotes { session: s.key })
+        for line in s.lines { sooner(mut best, line.held_until, .Held { session: s.key, line: line.n }) }
+        if s.has_notes && (!s.is_left || i == p.sessions.len() - 1) {
+            sooner(mut best, s.flow.wake_at(), .Notes { session: s.key })
+            sooner(mut best, s.lookups.wake_at(baruch_core.lookups.Settings {}), .Lookup { session: s.key })
+            sooner(mut best, s.topics.wake_at(baruch_core.topics.Settings {}), .Topic { session: s.key })
+        }
+        sooner(mut best, s.translations.wake_at(), .Translation { session: s.key })
+        sooner(mut best, if s.last_look is .Some(look) { .Some(look.by) } else { .None }, .Names { session: s.key })
+        sooner(mut best, s.translates_until, .LastWords)
+    }
+    best
+}
+
+/// When to send the next `Tick` or to ask for news, at the latest.
+pub fn Phone.wake_at(p: Phone) -> Option<i64> {
+    let at: Option<i64> = if p.next_due() is .Some((time, _)) { .Some(std.num.max(time, p.rests_until)) } else { .None }
+    if p.news_at is .Some(news) { .Some(if at is .Some(time) { std.num.min(time, news) } else { news }) } else { at }
+}
+
+priv fn Phone.pass_time(mut p: Phone, level: u64) {
+    if level >= CAREFUL {
+        // Whatever trapped would be due again at once.
+        p.rests_until = p.world.ms + 2000
+        p.news_at = .Some(p.world.ms + 2000)
+        for i in 0..p.sessions.len() { if p.sessions[i].keeps_up_at is .Some(_) { p.sessions[i].keep_up(mut p.world) } }
+        return
+    }
+    for _ in 0..1000 {
+        let .Some((time, due)) = p.next_due() else { return }
+        if time > p.world.ms { return }
+        match due {
+            .Request { place } => {
+                let one = p.world.take(place)
+                p.world.call_off(one)
+                p.with(one.session) { mut s, mut w => s.failed(mut w, one, .TimedOut) }
+            }
+            .KeepUp { session } => p.with(session) { mut s, mut w => s.keep_up(mut w) },
+            .Held { session, line } => p.with(session) { mut s, mut w => s.release(mut w, line) },
+            .FirstNotes { session } => p.with(session) { mut s, mut w =>
+                s.first_notes_at = .None
+                s.update_notes(mut w, true)
+            },
+            .Notes { session } => p.with(session) { mut s, mut w => s.tell_flow(mut w, .Tick) },
+            .Lookup { session } => p.with(session) { mut s, mut w => s.tell_lookups(mut w, .Tick, .None) },
+            .Topic { session } => p.with(session) { mut s, mut w => s.tell_topics(mut w, .Tick, .None) },
+            .Translation { session } => p.with(session) { mut s, mut w => s.tell_translations(mut w, .Tick) },
+            .Names { session } => p.with(session) { mut s, mut w => s.give_up_last_look(mut w) },
+            .LastWords => {}
+        }
+        p.go_on()
+    }
+}
+
+// MARK: Replies
+
+priv fn Phone.reply(mut p: Phone, id: i64, json: Vec<u8>, level: u64) {
+    let place: Option<u64> = .None
+    for i in 0..p.world.open.len() { if p.world.open[i].id == id { place = .Some(i) } }
+    if level > CAREFUL {
+        // Even a failure trapped, so nobody waits for it any more.
+        let .Some(i) = place else { return }
+        let one = p.world.take(i)
+        p.world.final_failed(one.session, wrong_format())
+        return p.world.settle()
+    }
+    try {
+        let j = Json.of(json)?
+        let text = j.maybe_text(0, "text")? ?? ""
+        let is_end = j.maybe_flag(0, "isEnd")? ?? false
+        let tokens = (if j.find(0, "inputTokens") is .Some(_) { j.whole(0, "inputTokens")? } else { 0 }) + (if j.find(0, "outputTokens") is .Some(_) { j.whole(0, "outputTokens")? } else { 0 })
+        let usd = j.maybe_number(0, "usd")? ?? 0.0
+        let error = j.maybe_text(0, "error")?
+        let _ = j.maybe_texts(0, "toolsUsed")?
+        let _ = j.maybe_texts(0, "webQueries")?
+        let .Some(i) = place else { return }
+        let session = p.world.open[i].session
+        if level == CAREFUL {
+            // Its answer trapped twice, so it counts as one that couldn't be used.
+            p.world.is_careful = false
+            if !is_end && error is .None { return }
+            let one = p.world.take(i)
+            p.with(session) { mut s, mut w => s.failed(mut w, one, wrong_format()) }
+            return p.go_on()
+        }
+        p.with(session) { mut s, mut w => s.replied(mut w, i, text, error, is_end, tokens, usd) }
+    } catch { Unreadable { field } => p.world.unreadable_message("Reply", field) }
+}
+
+/// What it was about stays out: it can be words from a call.
+priv fn World.unreadable_message(mut w: World, what: str, field: str) {
+    let told = Writer.new()
+    told.open()
+    told.put_text("what", "$what: $field")
+    told.close()
+    w.tell("problem", told.text())
+}
+
+// MARK: Commands
+
+pub fn Json.settings(j: Json, at: u64) -> Settings fails { Unreadable } {
+    Settings {
+        user_name: j.text(at, "userName")?, is_proactive: j.flag(at, "isProactive")?, looks_things_up: j.flag(at, "looksThingsUp")?, searches_web: j.flag(at, "searchesWeb")?,
+        writes_briefing: j.flag(at, "writesBriefing")?, tells_voices_apart: j.flag(at, "tellsVoicesApart")?, translates_with_assistant: j.flag(at, "translatesWithAssistant")?,
+        has_key: j.flag(at, "hasKey")?, monthly_limit: j.maybe_number(at, "monthlyLimit")?, account_tools: j.texts(at, "accountTools")?,
+    }
+}
+
+priv fn Json.language(j: Json, at: u64, name: str) -> baruch_core.prompts.Language fails { Unreadable } {
+    let .Some(language) = j.maybe_language(at, name)? else { fail Unreadable { field: name.clone() } }
+    language
+}
+
+priv fn Json.start(j: Json, at: u64) -> Start fails { Unreadable } {
+    Start {
+        id: j.id(at, "id")?, app_name: j.text(at, "appName")?, participants: j.texts(at, "participants")?, background: j.text(at, "background")?,
+        language: j.maybe_language(at, "language")?, microphone_only: j.flag(at, "microphoneOnly")?,
+    }
+}
+
+priv fn Json.heard(j: Json, at: u64) -> Heard fails { Unreadable } {
+    let voice: Option<Vec<f32>> = .None
+    if j.maybe_list(at, "voice")? is .Some(places) {
+        let all: Vec<f32> = []
+        for place in places { all.push(j.as_number(place, "voice")?.to_f32()) }
+        voice = .Some(all)
+    }
+    Heard { is_me: j.flag(at, "isMe")?, text: j.text(at, "text")?, began: j.number(at, "began")?, ended: j.number(at, "ended")?, language: j.language(at, "language")?, voice }
+}
+
+pub fn zone_in(json: [u8]) -> Option<Zone> { try { Option.Some(Json.of(json)?.zone(0)?) } catch { _ => .None } }
+
+/// `changes` has one time after the other, each with the seconds that the clocks are ahead from then on.
+priv fn Json.zone(j: Json, at: u64) -> Zone fails { Unreadable } {
+    let all: Vec<i64> = []
+    for place in j.list(at, "changes")? { all.push(j.as_number(place, "changes")?.to_i64()) }
+    Zone { id: j.text(at, "id")?, changes: [Change { from: all[2 * i], offset: all[2 * i + 1] } for i in 0..all.len() / 2] }
+}
+
+pub fn set_up_in(json: [u8]) -> Option<SetUp> {
+    try {
+        let j = Json.of(json)?
+        let seed: Vec<u64> = []
+        for place in j.list(0, "seed")? { seed.push(j.as_number(place, "seed")?.abs().to_u64()) }
+        let settings = if j.find(0, "settings") is .Some(at) { j.settings(at)? } else { Settings { user_name: "" } }
+        let a = 0u64
+        let b = 0u64
+        for i in 0..seed.len() { if i % 2 == 0 { a = a * 4294967296 + seed[i] % 4294967296 } else { b = b * 4294967296 + seed[i] % 4294967296 } }
+        Option.Some(SetUp { settings, folder: j.text(0, "folder")?, transcripts: j.text(0, "transcripts")?, seed: (a, b), zone: j.zone(j.place(0, "zone")?)? })
+    } catch { _ => .None }
+}
+
+/// Everything of a command is read before anything is done, as Swift did: one that has anything wrong does nothing.
+priv struct Command {
+    kind: str
+    text: Option<str>
+    was: Option<str>
+    name: Option<str>
+    id: Option<str>
+    ids: Vec<str>
+    pages: Option<Vec<str>>
+    is_paged: bool
+    is_markdown: bool
+    settings: Option<Settings>
+    start: Option<Start>
+    line: Option<Heard>
+}
+
+priv const COMMANDS: [str; 19] = [
+    "setUp", "settings", "start", "line", "stop", "answerNow", "updateNotes", "lookUp", "renameSpeaker", "renameCall", "delete", "writeNotes", "open", "search", "share", "addFile",
+    "removeFile", "forgetVoice", "translate",
+]
+
+priv fn command_in(json: [u8]) -> Command fails { Unreadable } {
+    let j = Json.of(json)?
+    let kind = j.text(0, "kind")?
+    if !COMMANDS.to_vec().contains(kind) { fail Unreadable { field: "kind" } }
+    let _ = j.maybe_text(0, "folder")?
+    let ids: Vec<str> = []
+    if j.maybe_list(0, "ids")? is .Some(places) { for place in places { ids.push(j.as_id(place, "ids")?) } }
+    Command {
+        kind, text: j.maybe_text(0, "text")?, was: j.maybe_text(0, "was")?, name: j.maybe_text(0, "name")?, id: j.maybe_id(0, "id")?, ids, pages: j.maybe_texts(0, "pages")?,
+        is_paged: j.maybe_flag(0, "isPaged")? ?? false, is_markdown: j.maybe_flag(0, "isMarkdown")? ?? false,
+        settings: if j.find(0, "settings") is .Some(at) { .Some(j.settings(at)?) } else { .None }, start: if j.find(0, "start") is .Some(at) { .Some(j.start(at)?) } else { .None },
+        line: if j.find(0, "line") is .Some(at) { .Some(j.heard(at)?) } else { .None },
+    }
+}
+
+priv fn Phone.perform(mut p: Phone, json: [u8]) {
+    try { p.do_command(command_in(json)?) } catch { Unreadable { field } => p.world.unreadable_message("Command", field) }
+}
+
+priv fn Phone.do_command(mut p: Phone, c: Command) {
+    let last = p.sessions.len() - 1
+    let is_careful = p.world.is_careful
+    if c.kind == "settings" {
+        let .Some(new) = c.settings else { return }
+        let old = p.world.settings.clone()
+        if new == old { return }
+        p.world.settings = new.clone()
+        if !is_careful { p.sessions[last].settings_changed(mut p.world, old) }
+    } else if c.kind == "start" {
+        let .Some(start) = c.start else { return }
+        if p.sessions[last].stage != .Idle { return }
+        // A last look for the names of the call before goes on, but no other.
+        if !is_careful && !p.sessions[last].is_last_look { p.sessions[last].leave_naming(mut p.world) }
+        let s = Session.new(mut p.world, start.id)
+        p.world.current = s.key
+        // Files that were given before the call are for it.
+        s.files = p.sessions[last].files.clone()
+        p.sessions[last].files = []
+        s.begin(mut p.world, start)
+        p.sessions.push(s)
+    } else if c.kind == "line" {
+        if c.line is .Some(line) { p.sessions[last].hear(mut p.world, line) }
+    } else if c.kind == "stop" {
+        let ending = c.text ?? "user"
+        if !["user", "by_itself", "app_quit", "baruch_quit", "problem"].to_vec().contains(ending) { ending = "user" }
+        if is_careful { p.sessions[last].stop_carefully(mut p.world) } else { p.sessions[last].stop(mut p.world, ending) }
+    } else if c.kind == "search" {
+        p.query = baruch_core.text.text_of(baruch_core.text.trimmed(c.text ?? ""))
+    } else if c.kind == "open" {
+        p.open = c.id.clone()
+    } else if c.kind == "delete" {
+        for i in 0..c.ids.len() {
+            let id = c.ids[i].clone()
+            if p.sessions[last].stage != .Idle && id == p.sessions[last].call { continue }
+            if c.ids.slice(0, i).contains(id) { continue }
+            if p.open == .Some(id.clone()) { p.open = .None }
+            p.world.delete(id)
+        }
+    } else if c.kind == "forgetVoice" {
+        p.world.out.push(.Delete { place: MY_VOICE.clone() })
+        p.world.my_voice = .None
+        p.world.has_my_voice = false
+        p.sessions[last].my_voice = .None
+    } else if !is_careful {
+        p.do_more(c, last)
+    }
+}
+
+/// What can be skipped after a trap.
+priv fn Phone.do_more(mut p: Phone, c: Command, last: u64) {
+    let has_notes = p.sessions[last].has_notes
+    if c.kind == "answerNow" {
+        p.sessions[last].pressed += 1
+        if has_notes { p.sessions[last].answer_now(mut p.world, c.text) }
+    } else if c.kind == "updateNotes" {
+        if has_notes { p.sessions[last].update_notes(mut p.world, false) }
+    } else if c.kind == "lookUp" {
+        if has_notes { p.sessions[last].look_up_now(mut p.world) }
+    } else if c.kind == "translate" {
+        p.sessions[last].translate(mut p.world, if c.text is .Some(code) { language_called(code) } else { .None })
+    } else if c.kind == "renameSpeaker" {
+        if c.id is .Some(id) && c.was is .Some(was) && c.name is .Some(name) { p.rename_speaker(id, was, name, last) }
+    } else if c.kind == "renameCall" {
+        if c.id is .Some(id) && c.name is .Some(name) { p.world.rename(id, name) }
+    } else if c.kind == "writeNotes" {
+        let .Some(id) = c.id else { return }
+        if !p.world.has_call(id) { return }
+        if id == p.sessions[last].call && p.sessions[last].stage == .Idle { return p.sessions[last].write_final(mut p.world, false) }
+        if p.world.is_writing(id) { return }
+        if p.world.call(id) is .Some(call) && call.final_notes is .None { p.world.start_writing(id, 0, false) }
+    } else if c.kind == "share" {
+        if c.id is .Some(id) && p.world.call(id) is .Some(call) { p.world.share(call, c.text ?? "") }
+    } else if c.kind == "addFile" {
+        let .Some(name) = c.name else { return }
+        let .Some(pages) = c.pages else { return }
+        if p.sessions[last].add_file(mut p.world, name, pages, c.is_paged, c.is_markdown) is .Some(why) {
+            let told = Writer.new()
+            told.open()
+            told.put_text("name", name)
+            told.put_text("why", why)
+            told.close()
+            p.world.tell("fileProblem", told.text())
+        }
+    } else if c.kind == "removeFile" {
+        if c.id is .Some(id) { p.sessions[last].remove_file(mut p.world, id) }
+    }
+}
+
+/// Everyone shown as `was`, in the call going on or a saved one.
+priv fn Phone.rename_speaker(mut p: Phone, id: str, was: str, given: str, last: u64) {
+    let .Some(name) = cleaned(given) else { return }
+    if baruch_core.text.same(name, was) || is_reserved(name) { return }
+    let is_current = id == p.sessions[last].call
+    if is_current && p.sessions[last].rename(mut p.world, was, name) { p.sessions[last].save(mut p.world) }
+    if !is_current || p.sessions[last].stage == .Idle { p.world.rename_speaker(id, was, name) }
+}
+
+priv fn World.share(mut w: World, call: SavedCall, kind: str) {
+    let (plain, html) = call.shared(w.zone)
+    let told = Writer.new()
+    told.open()
+    told.put_text("kind", kind)
+    told.put_text("title", call.title)
+    told.put_text("fileName", call.file_name(w.zone))
+    told.put_text("plain", plain)
+    told.put_text("html", html)
+    told.put_text("markdown", call.markdown(w.zone))
+    told.close()
+    w.tell("shared", told.text())
+}
+
+// MARK: Memory
+
+/// The boxes that nothing here stands for any more, once this state is in place.
+pub fn Phone.left_over(mut p: Phone) -> (Vec<u64>, Vec<CallFile>) { (std.mem.replace(mut p.world.left_over, []), std.mem.replace(mut p.world.files_left_over, [])) }
+
+pub fn Phone.boxes(p: Phone) -> Vec<u64> { [e.box for e in p.world.entries] }
+
+pub fn Phone.all_files(p: Phone) -> Vec<CallFile> {
+    let all: Vec<CallFile> = []
+    for i in 0..p.sessions.len() { all.append_cloned(p.sessions[i].files) }
+    all
+}

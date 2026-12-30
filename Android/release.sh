@@ -3,6 +3,7 @@
 # Also makes build/Baruch-<version>-update.apk, the same file for Baruch's own updates. Put both on the GitHub release, with their
 # names unchanged: without the second, nobody is updated. ../downloads.sh counts them apart. If the release has no DMG, don't let
 # GitHub mark it as the latest (gh release create --latest=false): the README sends Mac users there.
+# With CALLS_IN_SWIFT=1 before it, calls run in Swift again, the way back from the Blood core (../core/phone.md). That needs what shared/build.sh does.
 # Publishes nothing. Needs, once, in Terminal:
 # - a key: keytool -genkeypair -keystore ~/.baruch-android.p12 -storetype PKCS12 -alias baruch -keyalg RSA -keysize 4096 -validity 10000 -dname CN=Baruch
 # - its password in the keychain: security add-generic-password -a "$USER" -s baruch-android-key -w
@@ -21,8 +22,9 @@ export JAVA_HOME="${JAVA_HOME:-$(brew --prefix openjdk@21)/libexec/openjdk.jdk/C
 signer="${ANDROID_HOME:-$HOME/Library/Android/sdk}/build-tools/36.0.0/apksigner"
 
 ./speech/fetch.sh
-./shared/build.sh
-./gradlew --console=plain testDebugUnitTest assembleRelease -PappVersion="$version" -PappBuild="$(git rev-list --count HEAD)"
+back=()
+if [ -n "${CALLS_IN_SWIFT:-}" ]; then ./shared/build.sh; back=(-PcallsInSwift); fi
+./gradlew --console=plain testDebugUnitTest assembleRelease ${back[@]+"${back[@]}"} -PappVersion="$version" -PappBuild="$(git rev-list --count HEAD)"
 apk="../build/Baruch-$version.apk"
 mkdir -p ../build
 "$signer" sign --ks "$key" --ks-key-alias baruch --ks-pass env:KEY_PASSWORD --out "$apk" app/build/outputs/apk/release/app-release-unsigned.apk

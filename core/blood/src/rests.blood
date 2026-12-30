@@ -39,3 +39,10 @@ pub fn failed(f: Failed) -> Rests {
     }
     Rests { failures, until: if rest is .Some(time) { .Some(f.now + time) } else { f.before.until } }
 }
+
+pub fn Rests.new() -> Rests { Rests { failures: 0, until: .None } }
+
+/// It translated one.
+pub fn Rests.worked(mut r: Rests) { r.failures = 0 }
+
+pub fn Rests.is_resting(r: Rests, now: i64) -> bool { if r.until is .Some(until) { until >= now } else { false } }

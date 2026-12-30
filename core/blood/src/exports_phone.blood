@@ -1,0 +1,113 @@
+namespace baruch_core.c
+
+// The whole app on Android in one handle: phone.md says what goes in and comes out. A step works on a copy of the state, and only one that ends
+// puts it in place, so after a trap everything is as it was before the event.
+
+priv struct KeptPhone {
+    phone: baruch_core.phone.Phone
+    /// The box of what is compiled once. Empty after a trap.
+    finders: u64
+    /// What the last step wants done, until it is fetched.
+    waiting: Vec<u8>
+}
+
+@derive(bind.Pack)
+priv struct PhoneEvent {
+    /// In milliseconds, from a clock that doesn't go back.
+    ms: i64
+    /// In seconds since 1970.
+    date: f64
+    kind: u8
+    id: i64
+    name: str
+    body: Vec<u8>
+}
+
+@derive(bind.Pack)
+priv struct PhoneAct {
+    kind: u8
+    id: i64
+    name: str
+    body: Vec<u8>
+}
+
+@derive(bind.Pack)
+priv struct PhoneWish {
+    /// When to come back at the latest, by `ms`. -1 for never.
+    wake_at: i64
+    all: Vec<PhoneAct>
+}
+
+/// A handle, or 0 if the set-up can't be read.
+@export("baruch_phone_new")
+pub fn phone_new(up: [u8], ms: i64, date: f64) -> u64 {
+    let .Some(read) = baruch_core.phone.set_up_in(up) else { return 0 }
+    let .Ok(finders) = std.hot.try_box_new_shared(baruch_core.phone.Finders.new()) else { return 0 }
+    match std.hot.try_box_new_shared(KeptPhone { phone: baruch_core.phone.Phone.new(read, ms, date - baruch_core.phone.EPOCH), finders, waiting: [] }) { .Ok(handle) => handle, .Err(_) => 0 }
+}
+
+/// One event (`PhoneEvent`), at a level of care: 0 at first, and one more after each trap. Returns the length of what `baruch_phone_out` has for the
+/// host now, or -1.
+@export("baruch_phone_step")
+pub fn phone_step(handle: u64, input: [u8], level: i32) -> i64 {
+    let .Some(came) = baruch_core.bridge.read<PhoneEvent>(input) else { return -1 }
+    let .Some((phone, finders)) = std.hot.try_with_box<KeptPhone, (baruch_core.phone.Phone, u64)>(handle) { k => (k.phone.clone(), k.finders) } else { return -1 }
+    phone.world.ms = std.num.max(phone.world.ms, came.ms)
+    phone.world.date = came.date - baruch_core.phone.EPOCH
+    phone.world.finders = std.hot.try_box_take<baruch_core.phone.Finders>(finders) ?? baruch_core.phone.Finders.new()
+    let care = std.num.max(level, 0).to_u64()
+    let failed: Option<str> = if came.id != 0 { .Some(baruch_core.text.text_of(came.body)) } else { .None }
+    phone.world.level = care
+    match came.kind {
+        0 => phone.step(.Perform { json: came.body }, care),
+        1 => phone.step(.Reply { id: came.id, json: came.body }, care),
+        2 => phone.step(.Saved { file: came.body }, care),
+        3 => phone.step(.Loaded, care),
+        4 => phone.step(.MyVoice { file: came.body }, care),
+        5 => phone.step(.Wrote { place: came.name, problem: failed }, care),
+        6 => phone.step(.Deleted { place: came.name, problem: failed }, care),
+        7 => phone.step(.Zone { json: came.body }, care),
+        8 => phone.step(.Tick, care),
+        // If it is time. After traps the screen just stays as it is until something else happens.
+        9 => if care >= baruch_core.phone.CAREFUL { phone.news_at = .None } else if phone.news_at is .Some(at) && at <= phone.world.ms { phone.news() },
+        _ => return -1,
+    }
+    let (calls, files) = phone.left_over()
+    let waiting = baruch_core.bridge.packed(PhoneWish { wake_at: phone.wake_at() ?? -1, all: [wanted(o) for o in phone.world.out] })
+    phone.world.out = []
+    let used = std.mem.replace(mut phone.world.finders, baruch_core.phone.Finders.none())
+    let _ = std.hot.try_box_put(finders, move used)
+    let length = waiting.len().to_i64()
+    // From here on nothing can trap.
+    let _ = std.hot.try_box_take<KeptPhone>(handle)
+    let _ = std.hot.try_box_put(handle, KeptPhone { phone, finders, waiting })
+    for box in calls { let _ = std.hot.try_box_drop<baruch_core.phone.SavedCall>(box) }
+    for file in files { file.free() }
+    length
+}
+
+/// What the last step wants done (`PhoneWish`). It can be fetched once.
+@export("baruch_phone_out")
+pub fn phone_out(handle: u64, mut out: [u8]) -> i64 {
+    let .Some(waiting) = std.hot.try_with_box_mut<KeptPhone, Vec<u8>>(handle) { mut k => std.mem.replace(mut k.waiting, []) } else { return -1 }
+    baruch_core.bridge.give(waiting, mut out)
+}
+
+@export("baruch_phone_free")
+pub fn phone_free(handle: u64) {
+    let .Some(kept) = std.hot.try_box_take<KeptPhone>(handle) else { return }
+    let _ = std.hot.try_box_drop<baruch_core.phone.Finders>(kept.finders)
+    for box in kept.phone.boxes() { let _ = std.hot.try_box_drop<baruch_core.phone.SavedCall>(box) }
+    for file in kept.phone.all_files() { file.free() }
+    let _ = std.hot.try_box_drop<KeptPhone>(handle)
+}
+
+priv fn wanted(one: baruch_core.phone.Out) -> PhoneAct {
+    match one {
+        .Tell { kind, id, body } => PhoneAct { kind: 0, id, name: kind.clone(), body: body.clone() },
+        .Write { place, body } => PhoneAct { kind: 1, id: 0, name: place.clone(), body: body.clone() },
+        .Delete { place } => PhoneAct { kind: 2, id: 0, name: place.clone(), body: [] },
+        .WriteTranscript { path, text } => PhoneAct { kind: 3, id: 0, name: path.clone(), body: baruch_core.text.bytes(text).to_vec() },
+        .RemoveTranscripts { folder } => PhoneAct { kind: 4, id: 0, name: folder.clone(), body: [] },
+    }
+}

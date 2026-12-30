@@ -158,6 +158,16 @@ pub struct Lookups {
     priv next_id: u64 = 1
 }
 
+pub fn Lookups.new() -> Lookups { Lookups {} }
+
+/// What the request under way is for.
+pub fn Lookups.is_choosing(l: Lookups, request: u64) -> bool { if l.run is .Some(run) && run.stage is .Choosing { request: asked, .. } { asked == request } else { false } }
+pub fn Lookups.is_in_files(l: Lookups, request: u64) -> bool {
+    if l.run is .Some(run) && run.stage is .Searching { request: asked, kind, .. } { asked == request && kind == .Files } else { false }
+}
+
+pub fn Lookups.is_over(l: Lookups) -> bool { l.is_over }
+
 pub fn Lookups.step(mut l: Lookups, settings: Settings, now: Moment, move event: Event) -> Vec<Action> {
     let out: Vec<Action> = []
     if l.is_over { return out }

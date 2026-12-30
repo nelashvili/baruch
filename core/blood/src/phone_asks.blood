@@ -1,0 +1,125 @@
+namespace baruch_core.phone.asks
+
+// Requests to the AI on the phone. Only this file can make one, and which tools it gets goes with what it was made from: one that may search the
+// web is made from a `WebQuery` and nothing else of the call, so what was found in the accounts, in the files or in the briefing can't be in
+// it. core/refused has the attempts. PhoneAssistant.swift says what the fields are for whoever sends it.
+
+@derive(Copy, Eq, Show)
+pub enum Model { Main, Small, Matter }
+
+pub fn Model.name(m: Model) -> str { match m { .Main => "main", .Small => "small", .Matter => "matter" } }
+
+@derive(Copy, Eq, Show)
+priv enum Tools { Nothing, Accounts, Web, Side }
+
+@derive(Copy, Eq, Show)
+pub enum Effort { Low, Medium, High }
+
+/// Read-only tools of the accounts that the user connected.
+pub struct AccountTools { pub names: Vec<str> }
+
+pub struct Ask {
+    priv instructions: str
+    priv prompt: str
+    priv schema: Option<str>
+    priv effort: Effort
+    priv seconds: f64
+    priv model: Model
+    priv tools: Tools
+    priv allowed: Vec<str>
+    priv job: baruch_core.pauses.Job
+    priv is_by_hand: bool
+}
+
+/// Without any tool.
+pub struct Plain {
+    pub job: baruch_core.pauses.Job
+    pub model: Model = .Main
+    pub instructions: baruch_core.prompts.Request
+    pub prompt: baruch_core.prompts.Request
+    pub schema: Option<baruch_core.prompts.Request> = .None
+    pub effort: Effort = .Low
+    pub seconds: f64
+    pub is_by_hand: bool = false
+}
+
+pub fn Ask.plain(p: Plain) -> Ask {
+    Ask {
+        instructions: baruch_core.prompts.write(p.instructions), prompt: baruch_core.prompts.write(p.prompt),
+        schema: if p.schema is .Some(s) { Option.Some(baruch_core.prompts.write(s)) } else { .None }, effort: p.effort, seconds: p.seconds, model: p.model,
+        tools: .Nothing, allowed: [], job: p.job, is_by_hand: p.is_by_hand,
+    }
+}
+
+/// `today` is the date.
+pub fn Ask.web(query: baruch_core.lookups.words.WebQuery, language: baruch_core.prompts.Language, today: str, job: baruch_core.pauses.Job, seconds: f64, is_by_hand: bool) -> Ask {
+    Ask {
+        instructions: baruch_core.prompts.write(.WebInstructions { language, today: today.clone() }), prompt: baruch_core.prompts.write(.Web { query: query.text() }),
+        schema: .None, effort: .Low, seconds, model: .Main, tools: .Web, allowed: [], job, is_by_hand,
+    }
+}
+
+/// Who the user is, and with whom on the call.
+pub struct People {
+    pub user_name: str
+    pub participants: Vec<str>
+}
+
+pub fn Ask.accounts(
+    query: baruch_core.lookups.words.Query, language: baruch_core.prompts.Language, now: str, people: People, tools: AccountTools, seconds: f64, is_by_hand: bool,
+) -> Ask {
+    let prompt = baruch_core.prompts.write(.Accounts { now: now.clone(), user_name: people.user_name.clone(), participants: people.participants.clone(), query: query.text() })
+    Ask {
+        instructions: baruch_core.prompts.write(.AccountsInstructions { language }), prompt, schema: .None, effort: .Low, seconds, model: .Main, tools: .Accounts,
+        allowed: tools.names.clone(), job: .Lookup, is_by_hand,
+    }
+}
+
+/// Before the call, so it gets what the user wrote about it and nothing that was said.
+pub fn Ask.briefing(setting: baruch_core.prompts.Setting, app: str, language: baruch_core.prompts.Language, now: str, tools: AccountTools, seconds: f64) -> Ask {
+    Ask {
+        instructions: baruch_core.prompts.write(.BriefingInstructions { language }),
+        prompt: baruch_core.prompts.write(.Briefing { now: now.clone(), setting: setting.clone(), app: app.clone(), title: "" }), schema: .None, effort: .Low, seconds,
+        model: .Main, tools: .Accounts, allowed: tools.names.clone(), job: .Briefing, is_by_hand: false,
+    }
+}
+
+/// What the side agent gets besides the topic: earlier calls, and what is on screen from the accounts or the web, but not from the files.
+pub struct Known {
+    pub past_calls: Vec<str>
+    pub shown: Vec<str>
+}
+
+pub fn Ask.side(topic: baruch_core.topics.Topic, language: baruch_core.prompts.Language, now: str, people: People, known: Known, tools: AccountTools, seconds: f64) -> Ask {
+    Ask {
+        instructions: baruch_core.prompts.write(.SideAgentInstructions { language }),
+        prompt: baruch_core.prompts.write(.SideAgent {
+            now: now.clone(), user_name: people.user_name.clone(), participants: people.participants.clone(), past_calls: known.past_calls.clone(),
+            shown: known.shown.clone(), query: topic.query.text(), wants_cv: topic.wants_cv, web: topic.web.text(),
+        }),
+        // The side agent keeps its model whatever the user picks for the notes.
+        schema: .None, effort: .Low, seconds, model: .Matter, tools: .Side, allowed: tools.names.clone(), job: .Topic, is_by_hand: false,
+    }
+}
+
+pub fn Ask.job(a: Ask) -> baruch_core.pauses.Job { a.job }
+pub fn Ask.is_by_hand(a: Ask) -> bool { a.is_by_hand }
+pub fn Ask.seconds(a: Ask) -> f64 { a.seconds }
+pub fn Ask.has_schema(a: Ask) -> bool { a.schema is .Some(_) }
+pub fn Ask.key(a: Ask) -> baruch_core.pauses.Key { baruch_core.pauses.Key { model: a.model.name(), uses_tools: a.tools != .Nothing } }
+
+/// Byte for byte the same the second time, for one that is tried again.
+pub fn Ask.json(a: Ask) -> str {
+    let w = baruch_core.phone.Writer.new()
+    w.open()
+    w.put_text("instructions", a.instructions)
+    w.put_text("prompt", a.prompt)
+    w.put_some("schema", a.schema)
+    w.put_text("effort", match a.effort { .Low => "low", .Medium => "medium", .High => "high" })
+    w.put_number("seconds", a.seconds)
+    w.put_text("model", a.model.name())
+    w.put_text("tools", match a.tools { .Nothing => "none", .Accounts => "accounts", .Web => "web", .Side => "side" })
+    w.put_texts("allowed", a.allowed)
+    w.close()
+    w.text()
+}

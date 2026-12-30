@@ -27,7 +27,7 @@ pub fn object_in(text: [u8]) -> Option<(u64, u64)> {
 
 priv const DEEPEST: u64 = 512
 
-priv fn skip_value(text: [u8], at: u64, depth: u64) -> Option<u64> {
+pub fn skip_value(text: [u8], at: u64, depth: u64) -> Option<u64> {
     if at >= text.len() { return .None }
     match text[at] {
         '{' => skip_object(text, at, depth),
@@ -152,7 +152,7 @@ priv fn skip_word(text: [u8], at: u64, word: [u8]) -> Option<u64> {
     if end <= text.len() && text[at..end] == word { .Some(end) } else { .None }
 }
 
-priv fn skip_space(text: [u8], from: u64) -> u64 {
+pub fn skip_space(text: [u8], from: u64) -> u64 {
     let at = from
     while at < text.len() && (text[at] == ' ' || (text[at] >= 9 && text[at] <= 10) || text[at] == 13) { at += 1 }
     at

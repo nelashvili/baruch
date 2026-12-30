@@ -1,0 +1,8 @@
+// sealed_field_write
+namespace baruch_core.attempt
+
+pub fn attempt(p: baruch_core.phone.asks.Plain) -> baruch_core.phone.asks.Ask {
+    let ask = baruch_core.phone.asks.Ask.plain(p)
+    ask.allowed.push("gmail_search")
+    ask
+}

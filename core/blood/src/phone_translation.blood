@@ -1,0 +1,187 @@
+namespace baruch_core.phone
+
+// What is said, in the language the user reads in: what LineTranslator.swift and CallTranslator.swift do around translations.blood. Android has
+// no translator for Hebrew, so what the AI doesn't translate stays as it was said.
+
+/// How long one text may take, and how long the AI is left alone after it failed twice in a row.
+priv const PATIENCE: i64 = 20000
+priv const REST: i64 = 20000
+
+/// Only English and Hebrew are told apart in a call. English names and terms are common in Hebrew, so it doesn't take most of the letters.
+priv fn language_of(text: str) -> Option<u64> {
+    let bytes = baruch_core.text.bytes(text)
+    let letters = 0u64
+    let hebrew = 0u64
+    let at = 0u64
+    while at < bytes.len() {
+        let (c, size) = baruch_core.text.decode(bytes, at)
+        // The vowel points count as letters too.
+        let is_point = c >= 0x5b0 && c <= 0x5c7 && c != 0x5be && c != 0x5c0 && c != 0x5c3 && c != 0x5c6
+        if is_point || baruch_core.text.is_letter(c) {
+            letters += 1
+            if c >= 0x5d0 && c <= 0x5ea { hebrew += 1 }
+        }
+        at += size
+    }
+    if letters == 0 { .None } else if hebrew * 4 >= letters { .Some(1u64) } else { .Some(0u64) }
+}
+
+/// Whether the AI translates now.
+priv fn Session.can_ask_translator(s: Session, w: World) -> bool { s.translates && s.has_translator && !s.rests.is_resting(w.ms) && !s.is_paused(w, .Small, false) }
+
+pub fn Session.availability(s: Session, w: World) -> baruch_core.translations.Availability { if s.can_ask_translator(w) { .Installed } else { .Unsupported } }
+
+/// The AI of the call, or nobody once it is over.
+pub fn Session.use_translator(mut s: Session, is_there: bool) {
+    s.has_translator = is_there
+    s.rests = baruch_core.rests.Rests.new()
+}
+
+/// Forgets everything, and translates to this language from now on, or not at all.
+pub fn Session.start_translating(mut s: Session, mut w: World, into: Option<baruch_core.prompts.Language>) {
+    let wanted: Option<u64> = if into is .Some(l) { .Some(number(l)) } else { .None }
+    s.tell_translations(mut w, .Start { into: wanted, takes_questions: into == .Some(.English) || into == .Some(.Hebrew) })
+    for i in 0..s.lines.len() { s.lines[i].translation = .None }
+    s.asked_questions = []
+    s.questions = []
+}
+
+pub fn Session.translate_line(mut s: Session, mut w: World, n: u64, language: baruch_core.prompts.Language, is_earlier: bool) {
+    if s.translations.into() is .None || s.translations.into() == .Some(number(language)) { return }
+    s.tell_translations(mut w, .Line { id: n, language: number(language), is_earlier })
+}
+
+pub fn Session.set_questions(mut s: Session, mut w: World, texts: Vec<str>) {
+    if s.translations.into() is .None { return }
+    let all: Vec<baruch_core.translations.Question> = []
+    for text in texts {
+        let place = s.asked_questions.len()
+        for i in 0..s.asked_questions.len() { if place == s.asked_questions.len() && s.asked_questions[i].text == text { place = i } }
+        if place == s.asked_questions.len() { s.asked_questions.push(AskedQuestion { text: text.clone(), language: language_of(text) }) }
+        all.push(baruch_core.translations.Question { id: place, language: s.asked_questions[place].language })
+    }
+    s.tell_translations(mut w, .Questions { all })
+}
+
+pub fn Session.tell_translations(mut s: Session, mut w: World, event: baruch_core.translations.Event) {
+    for action in s.translations.step(PATIENCE, w.ms, event.clone()) {
+        match action {
+            .TakeTurn => w.later(s.key, .Turn),
+            .AskAbout { request, language } => w.later(s.key, .AskedAbout { request, language }),
+            .Translate { request, target, language } => s.ask_translation(mut w, request, target, language),
+            .Cancel { request } => s.cancel(mut w, .Translation { request }),
+            .Show { target, .. } => s.show_translation(target),
+        }
+    }
+}
+
+priv fn Session.text_for(s: Session, target: baruch_core.translations.Target) -> Option<str> {
+    match target {
+        .Line { id } => { for line in s.lines { if line.n == id { return .Some(line.text.clone()) } } },
+        .Question { id } => if id < s.asked_questions.len() { return .Some(s.asked_questions[id].text.clone()) },
+    }
+    .None
+}
+
+priv fn Session.show_translation(mut s: Session, target: baruch_core.translations.Target) {
+    let .Some(text) = s.translation.clone() else { return }
+    match target {
+        .Line { id } => { for i in 0..s.lines.len() { if s.lines[i].n == id { s.lines[i].translation = .Some(text.clone()) } } },
+        .Question { id } => {
+            let question = s.asked_questions[id].text.clone()
+            s.questions.retain { q => q.question != question }
+            s.questions.push(TranslatedQuestion { question, translation: text })
+        }
+    }
+}
+
+/// Only that text is sent: with the lines before it the result was no better.
+priv fn Session.ask_translation(mut s: Session, mut w: World, request: u64, target: baruch_core.translations.Target, language: u64) {
+    let .Some(into) = s.translations.into() else { return }
+    let .Some(text) = s.text_for(target) else { return w.later(s.key, .NotTranslated { request }) }
+    if !s.can_ask_translator(w) { return w.later(s.key, .NotTranslated { request }) }
+    s.translating = text.clone()
+    // Short, because the talk goes on. Real replies take 1 to 2.6 seconds.
+    let ask = asks.Ask.plain(asks.Plain {
+        job: .Translation, model: .Small, instructions: .TranslationInstructions { from: numbered(language), to: numbered(into) }, prompt: .Translation { text, to: numbered(into) }, seconds: 5.0,
+    })
+    s.send(mut w, .Translation { request }, ask, .None)
+}
+
+pub fn Session.translation_came(mut s: Session, mut w: World, request: u64, what: Came) {
+    let failure = match what {
+        .Replied(reply) => {
+            let pair = baruch_core.replies.Translated { reply: reply.text.clone(), original: s.translating.clone() }
+            let text = baruch_core.replies.translation(pair)
+            if text.len() > 0 && !baruch_core.replies.says_more(pair) {
+                s.rests.worked()
+                s.translation = .Some(text)
+                s.tell_translations(mut w, .Translated { request, has_text: true })
+                s.translation = .None
+                return
+            }
+            wrong_format()
+        }
+        .Failed(failure) => failure.clone(),
+    }
+    if failure != .Paused {
+        if s.translation_failures.len() < 10 { s.translation_failures.push(failure.clone()) }
+        let problem: baruch_core.rests.Problem = match failure { .UsageLimit => .UsageLimit, .NotLoggedIn => .NotLoggedIn, _ => .Other }
+        s.rests = baruch_core.rests.failed(baruch_core.rests.Failed { before: s.rests, problem, pause: REST, now: w.ms })
+    }
+    s.tell_translations(mut w, .Translated { request, has_text: false })
+}
+
+// MARK: For the user
+
+priv fn Session.can_translate(s: Session, w: World) -> bool { w.settings.has_key && w.settings.translates_with_assistant }
+
+/// Whether the user can choose what to read in. With a language picked before the call that is settled.
+pub fn Session.offers_translation(s: Session, w: World) -> bool { s.can_translate(w) && s.picked is .None && s.stage == .Listening }
+
+/// Whether there is anything to read in another language. What was translated stays, also when nobody can go on with it.
+pub fn Session.shows_translation(s: Session, w: World) -> bool {
+    if s.translations.into() is .None { return false }
+    if s.is_translation_chosen && s.can_translate(w) { return true }
+    for line in s.lines {
+        if (s.translations.translates(number(line.language)) || line.translation is .Some(_)) && (s.is_translation_chosen || is_surely_another_language(line.text)) { return true }
+    }
+    false
+}
+
+/// The AI failed, and is asked again a little later.
+pub fn Session.is_translation_paused(s: Session, w: World) -> bool { s.translations.into() is .Some(_) && s.can_translate(w) && s.translations.is_unsupported() }
+
+/// Translates this call, with what was said so far, or stops.
+pub fn Session.translate(mut s: Session, mut w: World, into: Option<baruch_core.prompts.Language>) {
+    let wanted: Option<u64> = if into is .Some(l) { .Some(number(l)) } else { .None }
+    if s.stage != .Listening || wanted == s.translations.into() { return }
+    s.start_translating(mut w, into)
+    s.is_translation_chosen = wanted is .Some(_)
+    let all = [(l.n, l.language) for l in s.lines if l.held_until is .None]
+    for (n, language) in all { s.translate_line(mut w, n, language, true) }
+    if s.has_notes { s.set_questions(mut w, s.questions_on_screen()) }
+}
+
+/// Answers change with every word written; most of the time their questions don't.
+pub fn Session.watch_questions(mut s: Session, mut w: World) -> bool {
+    if !s.has_notes || s.stage != .Listening { return false }
+    let questions = s.questions_on_screen()
+    if questions == s.known_questions { return false }
+    s.known_questions = questions.clone()
+    s.set_questions(mut w, questions)
+    true
+}
+
+/// Once every line is done, or there was time enough. The last translations come after the call was saved.
+pub fn Session.finish_translating(mut s: Session, mut w: World) {
+    s.translates_until = .None
+    s.use_translator(false)
+    w.keep_translations(s)
+    // Nothing more is translated. What is can still be read.
+    let lines = [l.translation.clone() for l in s.lines]
+    let questions = s.questions.clone()
+    s.start_translating(mut w, .None)
+    for i in 0..lines.len() { s.lines[i].translation = lines[i].clone() }
+    s.questions = questions
+}

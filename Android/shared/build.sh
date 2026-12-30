@@ -1,4 +1,5 @@
 #!/bin/bash
+# The way back, for ./gradlew -PcallsInSwift: the app itself has no Swift any more (core/phone.md).
 # Builds the shared code for Android into third_party/swift/: the Blood core, the Swift that calls it, and the Swift libraries
 # that needs. Run it again after changing core/blood, BaruchNotes or the bridge. Needs Swift from swift.org and its SDK for Android, both the version below, and the NDK.
 set -euo pipefail

@@ -176,6 +176,19 @@ pub fn Topics.step(mut t: Topics, settings: Settings, now: Moment, move event: E
     out
 }
 
+@derive(Copy, Eq, Show)
+pub enum Asked { Nothing, Check, Accounts, Web }
+
+/// What the request under way is for.
+pub fn Topics.asked(t: Topics, request: u64) -> Asked {
+    let .Some(run) = t.run else { return .Nothing }
+    if run.request != request { return .Nothing }
+    match run.stage { .Checking { .. } => .Check, .Listing { .. } => .Nothing, .Reading { .. } => .Accounts, .Searching { .. } => .Web }
+}
+
+/// The lines that the next check still needs.
+pub fn Topics.waiting(t: Topics) -> Vec<u64> { [u.line for u in t.unread] }
+
 /// When to send the next `Tick`, if nothing else happens before.
 pub fn Topics.wake_at(t: Topics, settings: Settings) -> Option<i64> {
     if t.run is .Some(run) { .Some(run.by + settings.grace) } else { .None }

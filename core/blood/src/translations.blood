@@ -132,6 +132,8 @@ pub struct Translations {
     priv next_id: u64 = 1
 }
 
+pub fn Translations.new() -> Translations { Translations {} }
+
 pub fn Translations.step(mut t: Translations, patience: i64, now: i64, move event: Event) -> Vec<Action> {
     let out: Vec<Action> = []
     if t.current is .Some(current) && current.stage is .Translating { request, by } && now - by >= 0 {
@@ -190,6 +192,21 @@ pub fn Translations.step(mut t: Translations, patience: i64, now: i64, move even
     }
     out
 }
+
+/// Whether text in this language gets a translation, as far as is known.
+pub fn Translations.translates(t: Translations, language: u64) -> bool {
+    if t.into is .None || t.into == .Some(language) { return false }
+    let known = t.availability(language)
+    known is .Some(_) && known != .Some(.Unsupported)
+}
+
+/// Nothing that was tried can be translated.
+pub fn Translations.is_unsupported(t: Translations) -> bool {
+    let tried = [k for k in t.known if k.availability is .Some(_)]
+    tried.len() > 0 && [k for k in tried if k.availability != .Some(.Unsupported)].len() == 0
+}
+
+pub fn Translations.into(t: Translations) -> Option<u64> { t.into }
 
 /// When to send the next `Tick`, if nothing else happens before.
 pub fn Translations.wake_at(t: Translations) -> Option<i64> {

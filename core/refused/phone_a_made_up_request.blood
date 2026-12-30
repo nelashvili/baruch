@@ -1,0 +1,8 @@
+// privacy_violation
+namespace baruch_core.attempt
+
+pub fn attempt(text: str) -> baruch_core.phone.asks.Ask {
+    baruch_core.phone.asks.Ask {
+        instructions: "", prompt: text.clone(), schema: .None, effort: .Low, seconds: 20.0, model: .Main, tools: .Web, allowed: [], job: .Lookup, is_by_hand: false,
+    }
+}

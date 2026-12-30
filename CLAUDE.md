@@ -6,7 +6,7 @@
 - **Whole made-up calls,** with a stand-in for the AI: `Tests/whole-calls.sh` on the Mac, `ANDROID_SERIAL=emulator-5580 Android/whole-calls.sh` in an emulator. Both check what was asked, shown and saved, and that nothing private gets to the web. The calls are in `Tests/stand-in/`.
 - **Build:** `./build.sh` makes `build/Baruch.app`, signed for development.
 - **Release:** `./release.sh <version>` makes a signed and notarized DMG in `build/`. It needs a clean working tree and publishes nothing. It also makes the `-update.zip` that installed copies update from: both go on the GitHub release. The top of the README names the newest Mac and Android versions: change it with each release.
-- **Android:** in `Android/`. `./gradlew testDebugUnitTest` tests it, `Android/release.sh <version>` makes a signed APK and its `-update.apk`. Run `shared/build.sh` there after changing shared Swift code or the core. `core/phone-check.sh` runs the recorded cases on a connected phone and installs nothing.
+- **Android:** in `Android/`. `./gradlew testDebugUnitTest` tests it, `Android/release.sh <version>` makes a signed APK and its `-update.apk`. It has no Swift: calls run in the Blood core, which Gradle builds (`core/phone.md`). Until that is proven, `-PcallsInSwift` builds the app with the Swift it had before, after `shared/build.sh`. `core/phone-check.sh` runs the recorded cases on a connected phone and installs nothing.
 
 A local build has the same ID as the app in `/Applications`, so both use the same settings. To try one without touching those, give a copy its own ID and sign it again.
 
