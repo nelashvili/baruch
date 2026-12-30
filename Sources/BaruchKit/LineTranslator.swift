@@ -45,6 +45,8 @@ final class LineTranslator {
     @ObservationIgnored private var failures: [Job.Target: Int] = [:]
     /// Counts the times availability was asked for, and which of them each language's answer is from. 0 is none yet.
     @ObservationIgnored private var asks = 0
+    /// The languages in the order in which they came up.
+    @ObservationIgnored private var heard: [CallLanguage] = []
     @ObservationIgnored private var answered: [CallLanguage: Int] = [:]
     @ObservationIgnored private var worker: Task<Void, Never>?
     /// Changes with every new start, so what comes late for the last one is thrown away.
@@ -64,7 +66,7 @@ final class LineTranslator {
         into = language
         (lines, questions, availability) = ([:], [:], [:])
         (newQuestions, newLines, earlierLines, current) = ([], [], [], nil)
-        (questionsOnScreen, failures, answered) = ([], [:], [:])
+        (questionsOnScreen, failures, answered, heard) = ([], [:], [:], [])
     }
 
     /// Translates nothing more. What is translated can still be read.
@@ -113,7 +115,7 @@ final class LineTranslator {
 
     /// Languages the user has to download before the rest can be translated.
     var neededDownload: (from: String, to: String)? {
-        guard let into, let from = availability.first(where: { $0.value == .needsDownload })?.key else { return nil }
+        guard let into, let from = heard.first(where: { availability[$0] == .needsDownload }) else { return nil }
         return (from.forTranslation.minimalIdentifier, into.forTranslation.minimalIdentifier)
     }
 
@@ -124,7 +126,7 @@ final class LineTranslator {
     /// The old answers hold until then, so the tab doesn't come and go.
     @discardableResult
     func recheck() -> Task<Void, Never> {
-        let (run, languages) = (run, Array(answered.keys))  // Also those whose first answer is still to come.
+        let (run, languages) = (run, heard)  // Also those whose first answer is still to come.
         return Task { [weak self] in
             for language in languages { await self?.ask(about: language, in: run) }
             if self?.run == run { self?.work() }
@@ -136,7 +138,10 @@ final class LineTranslator {
         guard run == self.run, let into else { return }
         asks += 1
         let ask = asks
-        if answered[language] == nil { answered[language] = 0 }
+        if answered[language] == nil {
+            answered[language] = 0
+            heard.append(language)
+        }
         let found = await translator.availability(from: language.forTranslation, to: into.forTranslation)
         guard run == self.run, ask > answered[language, default: 0] else { return }
         answered[language] = ask
