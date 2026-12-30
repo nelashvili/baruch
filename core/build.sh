@@ -99,6 +99,7 @@ refused() {
 case ${1:-all} in
     all) mac; android ;;
     mac) mac ;;
+    package) cd "$BLOOD_PACKAGE"; mac "$2" ;;  # For Android/core/host.sh: a changed copy of the core.
     android) android ;;
     test) shift; "$blood" test "$@"; [ $# -gt 0 ] || refused ;;
     check) shift; check "$@" ;;

@@ -98,11 +98,11 @@ For the Mac you need Xcode 27 or later, and `cmake` (`brew install cmake`) for t
 ./build.sh && open build/Baruch.app
 ```
 
-For Android you need its SDK with the NDK, JDK 21, and [Swift](https://www.swift.org/install/) with its SDK for Android, at the version in `Android/shared/build.sh`:
+For Android you need its SDK with the NDK, JDK 21, and a Mac with Apple silicon:
 
 ```sh
 cd Android
-speech/fetch.sh && shared/build.sh
+speech/fetch.sh
 ./gradlew installDebug
 ```
 
