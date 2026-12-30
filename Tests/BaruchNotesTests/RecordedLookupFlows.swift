@@ -39,7 +39,7 @@ struct RecordedLookupFlows {
                 run.lookups.stop()
             }
             let failed = CoreFunction.mode.counts.failures - failures
-            #expect(mode.traps || mode.kind == .broken ? failed > 1_000 : failed == 0)
+            #expect(usesBlood && (mode.traps || mode.kind == .broken) ? failed > 1_000 : failed == 0)
         }
     }
 

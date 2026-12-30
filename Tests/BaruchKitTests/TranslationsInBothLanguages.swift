@@ -41,7 +41,7 @@ struct TranslationsInBothLanguages {
             let traps = Int.random(in: 0..<8, using: &random) == 0, isTranslating = swift.wakeAtInSwift != nil, before = swift
             let failures = CoreFunction.mode.counts.failures
             let came = blood.step(event, patience: 20_000, now: now, traps: traps), want = swift.stepInSwift(event, patience: 20_000, now: now)
-            #expect(CoreFunction.mode.counts.failures - failures == (traps && isTranslating ? 1 : 0))
+            #expect(CoreFunction.mode.counts.failures - failures == (usesBlood && traps && isTranslating ? 1 : 0))
             guard came.actions == want, came.wakeAt == swift.wakeAtInSwift, came.hasLinesLeft == swift.hasLinesLeftInSwift, blood == swift else {
                 Issue.record("\(now) \(event) in \(before)\n  blood \(came)\n        \(blood)\n  swift \(want)\n        \(swift)")
                 return

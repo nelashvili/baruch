@@ -64,7 +64,7 @@ struct FlowsInBothLanguages {
             let traps = isUnderWay && !swift.isOver && Int.random(in: 0..<10, using: &random) == 0
             var came: (actions: [Flow.Action], wakeAt: Int?) = ([], nil)
             let before = swift
-            let failedAsExpected = failures(traps ? 1 : 0) { came = blood.step(event, settings, now: now, traps: traps) }
+            let failedAsExpected = failures(traps && usesBlood ? 1 : 0) { came = blood.step(event, settings, now: now, traps: traps) }
             let want = swift.stepInSwift(event, settings, now: now), wakeAt = swift.wakeAtInSwift(settings)
             told.append("\(event)")
             #expect(failedAsExpected, "trap: \(traps) at \(event) in \(before)")
@@ -112,7 +112,7 @@ struct FlowsInBothLanguages {
             let traps = current != 0 && !swift.isOver && Int.random(in: 0..<10, using: &random) == 0
             var came: (actions: [Flow.Action], wakeAt: Int?) = ([], nil)
             let before = swift
-            let failedAsExpected = failures(traps ? 1 : 0) { came = blood.step(event, settings, now: now, traps: traps) }
+            let failedAsExpected = failures(traps && usesBlood ? 1 : 0) { came = blood.step(event, settings, now: now, traps: traps) }
             let want = swift.stepInSwift(event, settings, now: now), wakeAt = swift.wakeAtInSwift(settings)
             #expect(failedAsExpected, "trap: \(traps) at \(event) in \(before)")
             guard came.actions == want, came.wakeAt == wakeAt, blood == swift else {

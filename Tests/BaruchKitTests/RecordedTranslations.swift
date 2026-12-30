@@ -224,7 +224,7 @@ struct RecordedTranslations {
                 }
                 run.end()
             }
-            if mode.traps { #expect(CoreFunction.mode.counts.failures > failures + 500) }
+            if usesBlood, mode.traps { #expect(CoreFunction.mode.counts.failures > failures + 500) }
         }
     }
 
