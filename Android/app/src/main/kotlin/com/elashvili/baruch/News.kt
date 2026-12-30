@@ -99,7 +99,7 @@ class Report(json: JSONObject) {
     private fun date(seconds: Double) = instant(seconds + 978_307_200)
 }
 
-private fun instant(seconds: Double): Instant = Instant.ofEpochMilli((seconds * 1000).toLong())
+fun instant(seconds: Double): Instant = Instant.ofEpochMilli((seconds * 1000).toLong())
 fun JSONObject.text(name: String): String? = if (isNull(name)) null else get(name).toString()
 fun JSONObject.texts(name: String): List<String> = optJSONArray(name)?.let { all -> List(all.length(), all::getString) } ?: emptyList()
 fun <T> JSONObject.list(name: String, make: (JSONObject) -> T): List<T> = (optJSONArray(name) ?: JSONArray()).let { all -> List(all.length()) { make(all.getJSONObject(it)) } }

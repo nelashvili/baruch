@@ -61,13 +61,14 @@ class TalkActivity : Activity() {
             val voice = if (line.has("voice")) FloatArray(192) { if (it == line.getInt("voice")) 1f else 0f } else null
             baruch.heard(Line(line.getBoolean("me"), line.getString("text"), now - line.optDouble("seconds", 3.0), now, CallLanguage.valueOf(line.optString("language", "ENGLISH")), voice), began / 1000.0)
         }, (line.getDouble("after") * 1000).toLong())
-        baruch.onDone = { id, _, isWritten ->
+        baruch.onDone = { over ->
+            val id = over.id; val isWritten = over.isWritten
             write("finished", "$isWritten, ${baruch.spending.spent} dollars this month")
-            baruch.onDone = { _, _, isWritten -> write("written", "$isWritten") }  // Asked for again.
+            baruch.onDone = { write("written", "${it.isWritten}") }  // Asked for again.
             val then = talk.list("then") { it }
             for (what in then) main.postDelayed({ act(what) }, (what.getDouble("after") * 1000).toLong())
             main.postDelayed({
-                baruch.export(id) { write("export", it.toString()); if (talk.optBoolean("delete", true)) baruch.delete(listOf(id)); write("over", ""); baruch.spy = { _, _ -> }; baruch.onDone = { _, _, _ -> }; finish() }
+                baruch.export(id) { write("export", it.toString()); if (talk.optBoolean("delete", true)) baruch.delete(listOf(id)); write("over", ""); baruch.spy = { _, _ -> }; baruch.onDone = {}; finish() }
             }, ((then.maxOfOrNull { it.getDouble("after") + 2 } ?: 0.0) * 1000).toLong())
         }
         main.postDelayed({ baruch.listening = Baruch.Listening(); baruch.choices.userName = nameBefore; baruch.end(Baruch.Ending.USER) }, (talk.getDouble("end") * 1000).toLong())

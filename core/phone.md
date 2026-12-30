@@ -25,6 +25,7 @@ sends it. Only phone_asks.blood can make one, and one that searches the web only
   to the disk and then renamed. A saved call that can't be read is counted, told of and never touched. One that couldn't be written is in
   `World.unsaved`, and is written again as it is then: every 30 seconds, when it is opened or changed, and with each save while the call goes on.
   Or with the command `saveAgain`. The `calls` news lists them as `unsaved`, and `done` waits for the last write and says `isUnsaved` if that failed.
+  It also has the call's title and beginning, for its notification.
 
 ## Threads
 

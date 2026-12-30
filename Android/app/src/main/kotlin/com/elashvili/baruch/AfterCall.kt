@@ -1,5 +1,11 @@
 package com.elashvili.baruch
 
+/** A call that is over. `isSaved` is whether anything of it is kept, and `isNamed` is false for a title that Baruch only made up. */
+data class Over(val id: String, val isSaved: Boolean, val isWritten: Boolean, val title: String? = null, val isNamed: Boolean = false, val began: java.time.Instant? = null) {
+    /** With the time where the title alone doesn't tell it from other calls. */
+    val name get() = title?.let { if (isNamed || began == null) it else "$it, ${time(began)}" }
+}
+
 /**
  * Decides how long Baruch goes on once a call is over: until its notes are written, and then until everything is saved, because
  * Android may end an app that does nothing, and what is only in memory would be lost. Times are in milliseconds while the phone is awake.
@@ -38,7 +44,7 @@ class AfterCall {
             else -> null
         }
 
-        /** The title and the text of the notification for a call that is over. `recording` says when its sound goes. */
+        /** What to say of a call that is over, and what else. `recording` says when its sound goes. */
         fun told(isWritten: Boolean, isUnsaved: Boolean, hasKey: Boolean, recording: String?): Pair<String, String?> = Pair(
             if (isWritten) "Your notes are ready" else if (isUnsaved) "The transcript isn't saved yet" else "The transcript is saved",
             listOfNotNull(

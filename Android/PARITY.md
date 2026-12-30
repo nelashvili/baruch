@@ -31,6 +31,7 @@ with a stand-in app that plays made-up speech as the other side of an internet c
 - **Only Claude translates.** On the Mac, macOS takes over when Claude can't be reached. Android's own translator has no Hebrew (asked on this phone), so lines stay as they were said and are translated once Claude answers again. What still waits a few seconds after the call stays in the original.
 - **Claude only**, with your own API key and a monthly limit. The Mac uses Claude Code, Codex, Antigravity or Copilot, which don't run on a phone.
 - **Setup.** Developer options and wireless debugging, once. After a restart the phone needs Wi-Fi once before Baruch can hear calls.
+- **A notification for each call that is over** names it, and a tap opens it. It isn't there while the phone is locked, because the name says what the call was about.
 - **The sound of a call is on the phone's disk** during the call and for 10 minutes to 72 hours after it, as chosen in Settings. Until then it can be played, shared, saved, or kept for good. The Mac never writes it.
 - **Deleting a call is for good.** The phone has no Trash.
 - **Shared text** has English dates unless the notes are in Hebrew. A Mac can also write notes in other languages, with their dates.

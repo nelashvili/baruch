@@ -58,8 +58,9 @@ class Baruch(private val context: Context) {
     }
 
     private var onShared: (JSONObject) -> Unit = {}
-    /** Called when a call is over: its id, whether anything of it is kept (`unsaved` says if that isn't on the disk), and whether its notes are written. */
-    var onDone: (String, Boolean, Boolean) -> Unit = { _, _, _ -> }
+    /** Called when a call is over. `unsaved` says if it isn't on the disk. */
+    var onDone: (Over) -> Unit = {}
+    val overNotes = OverNotes(context, this)
     /** Called when `unsaved` has changed. */
     var onUnsaved: () -> Unit = {}
     /** For checks: all news as it comes. */
@@ -88,12 +89,12 @@ class Baruch(private val context: Context) {
             "done" -> {
                 val id = json.getString("id")
                 tellUnsaved(if (json.optBoolean("isUnsaved")) unsaved + id else unsaved - id)
-                onDone(id, json.getBoolean("isSaved"), json.getBoolean("isWritten"))
+                onDone(Over(id, json.getBoolean("isSaved"), json.getBoolean("isWritten"), json.text("title"), json.optBoolean("isNamed"), json.text("began")?.toDouble()?.let(::instant)))
             }
         }
     }
 
-    private fun tellUnsaved(new: Set<String>) { if (new != unsaved) { unsaved = new; onUnsaved() } }
+    private fun tellUnsaved(new: Set<String>) { if (new != unsaved) { unsaved = new; overNotes.savedMore(); onUnsaved() } }
 
     // MARK: For `Usage`
 
@@ -215,7 +216,7 @@ class Baruch(private val context: Context) {
     fun saveAgain() = shared.send("saveAgain")
     /** Since the start. */
     val deleted = mutableSetOf<String>()
-    fun delete(ids: List<String>) { Usage.used(UsageAction.DELETE); deleted += ids; shared.send("delete", "ids" to ids); ids.forEach(recordings::delete) }
+    fun delete(ids: List<String>) { Usage.used(UsageAction.DELETE); deleted += ids; shared.send("delete", "ids" to ids); ids.forEach { recordings.delete(it); overNotes.drop(it) } }
     /** The notes as text, for other apps: plain, html, markdown, title and fileName. */
     fun export(id: String, onReady: (JSONObject) -> Unit) { onShared = onReady; shared.send("share", "id" to id) }
 }

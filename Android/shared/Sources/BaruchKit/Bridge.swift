@@ -78,8 +78,9 @@ private struct Report: Encodable {
     var error: String?
 }
 private struct Shared: Encodable { var kind, title, fileName, plain, html, markdown: String }
-/// `isSaved` is whether anything of the call is kept. `isUnsaved` is only there if the last write failed.
-private struct Done: Encodable { var id: UUID; var isSaved, isWritten: Bool; var isUnsaved: Bool? }
+/// `isSaved` is whether anything of the call is kept. `isUnsaved` is only there if the last write failed. The rest is what to call it,
+/// if it is kept: with a name Baruch only made up, `isNamed` is false.
+private struct Done: Encodable { var id: UUID; var isSaved, isWritten: Bool; var isUnsaved: Bool?; var title: String?; var isNamed: Bool?; var began: Double? }
 private struct FileProblem: Encodable { var name, why: String }
 /// See Usage.swift: a name from a list, and numbers, yes or no, or names from lists.
 private struct Used: Encodable { var name: String; var values: [String: UsageValue] }
@@ -106,7 +107,11 @@ extension UsageValue: Encodable {
         }
         call = PhoneCall(folder: folder, makeAssistant: make) { await MainActor.run { make(Bridge.current?.call.settings ?? .init()) } }
         call.settings = settings
-        call.onDone = { [library = call.library] in send("done", 0, Done(id: $0, isSaved: $1, isWritten: $2, isUnsaved: library.isUnsaved($0) ? true : nil)) }
+        call.onDone = { [library = call.library] in
+            let call = $1 ? library.call($0) : nil
+            send("done", 0, Done(id: $0, isSaved: $1, isWritten: $2, isUnsaved: library.isUnsaved($0) ? true : nil, title: call?.title,
+                                 isNamed: call.map { $0.title != $0.firstTitle }, began: call?.began.timeIntervalSince1970))
+        }
         Usage.report = { event in
             send("usage", 0, Used(name: event.name.rawValue, values: .init(uniqueKeysWithValues: event.values.map { ($0.key.rawValue, $0.value) })))
         }

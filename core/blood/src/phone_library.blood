@@ -276,6 +276,12 @@ priv fn World.tell_done(mut w: World, one: Over) {
     told.put_flag("isSaved", one.is_saved)
     told.put_flag("isWritten", one.is_written)
     if w.is_unsaved(one.id) { told.put_flag("isUnsaved", true) }
+    // What to call it. With a name Baruch only made up, it takes the time to tell it from others.
+    if one.is_saved && w.call(one.id) is .Some(call) {
+        told.put_text("title", call.title)
+        told.put_flag("isNamed", !baruch_core.text.same(call.title, call.first_title()))
+        told.put_number("began", call.began + EPOCH)
+    }
     told.close()
     w.tell("done", told.text())
 }
