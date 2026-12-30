@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -113,7 +114,8 @@ val theme: Shades @Composable get() = shades.current
 
 /** `options` are what is shown and what it stands for. */
 @Composable fun <T> Tabs(options: List<Pair<String, T>>, selected: T, modifier: Modifier = Modifier, onSelect: (T) -> Unit) =
-    Row(modifier.clip(RoundedCornerShape(20.dp)).background(theme.fill).padding(3.dp)) {
+    // In a second row if large text needs it.
+    FlowRow(modifier.clip(RoundedCornerShape(20.dp)).background(theme.fill).padding(3.dp)) {
         for ((name, value) in options) {
             val isOn = value == selected
             Box(Modifier.clip(RoundedCornerShape(17.dp)).background(if (isOn) theme.raised else Color.Transparent).selectable(isOn, role = Role.Tab) { onSelect(value) }
