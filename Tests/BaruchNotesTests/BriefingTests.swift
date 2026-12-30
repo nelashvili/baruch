@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import BaruchNotes
 
@@ -205,5 +206,61 @@ struct BriefingTests {
         #expect(fake.saved("input").contains("We sell boats"))
         #expect(fake.saved("input").contains("Rafi leads sales"))
         call.cancel()
+    }
+}
+
+/// How the time for a briefing is shared out.
+@MainActor
+struct BriefingTimeTests {
+    /// Answers at once, and keeps how long each part may take.
+    private final class Fake: Assistant {
+        let listing = Mutex<Duration?>(nil), run = Mutex<Duration?>(nil)
+        let takes: Duration
+        let canLookUp: Bool
+        init(takes: Duration = .zero, canLookUp: Bool = true) { (self.takes, self.canLookUp) = (takes, canLookUp) }
+        func stream(_ request: AssistantRequest) -> AsyncThrowingStream<AssistantPart, any Error> {
+            run.withLock { $0 = request.timeout }
+            return AsyncThrowingStream {
+                $0.yield(.reply(AssistantReply(text: "- Fact [Mail]", usage: ClaudeUsage(calls: 1))))
+                $0.finish()
+            }
+        }
+        func account() async throws -> ClaudeAccount { throw ClaudeError.notInstalled }
+        func prepare(_ request: AssistantRequest) {}
+        func stopWaiting() {}
+        func lookUpTools(timeout: Duration) async throws -> ClaudeCLI.LookUp {
+            listing.withLock { $0 = timeout }
+            try await Task.sleep(for: takes)
+            return .init()
+        }
+    }
+
+    @Test func aThirdIsForTheToolsAndTheRunGetsTheRest() async throws {
+        let fake = Fake(takes: .milliseconds(50))
+        #expect(try await Briefing(language: .english).write(using: fake).text == "- Fact [Mail]")
+        #expect(fake.listing.withLock { $0 } == .seconds(20))
+        let run = try #require(fake.run.withLock { $0 })
+        #expect(run <= .seconds(60) - .milliseconds(50) && run > .seconds(20))
+    }
+
+    @Test func theRunAlwaysGetsTwentySeconds() async throws {
+        let fake = Fake()
+        _ = try await Briefing(language: .english, timeLimit: .seconds(3)).write(using: fake)
+        #expect(fake.listing.withLock { $0 } == .seconds(1) && fake.run.withLock { $0 } == .seconds(20))
+    }
+
+    @Test func oneThatIsStoppedAsksNothingMore() async throws {
+        let fake = Fake(takes: .seconds(600))
+        let run = Task { try await Briefing(language: .english).write(using: fake) }
+        #expect(await eventually { fake.listing.withLock { $0 } != nil })
+        run.cancel()
+        await #expect(throws: CancellationError.self) { try await run.value }
+        #expect(fake.run.withLock { $0 } == nil)
+    }
+
+    @Test func withoutConnectorsNothingIsAsked() async throws {
+        let fake = Fake(canLookUp: false)
+        await #expect(throws: ClaudeError.self) { try await Briefing(language: .english).write(using: fake) }
+        #expect(fake.listing.withLock { $0 } == nil && fake.run.withLock { $0 } == nil)
     }
 }
