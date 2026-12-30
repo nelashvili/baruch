@@ -19,6 +19,8 @@ final class PhoneCall {
         /// Nobody else translates on the phone.
         var translatesWithAssistant = true
         var hasKey = false
+        /// Another number for each new key. The key itself never comes here.
+        var keyNumber: Int?
         /// In dollars. Kotlin holds to it; here it only matters that it changed.
         var monthlyLimit: Double?
         /// Read-only tools of the accounts the user connected.
@@ -204,8 +206,9 @@ final class PhoneCall {
             isBriefing = false
         }
         callTranslator.allow(settings.translatesWithAssistant)
-        if settings.hasKey != old.hasKey || settings.monthlyLimit != old.monthlyLimit { notes?.assistant.startOver() }
-        if settings.hasKey != old.hasKey { callTranslator.use(settings.hasKey ? assistant : nil) }  // A new key is tried at once.
+        let isOtherKey = settings.hasKey != old.hasKey || settings.keyNumber != old.keyNumber
+        if isOtherKey || settings.monthlyLimit != old.monthlyLimit { notes?.assistant.startOver() }
+        if isOtherKey { callTranslator.use(settings.hasKey ? assistant : nil) }  // A new key is tried at once.
         translator.recheck()
         notes?.answersAutomatically = settings.isProactive
         // The end of a call must not wake what it just ended.

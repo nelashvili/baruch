@@ -310,7 +310,7 @@ pub fn Json.settings(j: Json, at: u64) -> Settings fails { Unreadable } {
     Settings {
         user_name: j.text(at, "userName")?, is_proactive: j.flag(at, "isProactive")?, looks_things_up: j.flag(at, "looksThingsUp")?, searches_web: j.flag(at, "searchesWeb")?,
         writes_briefing: j.flag(at, "writesBriefing")?, tells_voices_apart: j.flag(at, "tellsVoicesApart")?, translates_with_assistant: j.flag(at, "translatesWithAssistant")?,
-        has_key: j.flag(at, "hasKey")?, monthly_limit: j.maybe_number(at, "monthlyLimit")?, account_tools: j.texts(at, "accountTools")?,
+        has_key: j.flag(at, "hasKey")?, key_number: if j.find(at, "keyNumber") is .Some(_) { j.whole(at, "keyNumber")? } else { 0 }, monthly_limit: j.maybe_number(at, "monthlyLimit")?, account_tools: j.texts(at, "accountTools")?,
     }
 }
 

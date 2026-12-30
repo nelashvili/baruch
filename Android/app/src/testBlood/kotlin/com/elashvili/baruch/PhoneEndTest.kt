@@ -47,6 +47,23 @@ class PhoneEndTest {
         }
     }
 
+    @Test fun anotherKeyIsTriedAtOnce() {
+        TestPhone().use { phone ->
+            phone.load(); phone.start()
+            phone.perform("translate", "text" to "hebrew"); phone.rest(1000)
+            fun fail() { for (ask in phone.asks) phone.reply(ask.id, JSONObject().put("error", "key")) }
+            phone.say("We went through the plan for the launch in May and what is still open for the team.")
+            repeat(3) { phone.perform("answerNow"); phone.rest(500); fail(); phone.rest(500) }
+            assertTrue(phone.last("live").has("error"))
+            val before = phone.asks.size
+            phone.say("And the price stays as it was last year."); phone.rest(1000)
+            assertEquals("It is left alone", before, phone.asks.size)
+            phone.perform("settings", "settings" to TestPhone.settings().put("keyNumber", 1)); phone.rest(1000)
+            assertTrue(!phone.last("live").has("error"))
+            assertTrue(phone.asks.size > before)
+        }
+    }
+
     @Test fun anUpdateOnItsWayIsCalledOff() {
         talking().use { phone ->
             phone.perform("updateNotes"); phone.rest(100)

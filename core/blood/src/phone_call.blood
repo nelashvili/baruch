@@ -119,8 +119,9 @@ pub fn Session.settings_changed(mut s: Session, mut w: World, old: Settings) {
     let new = w.settings.clone()
     if !(new.writes_briefing && new.looks_things_up && new.is_proactive) { s.stop_briefing(mut w) }
     s.translates = new.translates_with_assistant
-    if s.has_notes && (new.has_key != old.has_key || new.monthly_limit != old.monthly_limit) { s.start_over() }
-    if new.has_key != old.has_key { s.use_translator(new.has_key && s.has_notes) }  // A new key is tried at once.
+    let is_other_key = new.has_key != old.has_key || new.key_number != old.key_number
+    if s.has_notes && (is_other_key || new.monthly_limit != old.monthly_limit) { s.start_over() }
+    if is_other_key { s.use_translator(new.has_key && s.has_notes) }  // A new key is tried at once.
     s.tell_translations(mut w, .Recheck)
     if s.has_notes {
         s.answers_by_itself(mut w, new.is_proactive)
