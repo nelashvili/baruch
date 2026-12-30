@@ -142,6 +142,12 @@ extension CoreFunction {
     public static let factsLeft = CoreFunction("lookups", baruch_cards_left)
 }
 
+// The two translators: exports_translations.blood.
+extension CoreFunction {
+    public static let translationsStep = CoreFunction("translation", baruch_translations_step)
+    public static let restsFailed = CoreFunction("translation", baruch_rests_failed)
+}
+
 // Models, limits and pauses: exports_requests.blood.
 extension CoreFunction {
     public static let limitMessage = CoreFunction("limits", baruch_limit_message)

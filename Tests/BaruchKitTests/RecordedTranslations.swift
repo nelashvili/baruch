@@ -209,11 +209,12 @@ struct RecordedTranslations {
     private static func check() async throws {
         let lines = try Data(contentsOf: file).split(separator: UInt8(ascii: "\n")).map { try JSONDecoder().decode(Line.self, from: Data($0)) }
         #expect(lines.count >= 300)
-        for mode in [(CoreFunction.Mode.Kind.blood, traps: false)] {
+        for mode in [(CoreFunction.Mode.Kind.blood, traps: false), (.swift, false), (.broken, false), (.blood, true)] {
             CoreFunction.mode.set(mode.0)
             let failures = CoreFunction.mode.counts.failures
             await inGroups(lines) { line in
                 let run = TranslationRun()
+                run.translator.trapsCore = mode.traps
                 for (number, (step, came)) in zip(line.script.steps, line.came).enumerated() {
                     let now = await run.perform(step, expecting: came)
                     if now != came {

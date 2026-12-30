@@ -10,12 +10,10 @@ final class CallTranslator: Translating {
     private struct State {
         var assistant: (any Assistant)?
         var isAllowed = true
-        var failures = 0
-        /// The AI is left alone until then, so not every line first waits for it to fail.
-        var restsUntil: Duration?
+        var rests = TranslationRests()
 
-        func active(at now: Duration) -> (any Assistant)? {
-            guard isAllowed, restsUntil.map({ $0 < now }) ?? true, let assistant else { return nil }
+        func active(at now: Int) -> (any Assistant)? {
+            guard isAllowed, rests.until.map({ $0 < now }) ?? true, let assistant else { return nil }
             return (assistant as? PausingAssistant)?.isPaused(.translation) == true ? nil : assistant
         }
     }
@@ -25,6 +23,7 @@ final class CallTranslator: Translating {
     /// How long the AI is left alone after it failed twice in a row.
     private let pause: Duration
     private let clock: FlowClock
+    private var now: Int { clock.now().inMilliseconds }
 
     /// The phone, where nobody else translates Hebrew, gives one that can't translate and a short pause.
     init(macOS: any Translating, pause: Duration = .seconds(120), clock: FlowClock = .real) { (self.macOS, self.pause, self.clock) = (macOS, pause, clock) }
@@ -40,7 +39,7 @@ final class CallTranslator: Translating {
 
     func allow(_ isAllowed: Bool) { state.withLock { $0.isAllowed = isAllowed } }
 
-    private var active: (any Assistant)? { state.withLock { $0.active(at: clock.now()) } }
+    private var active: (any Assistant)? { state.withLock { $0.active(at: now) } }
 
     func availability(from: Locale.Language, to: Locale.Language) async -> TranslationAvailability {
         guard let assistant = active, let pair = Self.names(from, to) else { return await macOS.availability(from: from, to: to) }
@@ -52,7 +51,7 @@ final class CallTranslator: Translating {
         if let assistant = active, let pair = Self.names(from, to) {
             do {
                 let translation = try await assistant.translate(text, from: pair.from, to: pair.to)
-                state.withLock { $0.failures = 0 }
+                state.withLock { $0.rests.failures = 0 }
                 active?.prepareToTranslate(from: pair.from, to: pair.to)  // Not once the call is over: nobody would stop it.
                 return translation
             } catch {
@@ -66,16 +65,20 @@ final class CallTranslator: Translating {
     }
 
     private func rest(after error: any Error) {
-        let pause: Duration? = state.withLock {
-            $0.failures += 1
-            let pause: Duration? = switch error as? ClaudeError {
-            case .usageLimit, .notLoggedIn, .notInstalled, .unavailable: .seconds(600)
-            default: $0.failures > 1 ? self.pause : nil
-            }
-            if let pause { $0.restsUntil = clock.now() + pause }
-            return pause
+        let problem: TranslationRests.Problem = switch error as? ClaudeError {
+        case .usageLimit: .usageLimit
+        case .notLoggedIn: .notLoggedIn
+        case .notInstalled: .notInstalled
+        case .unavailable: .unavailable
+        default: .other
         }
-        Logger.kit("translation").notice("The AI didn't translate a line, so macOS does\(pause == nil ? "" : ", and the next ones for a while", privacy: .public)")
+        let now = now
+        let rests = state.withLock {
+            let before = $0.rests.until
+            $0.rests.failed(problem, pause: pause.inMilliseconds, now: now)
+            return $0.rests.until != before
+        }
+        Logger.kit("translation").notice("The AI didn't translate a line, so macOS does\(rests ? ", and the next ones for a while" : "", privacy: .public)")
     }
 
     private static func names(_ from: Locale.Language, _ to: Locale.Language) -> (from: NotesLanguage, to: NotesLanguage)? {

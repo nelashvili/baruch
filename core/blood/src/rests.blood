@@ -1,0 +1,41 @@
+namespace baruch_core.rests
+
+// When the AI that translates is left alone, so that not every line first waits for it to fail: `CallTranslator`. macOS translates meanwhile, or
+// on the phone nobody. A request held back by a pause is neither a failure nor a success. The host keeps the state, behind its lock.
+
+/// Why it didn't translate a line.
+@derive(Copy, Eq, Show, bind.Pack)
+pub enum Problem {
+    UsageLimit
+    NotLoggedIn
+    NotInstalled
+    Unavailable
+    Other
+}
+
+@derive(Copy, Eq, Show, bind.Pack)
+pub struct Rests {
+    /// In a row.
+    failures: u64
+    /// It is asked again after that, in milliseconds as `now`.
+    until: Option<i64>
+}
+
+/// `pause` is how long after two failures in a row.
+@derive(bind.Pack)
+pub struct Failed {
+    pub before: Rests
+    pub problem: Problem
+    pub pause: i64
+    pub now: i64
+}
+
+pub fn failed(f: Failed) -> Rests {
+    let failures = f.before.failures + 1
+    let rest: Option<i64> = match f.problem {
+        // These don't pass from one line to the next.
+        .UsageLimit | .NotLoggedIn | .NotInstalled | .Unavailable => .Some(600000),
+        .Other => if failures > 1 { .Some(f.pause) } else { .None },
+    }
+    Rests { failures, until: if rest is .Some(time) { .Some(f.now + time) } else { f.before.until } }
+}

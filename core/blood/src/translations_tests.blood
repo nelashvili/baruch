@@ -1,0 +1,108 @@
+namespace baruch_core.translations
+
+// core/fixtures/translations.jsonl holds this to what the Swift did, and TranslationsInBothLanguages to today's Swift.
+
+priv const ENGLISH: u64 = 0
+priv const HEBREW: u64 = 1
+priv const GERMAN: u64 = 2
+
+priv fn into(language: u64) -> Translations {
+    let t = Translations {}
+    let _ = t.step(20000, 0, .Start { into: .Some(language), takes_questions: language < 2 })
+    t
+}
+priv fn line(id: u64) -> Event { .Line { id, language: ENGLISH, is_earlier: false } }
+priv fn asked_in(actions: Vec<Action>) -> u64 {
+    let last = 0u64
+    for a in actions { if a is .AskAbout { request, .. } | .Translate { request, .. } { last = request } }
+    last
+}
+priv fn target_in(actions: Vec<Action>) -> Option<Target> {
+    for a in actions { if a is .Translate { target, .. } { return .Some(target) } }
+    .None
+}
+
+/// The first line is being translated, by the request this gives.
+priv fn begun(mut t: Translations) -> u64 {
+    let _ = t.step(20000, 0, line(1))
+    let ask = asked_in(t.step(20000, 0, .Turn))
+    asked_in(t.step(20000, 0, .Answered { request: ask, availability: .Installed }))
+}
+priv fn done(mut t: Translations, request: u64) -> Vec<Action> { t.step(20000, 100, .Translated { request, has_text: true }) }
+
+test "questions first, then new lines in order, then earlier ones, newest first" {
+    let t = into(HEBREW)
+    let next = begun(mut t)
+    for id in [2u64, 3] { let _ = t.step(20000, 0, .Line { id, language: ENGLISH, is_earlier: true }) }
+    for id in [4u64, 5] { let _ = t.step(20000, 0, line(id)) }
+    let _ = t.step(20000, 0, .Questions { all: [Question { id: 0, language: .Some(ENGLISH) }, Question { id: 1, language: .Some(HEBREW) }] })
+    let order: Vec<Target> = []
+    while true {
+        let actions = done(mut t, next)
+        let .Some(target) = target_in(actions) else { break }
+        order.push(target)
+        next = asked_in(actions)
+    }
+    assert order == [Target.Question { id: 0 }, Target.Line { id: 4 }, Target.Line { id: 5 }, Target.Line { id: 3 }, Target.Line { id: 2 }]
+    assert !t.has_lines_left()
+}
+
+test "one that never comes back doesn't hold up the rest, and gets a second try" {
+    let t = into(HEBREW)
+    let first = begun(mut t)
+    let _ = t.step(20000, 0, line(2))
+    assert t.wake_at() == .Some(20000)
+    let late = t.step(20000, 20000, .Tick)
+    assert late[0] == .Cancel { request: first } && late[1] is .AskAbout { .. }
+    let second = t.step(20000, 20000, .Answered { request: asked_in(late), availability: .Installed })
+    assert target_in(second) == .Some(.Line { id: 2 })
+    assert done(mut t, first).is_empty()
+    let again = done(mut t, asked_in(second))
+    assert target_in(again) == .Some(.Line { id: 1 })
+    // After the second time the original stays.
+    let _ = t.step(20000, 100, .Translated { request: asked_in(again), has_text: false })
+    let _ = t.step(20000, 100, .Answered { request: t.next_id - 1, availability: .Installed })
+    assert !t.has_lines_left() && !t.is_working
+}
+
+test "what waits for a download is translated after what is said next" {
+    let t = into(HEBREW)
+    let _ = t.step(20000, 0, line(1))
+    let _ = t.step(20000, 0, line(2))
+    let ask = asked_in(t.step(20000, 0, .Turn))
+    assert asked_in(t.step(20000, 0, .Answered { request: ask, availability: .NeedsDownload })) == 0
+    assert !t.has_lines_left()
+    let _ = t.step(20000, 0, .Recheck)
+    let check = asked_in(t.step(20000, 0, .Turn))
+    assert t.step(20000, 0, .Answered { request: check, availability: .Installed }) == [Action.TakeTurn]
+    let _ = t.step(20000, 0, line(3))
+    assert target_in(t.step(20000, 0, .Turn)) == .Some(.Line { id: 3 })
+}
+
+test "of answers that overlap the one asked for last counts" {
+    let t = into(HEBREW)
+    let _ = begun(mut t)
+    let _ = t.step(20000, 0, .Recheck)
+    let _ = t.step(20000, 0, .Recheck)
+    let older = asked_in(t.step(20000, 0, .Turn))
+    let newer = asked_in(t.step(20000, 0, .Turn))
+    let _ = t.step(20000, 0, .Answered { request: newer, availability: .NeedsDownload })
+    let _ = t.step(20000, 0, .Answered { request: older, availability: .Installed })
+    assert t.known[0].availability == .Some(.NeedsDownload) && t.checks.is_empty()
+}
+
+test "a line that is gone gets no translation, and what comes late for the last start is dropped" {
+    let t = into(HEBREW)
+    let request = begun(mut t)
+    let _ = t.step(20000, 0, .Gone { lines: [1] })
+    assert !t.has_lines_left()
+    assert done(mut t, request).is_empty()
+
+    let old = into(HEBREW)
+    let first = begun(mut old)
+    assert old.step(20000, 0, .Start { into: .Some(GERMAN), takes_questions: false }) == [Action.Cancel { request: first }]
+    let next = begun(mut old)
+    assert next > first && done(mut old, first).is_empty() && done(mut old, next).len() == 1
+    // Its questions can't be told apart.
+    assert old.step(20000, 0, .Questions { all: [Question { id: 0, language: .Some(ENGLISH) }] }).is_empty()
+}

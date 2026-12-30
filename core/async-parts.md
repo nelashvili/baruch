@@ -70,6 +70,8 @@ When to ask, for what and where is decided in `lookups.blood`, what the call is 
 
 ## LineTranslator
 
+What comes next, and when to ask about a language, is decided in `translations.blood`, with `TranslationQueue` as the same in Swift. As for the lookups, the state is with the Swift side. Lines, questions and languages are numbers there, and `LineTranslator` keeps the texts and sends the requests.
+
 **In:** finished lines with their language, lines from before, the questions on screen, lines that are gone, `downloaded`. **Out:** `lines`, `questions`, whether a language is missing or can't be translated.
 
 - One text at a time: questions, then new lines in order, then earlier ones, newest first.
@@ -80,7 +82,7 @@ When to ask, for what and where is decided in `lookups.blood`, what the call is 
 
 **Must hold:** of answers about a language that overlap, the one asked for last counts. A line that is gone gets no translation. A text that never comes back doesn't hold up the rest.
 
-**Tests:** `LineTranslatorTests`.
+**Tests:** `RecordedTranslations` (whole calls, step by step, also with a core that traps at whatever comes during a translation), `TranslationsInBothLanguages`, `translations_tests.blood`, `LineTranslatorTests`.
 
 ## CallTranslator
 
@@ -88,6 +90,8 @@ When to ask, for what and where is decided in `lookups.blood`, what the call is 
 
 - 5 s for a line. After 2 failures in a row the AI rests 120 s (20 s on the phone); at a limit, or when it isn't there or signed in, at once and for 600 s.
 - A failure, a pause or a rest always leads to macOS. A pause isn't a failure.
+
+How long the AI rests is in `rests.blood`, with `TranslationRests` in Swift.
 
 **Must hold:** the line is tagged as text to translate and can't close its tag. Nothing is made ready for a call that is over. A reply that says more than the line isn't shown.
 
@@ -114,5 +118,5 @@ When to pause is `RequestPauses`, which takes the time as input and is recorded 
 
 ## For the redesign
 
-- Every timer above reads the real clock, and `lookupPrompt`, `matterPrompt` and `CallTally.values` ask for the time themselves. With the time as input, all of this can be recorded as `RequestPauses` is.
+- What is still in Swift reads the real clock, and `lookupPrompt`, `matterPrompt` and `CallTally.values` ask for the time themselves. With the time as input, all of this can be recorded as `RequestPauses` is.
 - What differs between Mac and phone is only the length of the translator's rest and who else can translate.
