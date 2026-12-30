@@ -259,7 +259,7 @@ public final class CallNotes {
     }
 
     /// Two pieces of background as one, without gaps for an empty one.
-    private static func join(_ background: String, _ more: String) -> String {
+    static func join(_ background: String, _ more: String) -> String {
         [background, more].map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.joined(separator: "\n\n")
     }
 

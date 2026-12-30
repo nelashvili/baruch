@@ -45,7 +45,7 @@ The two older files have an object with its own fields on each line, with `null`
 - Whatever waits for an AI: `core/async-parts.md`.
 - **What the Mac does and the port would get as input:** the language of a file (`language` in the cases), the text of a PDF or Word file, other encodings than UTF-8, a file's permissions.
 - Texts that say when a limit ends, which are told from now, such as "It resets in 2 hours".
-- The reader that finds the JSON in a reply (`HostAssistant.json`). It was moving to a file of its own when these were recorded.
+- The reader that finds the JSON in a reply (`JSONFinder`): not recorded yet.
 - What came out differently from one run to the next: see "Order".
 
 ## Traps
