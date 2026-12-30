@@ -51,7 +51,7 @@ final class CallLibrary {
     }
 
     /// Calls whose last write failed. What is in `calls` is newer than their files, or all there is of them.
-    @ObservationIgnored private var unsaved: Set<SavedCall.ID> = []
+    private(set) var unsaved: Set<SavedCall.ID> = []
     /// Between tries to write them. A call that goes on is also tried each time it is saved. Shorter in tests.
     @ObservationIgnored var retryInterval = Duration.seconds(30)
     @ObservationIgnored private var retry: Task<Void, Never>?

@@ -138,6 +138,13 @@ pub struct Failed {
     pub failure: Failure
 }
 
+/// A call that is over: `World.done`.
+pub struct Over {
+    pub id: str
+    pub is_saved: bool
+    pub is_written: bool
+}
+
 // MARK: The world
 
 pub struct World {
@@ -171,6 +178,8 @@ pub struct World {
     pub unsaved: Vec<str>
     /// When they are written again by themselves, by `ms`.
     pub saves_again_at: Option<i64>
+    /// Over, with a file still to be written before that is told.
+    pub overs: Vec<Over>
     pub failures: Vec<Failed>
     pub writings: Vec<Writing>
     pub my_voice: Option<MyVoice>

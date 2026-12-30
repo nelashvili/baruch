@@ -114,6 +114,26 @@ class PhoneFilesTest {
         }
     }
 
+    @Test fun whatIsNotSavedIsNamedAndTheEndSaysSo() {
+        val keyless = TestPhone.settings().put("hasKey", false)
+        fun TestPhone.unsaved() = last("calls").texts("unsaved")
+        for (isFull in listOf(false, true)) TestPhone(settings = keyless).use { phone ->
+            phone.load(); phone.calls.mkdirs(); phone.mayWrite(!isFull)
+            phone.start(); phone.say("One."); phone.perform("stop", "text" to "user")
+            // Not before it is known. Nothing came of it yet that could still fail.
+            assertEquals(1, phone.told.count { it.kind == "done" })
+            assertEquals(isFull, phone.last("done").optBoolean("isUnsaved"))
+            assertTrue(phone.last("done").getBoolean("isSaved"))
+            phone.rest(1000)
+            assertEquals(if (isFull) listOf(TestPhone.CALL) else emptyList(), phone.unsaved())
+            assertEquals("Only told when it is so", isFull, phone.last("calls").has("unsaved"))
+            phone.mayWrite(true); phone.perform("saveAgain"); phone.rest(200)
+            assertEquals(emptyList<String>(), phone.unsaved())
+            assertEquals(listOf("One."), phone.transcript())
+            assertEquals(1, phone.told.count { it.kind == "done" })
+        }
+    }
+
     @Test fun openingItTriesAtOnceAndOtherCallsDoNotHideTheProblem() {
         val good = examples.last { it.reads }
         TestPhone(mapOf(name(good.id) to good.written, "calls/broken.json" to "{ no call")).use { phone ->

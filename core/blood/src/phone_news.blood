@@ -168,6 +168,8 @@ priv fn Phone.calls(mut p: Phone) -> Vec<u8> {
     // Notes of any call, whatever the search.
     out.put_flag("isWriting", [0u64 for o in p.world.writings if o.is_written is .None].len() > 0)
     out.put_some("problem", p.world.problem)
+    // Those that are only in memory, or newer there.
+    if !p.world.unsaved.is_empty() { out.put_texts("unsaved", p.world.unsaved) }
     out.close()
     out.bytes()
 }

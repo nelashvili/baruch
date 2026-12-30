@@ -36,7 +36,7 @@ pub const CAREFUL: u64 = 2
 pub fn Phone.new(up: SetUp, ms: i64, date: f64) -> Phone {
     let world = World {
         settings: up.settings.clone(), ms, date, zone: up.zone.clone(), seed: up.seed, made: 0, folder: up.folder.clone(), transcripts: up.transcripts.clone(), last_request: 0,
-        last_session: 0, current: 1, open: [], queue: [], out: [], left_over: [], files_left_over: [], told: Told.new(), entries: [], is_loaded: false, unreadable: 0, problem: .None, unsaved: [], saves_again_at: .None,
+        last_session: 0, current: 1, open: [], queue: [], out: [], left_over: [], files_left_over: [], told: Told.new(), entries: [], is_loaded: false, unreadable: 0, problem: .None, unsaved: [], saves_again_at: .None, overs: [],
         failures: [], writings: [], my_voice: .None, has_my_voice: false, finders: Finders.none(), level: 0, is_careful: false,
     }
     let first = Session.new(mut world, "")
@@ -356,9 +356,9 @@ priv struct Command {
     line: Option<Heard>
 }
 
-priv const COMMANDS: [str; 19] = [
+priv const COMMANDS: [str; 20] = [
     "setUp", "settings", "start", "line", "stop", "answerNow", "updateNotes", "lookUp", "renameSpeaker", "renameCall", "delete", "writeNotes", "open", "search", "share", "addFile",
-    "removeFile", "forgetVoice", "translate",
+    "removeFile", "forgetVoice", "translate", "saveAgain",
 ]
 
 priv fn command_in(json: [u8]) -> Command fails { Unreadable } {
@@ -412,6 +412,8 @@ priv fn Phone.do_command(mut p: Phone, c: Command) {
     } else if c.kind == "open" {
         p.open = c.id.clone()
         if !is_careful && c.id is .Some(id) { p.world.save_again(.Some(id.clone())) }
+    } else if c.kind == "saveAgain" {
+        p.world.save_again(.None)
     } else if c.kind == "delete" {
         for i in 0..c.ids.len() {
             let id = c.ids[i].clone()

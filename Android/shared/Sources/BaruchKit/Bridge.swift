@@ -10,7 +10,7 @@ import Observation
 private struct Command: Decodable {
     enum Kind: String, Decodable {
         case setUp, settings, start, line, stop, answerNow, updateNotes, lookUp, renameSpeaker, renameCall, delete, writeNotes, open, search, share
-        case addFile, removeFile, forgetVoice, translate
+        case addFile, removeFile, forgetVoice, translate, saveAgain
     }
     var kind: Kind
     var folder, text, was, name: String?
@@ -66,6 +66,8 @@ private struct Calls: Encodable {
     /// Notes of any call, whatever the search.
     var isWriting: Bool
     var problem: String?
+    /// Those that are only in memory, or newer there. Missing if there are none.
+    var unsaved: [UUID]?
 }
 private struct Report: Encodable {
     var call: SavedCall
@@ -76,7 +78,8 @@ private struct Report: Encodable {
     var error: String?
 }
 private struct Shared: Encodable { var kind, title, fileName, plain, html, markdown: String }
-private struct Done: Encodable { var id: UUID; var isSaved, isWritten: Bool }
+/// `isSaved` is whether anything of the call is kept. `isUnsaved` is only there if the last write failed.
+private struct Done: Encodable { var id: UUID; var isSaved, isWritten: Bool; var isUnsaved: Bool? }
 private struct FileProblem: Encodable { var name, why: String }
 /// See Usage.swift: a name from a list, and numbers, yes or no, or names from lists.
 private struct Used: Encodable { var name: String; var values: [String: UsageValue] }
@@ -103,7 +106,7 @@ extension UsageValue: Encodable {
         }
         call = PhoneCall(folder: folder, makeAssistant: make) { await MainActor.run { make(Bridge.current?.call.settings ?? .init()) } }
         call.settings = settings
-        call.onDone = { send("done", 0, Done(id: $0, isSaved: $1, isWritten: $2)) }
+        call.onDone = { [library = call.library] in send("done", 0, Done(id: $0, isSaved: $1, isWritten: $2, isUnsaved: library.isUnsaved($0) ? true : nil)) }
         Usage.report = { event in
             send("usage", 0, Used(name: event.name.rawValue, values: .init(uniqueKeysWithValues: event.values.map { ($0.key.rawValue, $0.value) })))
         }
@@ -179,7 +182,7 @@ extension UsageValue: Encodable {
             return .init(id: saved.id, title: saved.title, appName: saved.appName, began: saved.began.timeIntervalSince1970, duration: saved.duration,
                          snippet: found.isEmpty ? nil : found,
                          status: library.writing.contains(saved.id) ? "Writing the notes…" : saved.final == nil ? "Final notes not written" : nil)
-        }, isWriting: !library.writing.isEmpty, problem: library.problem)
+        }, isWriting: !library.writing.isEmpty, problem: library.problem, unsaved: library.unsaved.isEmpty ? nil : library.unsaved.sorted { $0.uuidString < $1.uuidString })
     }
 
     private static func report(_ id: UUID, in library: CallLibrary) -> Report? {
@@ -215,6 +218,7 @@ extension UsageValue: Encodable {
         case .open:
             shown.open = command.id
             if let id = command.id { call.library.saveAgain(id) }
+        case .saveAgain: call.library.saveAgain()
         case .search: shown.query = (command.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         case .share:
             guard let id = command.id, let saved = call.library.call(id) else { return }

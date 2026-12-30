@@ -93,9 +93,11 @@ pub fn World.wrote(mut w: World, place: str, why_not: Option<str>) {
         // Told once until it is saved, not at every try.
         if !was_unsaved { w.trouble(.Saving, .CallNotSaved, true) }
         w.problem = .Some("This call couldn't be saved: $why")
-        if w.has_call(id) { w.unsaved.push(id) }
+        if w.has_call(id) { w.unsaved.push(id.clone()) }
     } else if w.unsaved.is_empty() { w.problem = .None }
     w.save_again_later()
+    for one in w.overs { if one.id == id { w.tell_done(one) } }
+    w.overs.retain { o => o.id != id }
 }
 
 pub fn World.delete(mut w: World, id: str) { w.out.push(.Delete { place: place_of_call(id) }) }
@@ -240,12 +242,21 @@ pub fn World.final_failed(mut w: World, session: u64, failure: Failure) {
     w.failed(.Notes, failure, false)
 }
 
+/// The call is over. `is_saved` is whether anything of it is kept. Told once it is known whether that is on disk too.
 pub fn World.done(mut w: World, id: str, is_saved: bool, is_written: bool) {
+    let one = Over { id: id.clone(), is_saved, is_written }
+    let file = place_of_call(id)
+    for o in w.out { if o is .Write { place, body: _ } && place == file { return w.overs.push(one) } }
+    w.tell_done(one)
+}
+
+priv fn World.tell_done(mut w: World, one: Over) {
     let told = Writer.new()
     told.open()
-    told.put_text("id", id)
-    told.put_flag("isSaved", is_saved)
-    told.put_flag("isWritten", is_written)
+    told.put_text("id", one.id)
+    told.put_flag("isSaved", one.is_saved)
+    told.put_flag("isWritten", one.is_written)
+    if w.is_unsaved(one.id) { told.put_flag("isUnsaved", true) }
     told.close()
     w.tell("done", told.text())
 }
