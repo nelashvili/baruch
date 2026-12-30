@@ -107,11 +107,15 @@ final class AppleTranscriber: Transcriber, @unchecked Sendable {
 
     func finish() async throws {
         try endInput()
-        try await analyzer.finalizeAndFinishThroughEndOfInput()
-        try await results.value
+        let (analyzer, results) = (analyzer, results)
+        try await Task {
+            try await analyzer.finalizeAndFinishThroughEndOfInput()
+            try await results.value
+        }.valueUnlessCancelled
     }
 
-    /// Ends the work at once. What was heard is lost.
+    /// Ends the work at once. What was heard is lost. Sometimes Apple's results then never end, so cancel whoever waits in
+    /// `finish` too.
     func cancel() { Task { await analyzer.cancelAndFinishNow() } }
 
     private func endInput() throws {
@@ -121,4 +125,20 @@ final class AppleTranscriber: Transcriber, @unchecked Sendable {
         defer { input.finish() }
         for part in try converter.flush() { input.yield(AnalyzerInput(buffer: part)) }
     }
+}
+
+extension Task where Success == Void, Failure == any Error {
+    /// Waits for it to end, or until whoever waits is cancelled, even if it never ends.
+    var valueUnlessCancelled: Void {
+        get async throws {
+            let (end, ended) = AsyncThrowingStream.makeStream(of: Never.self)
+            Task<Void, Never> { ended.finish(throwing: await result.failure) }
+            for try await _ in end {}
+            try Task<Never, Never>.checkCancellation()
+        }
+    }
+}
+
+private extension Result {
+    var failure: Failure? { if case .failure(let error) = self { error } else { nil } }
 }
