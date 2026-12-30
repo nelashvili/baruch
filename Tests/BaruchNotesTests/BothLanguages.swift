@@ -162,9 +162,10 @@ struct BothLanguages {
     func queriesAreJudgedTheSame() {
         var random = SystemRandomNumberGenerator()
         let numbers = ["2026", "19", "20", "1", "12", "-", "-", " ", "16", "3", "٣", "５", "2026-12-16", "16-12-2026", "x"]
+        let split = ["2026", "19", "12", "16", "31", "32", "1", "0", "050", "123", "250", "000", "4567", "٣", "５", ".", ".", ",", ",", "/", "-", " ", ", ", "(", ")", "–", "\u{A0}", "\n", "_", "\u{200E}", "x", ":", "2026/12/16", "16.12.2026", "1,250,000", "17.4.1"]
         let words = ["@", "a", " ", ".", ":", "http", "HTTPS", "://", "www", "site", "ext", "InTitle", "cache", "_", "'", "é", "ש", "1", "-", "\"", "/"]
         for _ in 0..<Self.rounds(6_000) {
-            for query in [Self.text(&random, of: numbers), Self.text(&random, of: words), Self.text(&random)] {
+            for query in [Self.text(&random, of: numbers), Self.text(&random, of: split, most: 9), Self.text(&random, of: split, most: 30), Self.text(&random, of: words), Self.text(&random)] {
                 #expect(LookupDecision.isPrivate(query) == LookupInSwift.isPrivate(query), "\(query.debugDescription)")
                 #expect(Self.same([LookupDecision.line(query, most: 9)], [LookupInSwift.line(query, most: 9)]), "\(query.debugDescription)")
             }

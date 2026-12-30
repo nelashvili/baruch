@@ -53,6 +53,7 @@ enum LookupInSwift {
             || query.matches(of: /\d[\d \-]{6,}\d/).contains {
                 $0.output.wholeMatch(of: /(?:(?:19|20)\d\d(?:-\d\d?-\d\d?)?|\d\d?-\d\d?-(?:19|20)\d\d)(?:[ \-]+(?:(?:19|20)\d\d(?:-\d\d?-\d\d?)?|\d\d?-\d\d?-(?:19|20)\d\d))?/) == nil
             }
+            || SplitNumber.isIn(query)
     }
 
     static func unseen(_ topic: MatterDecision.Topic, after earlier: [MatterDecision.Topic]) -> MatterDecision.Topic? {

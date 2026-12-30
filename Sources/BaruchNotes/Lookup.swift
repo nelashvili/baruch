@@ -106,7 +106,7 @@ struct LookupDecision: Decodable, Equatable {
     }
 
     /// A search never needs an address, a link, a search operator or a long number, and those are what a planted instruction would send out.
-    /// Dates and years are fine: "rate decision 2026-12-16".
+    /// Dates, years, prices and versions are fine: "rate decision 2026-12-16".
     static func isPrivate(_ query: String) -> Bool {
         CoreFunction.isPrivate.ask { $0.put(query) } read: { try $0.bool() } orSwift: { LookupInSwift.isPrivate(query) }
     }
