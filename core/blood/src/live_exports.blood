@@ -1,0 +1,219 @@
+namespace baruch_core.c
+
+// What C and Swift call while a call goes on. The rules are the ones at the top of exports.blood.
+
+/// A handle to a new cutter for one side's sound, or 0.
+@export("baruch_clips_new")
+pub fn clips_new() -> u64 {
+    match std.hot.try_box_new_shared(baruch_core.clips.Cutter.new()) { .Ok(handle) => handle, .Err(_) => 0 }
+}
+
+/// Adds 16 kHz mono sound. Returns how many events wait for `baruch_clips_next`.
+@export("baruch_clips_add")
+pub fn clips_add(handle: u64, sound: [f32]) -> i64 {
+    std.hot.try_with_box_mut<baruch_core.clips.Cutter, i64>(handle) { mut c =>
+        c.add(sound)
+        c.events.len().to_i64()
+    } ?? -1
+}
+
+/// Ends the sound, and returns how many events wait.
+@export("baruch_clips_finish")
+pub fn clips_finish(handle: u64) -> i64 {
+    std.hot.try_with_box_mut<baruch_core.clips.Cutter, i64>(handle) { mut c =>
+        c.finish()
+        c.events.len().to_i64()
+    } ?? -1
+}
+
+/// 1 while there is speech in the clip being built, else 0.
+@export("baruch_clips_has_speech")
+pub fn clips_has_speech(handle: u64) -> i64 {
+    std.hot.try_with_box<baruch_core.clips.Cutter, i64>(handle) { c => if c.has_speech { 1 } else { 0 } } ?? -1
+}
+
+/// Takes the oldest event. `kind` is 0 for none, 1 for a clip that may end here, 2 when speech went on after that, 3 for
+/// a clip, and 4 for a clip whose last attempt stands. `start` is the first sample of a clip, counted from the start of
+/// the sound. `whole` is how long a clip of kind 1 will be if nobody speaks again. Returns the number of samples. When
+/// `out` has no room for them the event stays, to be asked for again.
+@export("baruch_clips_next")
+pub fn clips_next(handle: u64, mut kind: i32, mut start: i64, mut whole: i64, mut out: [f32]) -> i64 {
+    kind = 0
+    start = 0
+    whole = 0
+    let found = std.hot.try_with_box_mut<baruch_core.clips.Cutter, Taken>(handle) { mut c =>
+        let size = match c.events.front() {
+            .Some(.MayEnd { samples, .. }) => samples.len(),
+            .Some(.Clip { samples, .. }) => samples.len(),
+            .Some(.WentOn) | .None => 0,
+        }
+        if size > out.len() { Taken.TooLong(size.to_i64()) } else {
+            match c.events.pop_front() { .Some(event) => Taken.Event(event), .None => Taken.Nothing }
+        }
+    }
+    let .Some(taken) = found else { return -1 }
+    match move taken {
+        .Nothing => 0,
+        .TooLong(size) => size,
+        .Event(.WentOn) => {
+            kind = 2
+            0
+        }
+        .Event(.MayEnd { start: from, samples, whole: all }) => {
+            kind = 1
+            start = from.to_i64()
+            whole = all.to_i64()
+            std.slice.copy_from(mut out, samples).to_i64()
+        }
+        .Event(.Clip { start: from, samples, is_tried }) => {
+            kind = if is_tried { 4 } else { 3 }
+            start = from.to_i64()
+            whole = samples.len().to_i64()
+            std.slice.copy_from(mut out, samples).to_i64()
+        }
+    }
+}
+
+priv enum Taken {
+    Nothing
+    TooLong(i64)
+    Event(baruch_core.clips.Event)
+}
+
+/// Whether to begin on an attempt (kind 1) at once. `waiting` counts the clips of both sides that wait or are worked on.
+@export("baruch_clips_may_try")
+pub fn clips_may_try(waiting: u64, uses_whisper: bool, other_speaks: bool) -> bool {
+    baruch_core.clips.may_try(waiting, uses_whisper, other_speaks)
+}
+
+@export("baruch_clips_free")
+pub fn clips_free(handle: u64) -> bool { std.hot.try_box_drop<baruch_core.clips.Cutter>(handle) }
+
+/// A handle to a new timeline of both sides' sound, or 0. See `Settings` in echo.blood.
+@export("baruch_echo_new")
+pub fn echo_new(hold: f64, before: f64, after: f64, silence: f32) -> u64 {
+    let settings = baruch_core.echo.Settings { hold, before, after, silence }
+    match std.hot.try_box_new_shared(baruch_core.echo.Timeline.new(settings)) { .Ok(handle) => handle, .Err(_) => 0 }
+}
+
+/// Notes a bit of either side's sound, also a silent one. `level` is its root mean square. Returns 0.
+@export("baruch_echo_heard")
+pub fn echo_heard(handle: u64, is_them: bool, began: f64, ended: f64, level: f32) -> i64 {
+    std.hot.try_with_box_mut<baruch_core.echo.Timeline, i64>(handle) { mut t =>
+        t.heard(is_them, began, ended, level)
+        0
+    } ?? -1
+}
+
+/// What to do with a finished line of the user: 1 to hand it on at once, 2 to hand it on after a last look for an echo in
+/// the words, 3 to ask again at `until`, 4 to wait for its voice until then. 0 is a trap: do as for 3, for the full hold.
+/// `began` and `ended` are NaN if the engine doesn't tell.
+@export("baruch_echo_decide")
+pub fn echo_decide(handle: u64, began: f64, ended: f64, finished: f64, now: f64, microphone_only: bool, mut until: f64) -> i64 {
+    until = now
+    let line = baruch_core.echo.Line { spoken: .Some((began, ended)), finished }
+    let found = std.hot.try_with_box<baruch_core.echo.Timeline, baruch_core.echo.Verdict>(handle) { t => t.decide(line, now, microphone_only) }
+    match found {
+        .Some(.NoEcho) => 1,
+        .Some(.HandOn) => 2,
+        .Some(.Hold { until: at }) => {
+            until = at
+            3
+        }
+        .Some(.WaitForVoice { until: at }) => {
+            until = at
+            4
+        }
+        .None => -1,
+    }
+}
+
+@export("baruch_echo_free")
+pub fn echo_free(handle: u64) -> bool { std.hot.try_box_drop<baruch_core.echo.Timeline>(handle) }
+
+/// A handle to the Hebrew drafts of one side, or 0. See `Settings` in drafts.blood.
+@export("baruch_drafts_new")
+pub fn drafts_new(confidence: f64, hebrew: f64, words: u64) -> u64 {
+    let settings = baruch_core.drafts.Settings { confidence, hebrew, words }
+    match std.hot.try_box_new_shared(baruch_core.drafts.Drafts.new(settings)) { .Ok(handle) => handle, .Err(_) => 0 }
+}
+
+/// Whether this side is now known to speak Hebrew. Returns 0.
+@export("baruch_drafts_speaks")
+pub fn drafts_speaks(handle: u64, hebrew: bool) -> i64 {
+    std.hot.try_with_box_mut<baruch_core.drafts.Drafts, i64>(handle) { mut d =>
+        d.speaks(hebrew)
+        0
+    } ?? -1
+}
+
+/// The cutter has speech in the clip that the engine begun at sample `from` listens to. Returns 0.
+@export("baruch_drafts_speech")
+pub fn drafts_speech(handle: u64, from: i64) -> i64 {
+    std.hot.try_with_box_mut<baruch_core.drafts.Drafts, i64>(handle) { mut d =>
+        d.speech(from)
+        0
+    } ?? -1
+}
+
+/// What that engine heard: all pieces' UTF-8 one after another, and for each its length in bytes, when it began in seconds
+/// since the engine did, and how sure the engine is. The last two are NaN where it doesn't say. Returns 0, or -2 if the
+/// lengths don't add up; then nothing changes.
+@export("baruch_drafts_heard")
+pub fn drafts_heard(handle: u64, from: i64, is_done: bool, text: [u8], lengths: [u64], starts: [f64], confidences: [f64]) -> i64 {
+    if starts.len() != lengths.len() || confidences.len() != lengths.len() { return -2 }
+    let pieces: Vec<baruch_core.drafts.Piece> = []
+    let at = 0u64
+    for i in 0..lengths.len() {
+        if lengths[i] > text.len() - at { return -2 }
+        pieces.push(baruch_core.drafts.Piece { text: text[at..at + lengths[i]].to_vec(), start: known(starts[i]), confidence: known(confidences[i]) })
+        at += lengths[i]
+    }
+    if at != text.len() { return -2 }
+    std.hot.try_with_box_mut<baruch_core.drafts.Drafts, i64>(handle) { mut d =>
+        d.heard(from, is_done, pieces)
+        0
+    } ?? -1
+}
+
+priv fn known(x: f64) -> Option<f64> { if std.f64.is_nan(x) { .None } else { .Some(x) } }
+
+/// A clip that ends at sample `through` is done, with a line or without. Returns 1 if none of its draft was shown, 2 if
+/// the line takes the draft's place, and 3 if the draft only goes.
+@export("baruch_drafts_settle")
+pub fn drafts_settle(handle: u64, through: i64, has_line: bool) -> i64 {
+    let found = std.hot.try_with_box_mut<baruch_core.drafts.Drafts, baruch_core.drafts.Settled>(handle) { mut d => d.settle(through, has_line) }
+    match found {
+        .Some(.WasNotShown) => 1,
+        .Some(.Replaced) => 2,
+        .Some(.Removed) => 3,
+        .None => -1,
+    }
+}
+
+/// Writes the draft to show now to `out`, as much as fits, and returns its whole length in bytes. 0 shows none. It is only
+/// for the eyes: see drafts.blood.
+@export("baruch_drafts_shown")
+pub fn drafts_shown(handle: u64, mut out: [u8]) -> i64 {
+    let found = std.hot.try_with_box<baruch_core.drafts.Drafts, baruch_core.drafts.Shown>(handle) { d => d.shown() }
+    match found {
+        .Some(.Draft(text)) => {
+            let _ = std.slice.copy_bytes(mut out, text)
+            text.len().to_i64()
+        }
+        .Some(.Nothing) => 0,
+        .None => -1,
+    }
+}
+
+/// The call is over. Returns 0.
+@export("baruch_drafts_end")
+pub fn drafts_end(handle: u64) -> i64 {
+    std.hot.try_with_box_mut<baruch_core.drafts.Drafts, i64>(handle) { mut d =>
+        d.end()
+        0
+    } ?? -1
+}
+
+@export("baruch_drafts_free")
+pub fn drafts_free(handle: u64) -> bool { std.hot.try_box_drop<baruch_core.drafts.Drafts>(handle) }

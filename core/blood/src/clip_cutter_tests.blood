@@ -1,0 +1,121 @@
+namespace baruch_core.clips
+
+/// A buzzy tone with dips like syllables, as in ClipCutterTests.swift. The tests end it before a dip.
+priv fn voice(mut sound: Vec<f32>, seconds: f64, loudness: f32) {
+    for i in 0..(seconds * 16000.0).to_u64() {
+        let saw = (i % 40).to_f32() / 20.0 - 1.0
+        sound.push(saw * loudness * (if i % 4000 < 3200 { 1.0 } else { 0.1 }))
+    }
+}
+
+priv fn quiet(mut sound: Vec<f32>, seconds: f64) {
+    for _ in 0..(seconds * 16000.0).to_u64() { sound.push(0.0) }
+}
+
+/// What came out, in short: "may 2.3 of 2.8", "on" or "clip 0.0-2.8", with "tried" when the attempt stands. In seconds.
+priv fn story(sound: [f32], chunk: u64) -> Vec<str> {
+    let c = Cutter.new()
+    let told: Vec<str> = []
+    let at = 0u64
+    while at < sound.len() {
+        let end = std.num.min(at + chunk, sound.len())
+        c.add(sound[at..end])
+        at = end
+    }
+    c.finish()
+    while c.events.pop_front() is .Some(event) {
+        told.push(match event {
+            .MayEnd { samples, whole, .. } => "may ${tenths(samples.len())} of ${tenths(whole)}",
+            .WentOn => "on",
+            .Clip { start, samples, is_tried } => "clip ${tenths(start)}-${tenths(start + samples.len())}${if is_tried { " tried" } else { "" }}",
+        })
+    }
+    told
+}
+
+/// Rounded down.
+priv fn tenths(samples: u64) -> str { "${samples / 16000}.${samples % 16000 / 1600}" }
+
+test "a short clip can be tried half a second before it is cut" {
+    let sound: Vec<f32> = []
+    voice(mut sound, 2.2, 0.1)
+    quiet(mut sound, 3.0)
+    assert story(sound, 1600) == ["may 2.5 of 3.0", "clip 0.0-3.0 tried"]
+}
+
+test "speech that goes on makes the attempt worthless, and the next one counts" {
+    let sound: Vec<f32> = []
+    voice(mut sound, 1.2, 0.1)
+    quiet(mut sound, 0.5)
+    voice(mut sound, 1.2, 0.1)
+    quiet(mut sound, 3.0)
+    assert story(sound, 1600) == ["may 1.5 of 2.0", "on", "may 3.2 of 3.7", "clip 0.0-3.7 tried"]
+}
+
+test "a gap shorter than 0.3 s is no attempt" {
+    let sound: Vec<f32> = []
+    voice(mut sound, 1.0, 0.1)
+    quiet(mut sound, 0.2)
+    voice(mut sound, 1.0, 0.1)
+    quiet(mut sound, 3.0)
+    assert story(sound, 1600).len() == 2
+}
+
+test "a longer clip gains less, and the longest nothing" {
+    let sound: Vec<f32> = []
+    voice(mut sound, 6.2, 0.1)
+    quiet(mut sound, 2.0)
+    voice(mut sound, 11.2, 0.1)
+    quiet(mut sound, 2.0)
+    let told = story(sound, 1600)
+    assert told.len() == 3
+    assert told[0] == "may 6.5 of 6.7"
+    assert told[1] == "clip 0.0-6.7 tried"
+    assert !told[2].ends_with("tried")
+}
+
+test "a clip that passes ten seconds while it is quiet ends sooner" {
+    let sound: Vec<f32> = []
+    voice(mut sound, 9.45, 0.1)
+    voice(mut sound, 0.1, 0.1)
+    quiet(mut sound, 2.0)
+    assert story(sound, 1600) == ["may 9.8 of 10.0", "clip 0.0-10.0 tried"]
+}
+
+test "the last clip keeps its attempt only while it is quiet" {
+    let sound: Vec<f32> = []
+    voice(mut sound, 2.2, 0.1)
+    quiet(mut sound, 0.5)
+    assert story(sound, 1600) == ["may 2.5 of 3.0", "clip 0.0-2.7 tried"]
+    voice(mut sound, 1.0, 0.1)
+    assert story(sound, 1600) == ["may 2.5 of 3.0", "on", "clip 0.0-3.7"]
+}
+
+test "the size of the chunks does not matter" {
+    let sound: Vec<f32> = []
+    for _ in 0..3 {
+        voice(mut sound, 2.0, 0.05)
+        quiet(mut sound, 0.6)
+        voice(mut sound, 1.5, 0.2)
+        quiet(mut sound, 1.0)
+    }
+    let whole = story(sound, sound.len())
+    assert whole.len() > 6
+    assert story(sound, 77) == whole
+    assert story(sound, 1600) == whole
+}
+
+test "silence and sound that is no number give nothing" {
+    let sound: Vec<f32> = []
+    quiet(mut sound, 20.0)
+    assert story(sound, 1600).len() == 0
+    let broken: Vec<f32> = Vec.filled(160000, std.f32.NAN)
+    assert story(broken, 1600).len() == 0
+}
+
+test "an attempt waits for real clips, and with Whisper also for the other side" {
+    assert may_try(0, false, true)
+    assert may_try(0, true, false)
+    assert !may_try(0, true, true)
+    assert !may_try(1, false, false)
+}

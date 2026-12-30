@@ -1,0 +1,186 @@
+namespace baruch_core.drafts
+
+const SECOND: i64 = 16000
+
+priv fn hebrew() -> Drafts {
+    let d = Drafts.new(Settings {})
+    d.speaks(true)
+    d
+}
+
+/// Text that may still change comes in one piece, with neither a time of its own nor a confidence.
+priv fn open(text: str) -> Vec<Piece> { [Piece { text: std.bytes.of_str(text), start: .Some(0.0), confidence: .None }] }
+
+priv fn sure(text: str, start: f64, confidence: f64) -> Piece {
+    Piece { text: std.bytes.of_str(text), start: .Some(start), confidence: .Some(confidence) }
+}
+
+priv fn say(mut d: Drafts, from: i64, text: str) {
+    d.speech(from)
+    d.heard(from, false, open(text))
+}
+
+test "words show as they come, and the final line replaces them" {
+    let d = hebrew()
+    say(mut d, 0, "\u{200F}בוקר")
+    assert d.shown() == .Nothing
+    say(mut d, 0, "\u{200F}בוקר טוב")
+    assert d.shown() == .Draft("בוקר טוב")
+    say(mut d, 0, "\u{200F}בוקר טוב תודה")
+    assert d.shown() == .Draft("בוקר טוב תודה")
+    assert d.settle(3 * SECOND, true) == .Replaced
+    assert d.shown() == .Nothing
+}
+
+test "a draft never comes back after its final line" {
+    let d = hebrew()
+    say(mut d, 0, "בוקר טוב תודה")
+    assert d.settle(3 * SECOND, true) == .Replaced
+    // The engine is late, in every way it can be.
+    say(mut d, 0, "בוקר טוב תודה שהצטרפתם")
+    d.heard(0, true, [sure("בוקר ", 0.0, 0.9), sure("טוב", 0.4, 0.9)])
+    assert d.shown() == .Nothing
+    // An older clip that is done later changes nothing.
+    assert d.settle(2 * SECOND, true) == .WasNotShown
+    say(mut d, 2 * SECOND, "בוקר טוב תודה")
+    assert d.shown() == .Nothing
+}
+
+test "the next sentence stays when the one before gets its line" {
+    let d = hebrew()
+    say(mut d, 0, "בוקר טוב תודה")
+    say(mut d, 3 * SECOND, "סיימתי אתמול")
+    assert d.shown() == .Draft("בוקר טוב תודה סיימתי אתמול")
+    assert d.settle(3 * SECOND, true) == .Replaced
+    assert d.shown() == .Draft("סיימתי אתמול")
+    assert d.settle(6 * SECOND, true) == .Replaced
+    assert d.shown() == .Nothing
+}
+
+test "one line can settle several clips, and stretches may come out of order" {
+    let d = hebrew()
+    say(mut d, 3 * SECOND, "סיימתי אתמול")
+    say(mut d, 0, "בוקר טוב")
+    assert d.shown() == .Draft("בוקר טוב סיימתי אתמול")
+    assert d.settle(6 * SECOND, true) == .Replaced
+    assert d.shown() == .Nothing
+}
+
+test "text across a cut is hidden, unless its words have times" {
+    let d = hebrew()
+    say(mut d, 0, "בוקר טוב תודה סיימתי אתמול")
+    assert d.settle(3 * SECOND, true) == .Replaced
+    say(mut d, 0, "בוקר טוב תודה סיימתי אתמול את")
+    assert d.shown() == .Nothing
+    d.heard(0, true, [sure("בוקר ", 0.0, 0.9), sure("טוב ", 0.4, 0.9), sure("סיימתי ", 3.1, 0.9), sure("אתמול ", 3.6, 0.9)])
+    assert d.shown() == .Draft("סיימתי אתמול")
+}
+
+test "a clip without speech, or whose line is empty, removes its draft" {
+    let d = hebrew()
+    say(mut d, 0, "בוקר טוב")
+    assert d.settle(3 * SECOND, false) == .Removed
+    assert d.shown() == .Nothing
+    assert d.settle(6 * SECOND, false) == .WasNotShown
+}
+
+test "words where the cutter found no speech are not shown" {
+    let d = hebrew()
+    d.heard(0, false, open("בוקר טוב"))
+    assert d.shown() == .Nothing
+    d.speech(0)
+    assert d.shown() == .Draft("בוקר טוב")
+}
+
+test "a clip that turns out to be English takes the draft away, and the call goes on in Hebrew" {
+    let d = hebrew()
+    say(mut d, 0, "גוד מורנינג")
+    assert d.shown() == .Draft("גוד מורנינג")
+    assert d.settle(3 * SECOND, true) == .Replaced
+    say(mut d, 3 * SECOND, "אז נתחיל עכשיו")
+    assert d.shown() == .Draft("אז נתחיל עכשיו")
+}
+
+test "only a side known to speak Hebrew has a draft" {
+    let d = Drafts.new(Settings {})
+    say(mut d, 0, "בוקר טוב")
+    assert d.shown() == .Nothing
+    d.speaks(true)
+    assert d.shown() == .Nothing
+    say(mut d, 0, "בוקר טוב")
+    assert d.shown() == .Draft("בוקר טוב")
+    d.speaks(false)
+    assert d.shown() == .Nothing
+    assert d.settle(3 * SECOND, true) == .WasNotShown
+    d.speaks(true)
+    assert d.shown() == .Nothing
+}
+
+test "English heard by the Hebrew engine is not shown" {
+    let d = hebrew()
+    say(mut d, 0, "Good Morning Sing for Going The Cal אנד")
+    assert d.shown() == .Nothing
+    // A name or a term in Hebrew is.
+    say(mut d, 0, "אנחנו משתמשים ב Kubernetes בענן שלנו")
+    assert d.shown() == .Draft("אנחנו משתמשים ב Kubernetes בענן שלנו")
+}
+
+test "words the engine is unsure of are hidden, by the setting" {
+    let unsure = [sure("גוד ", 0.0, 0.14), sure("מורנינג", 0.2, 0.51)]
+    let d = hebrew()
+    d.speech(0)
+    d.heard(0, true, unsure)
+    assert d.shown() == .Nothing
+    let any = Drafts.new(Settings { confidence: 0.1 })
+    any.speaks(true)
+    any.speech(0)
+    any.heard(0, true, unsure)
+    assert any.shown() == .Draft("גוד מורנינג")
+    // One doubtful word in a clear sentence is fine.
+    let clear = hebrew()
+    clear.speech(0)
+    clear.heard(0, true, [sure("בוקר ", 0.0, 0.38), sure("טוב ", 0.4, 0.89), sure("תודה", 0.9, 0.96)])
+    assert clear.shown() == .Draft("בוקר טוב תודה")
+}
+
+test "finished words stay while the next ones change" {
+    let d = hebrew()
+    d.speech(0)
+    d.heard(0, true, [sure("בוקר ", 0.0, 0.9), sure("טוב ", 0.4, 0.9)])
+    d.heard(0, false, open("תודה"))
+    assert d.shown() == .Draft("בוקר טוב תודה")
+    d.heard(0, false, open("תודה רבה"))
+    assert d.shown() == .Draft("בוקר טוב תודה רבה")
+}
+
+test "two sides at once don't touch each other" {
+    let me = hebrew()
+    let them = hebrew()
+    say(mut me, 0, "רגע אחד בבקשה")
+    say(mut them, 0, "סיימתי אתמול את")
+    assert them.settle(2 * SECOND, true) == .Replaced
+    assert them.shown() == .Nothing
+    assert me.shown() == .Draft("רגע אחד בבקשה")
+    them.speaks(false)
+    assert me.shown() == .Draft("רגע אחד בבקשה")
+}
+
+test "after the call nothing is shown" {
+    let d = hebrew()
+    say(mut d, 0, "בוקר טוב")
+    d.end()
+    assert d.shown() == .Nothing
+    say(mut d, 5 * SECOND, "בוקר טוב")
+    assert d.shown() == .Nothing
+}
+
+test "times that are no numbers and broken text do no harm" {
+    let d = hebrew()
+    d.speech(0)
+    d.heard(0, true, [sure("בוקר ", std.f64.NAN, std.f64.NAN), sure("טוב", std.f64.INFINITY, 0.9)])
+    assert d.shown() == .Nothing
+    let broken: Vec<u8> = [0xD7, 0x90, 32, 0xD7, 0x90, 0xD7]
+    d.heard(3 * SECOND, false, [Piece { text: move broken, start: .None, confidence: .None }])
+    d.speech(3 * SECOND)
+    assert d.shown() == .Nothing
+}

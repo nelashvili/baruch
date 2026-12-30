@@ -1,0 +1,238 @@
+namespace baruch_core.drafts
+
+/// What to show of a Hebrew sentence while it is spoken. Apple's engine writes this draft at once, and the final line of
+/// Whisper replaces it seconds later. One `Drafts` for each side of the call, so two people talking at once don't mix.
+///
+/// **A draft is only for the eyes.** It has a type of its own, and nothing here makes a line of it, so it can't get into the
+/// notes, answers, lookups, translations, names or the saved call. Those know only final lines, which don't come from here.
+///
+/// Everything is placed by where it was in that side's sound, in samples at 16 kHz, as `clips.Cutter` counts them. A clip
+/// that is done, whatever came of it, settles all sound up to its end: drafts of that sound go and never come back. For
+/// that the draft's engine should begin anew at each cut, since what it may still change has one time for all its words.
+/// Text that began before a cut and went on after it is not shown at all, rather than next to its final line.
+@derive(Copy)
+pub struct Settings {
+    /// The average below which words are taken for another language, where the engine says how sure it is. In made-up speech
+    /// it was 0.9 for Hebrew and 0.1 for English (core/bench/hebrew-draft.md). Real Hebrew is less clear, so this is
+    /// nearer the English. Set it again after real calls.
+    pub confidence: f64 = 0.4
+    /// While words may still change it doesn't say. Then this part of the letters must be Hebrew: English comes out as
+    /// Latin letters mostly.
+    pub hebrew: f64 = 0.5
+    /// One word alone is wrong too often. The English preview has the same limit.
+    pub words: u64 = 2
+}
+
+pub struct Piece {
+    pub text: Vec<u8>
+    /// Seconds since its engine began to listen, if known.
+    pub start: Option<f64>
+    /// From 0 to 1, if known.
+    pub confidence: Option<f64>
+}
+
+/// The only thing that comes out.
+@derive(Eq, Show)
+pub enum Shown {
+    Nothing
+    /// Not final: show it so that nobody takes it for a line.
+    Draft(str)
+}
+
+/// What a finished clip did to the draft on the screen.
+@derive(Copy, Eq, Show)
+pub enum Settled {
+    /// None of it was shown. A line just comes in.
+    WasNotShown
+    /// The line takes the draft's place.
+    Replaced
+    /// The clip gave no line, so its draft only goes.
+    Removed
+}
+
+/// What one engine heard, from where it began to listen.
+priv struct Stretch {
+    from: i64
+    /// There is speech in the clip being built. Words the engine finds elsewhere would never be settled.
+    has_speech: bool
+    done: Vec<Placed>
+    /// Replaced with each update.
+    open: Vec<Placed>
+}
+
+priv struct Placed {
+    at: i64
+    text: Vec<u8>
+    confidence: Option<f64>
+}
+
+pub struct Drafts {
+    settings: Settings
+    is_hebrew: bool
+    is_over: bool
+    /// Sound before this has its final text.
+    settled: i64
+    stretches: Vec<Stretch>
+}
+
+pub fn Drafts.new(settings: Settings) -> Drafts {
+    Drafts { settings, is_hebrew: false, is_over: false, settled: 0, stretches: [] }
+}
+
+/// The language this side is known to speak. Only Hebrew has a draft: in English the preview does this, and before the
+/// language is known a draft could be in the wrong one.
+pub fn Drafts.speaks(mut d: Drafts, hebrew: bool) {
+    d.is_hebrew = hebrew
+    if !hebrew { d.stretches.clear() }
+}
+
+/// The cutter has speech in the clip that the engine begun at `from` listens to.
+pub fn Drafts.speech(mut d: Drafts, from: i64) {
+    if d.place(from) is .Some(i) { d.stretches[i].has_speech = true }
+}
+
+/// What the engine that began at `from` heard. Until `is_done`, the next update has the same words again, maybe changed.
+pub fn Drafts.heard(mut d: Drafts, from: i64, is_done: bool, pieces: [Piece]) {
+    let .Some(i) = d.place(from) else { return }
+    let placed: Vec<Placed> = []
+    for piece in pieces {
+        let at = from
+        if piece.start is .Some(seconds) && seconds > 0.0 { at += (std.f64.min(seconds, 1000000.0) * 16000.0).to_i64() }
+        if at < d.settled { continue }
+        placed.push(Placed { at, text: without_marks(piece.text), confidence: piece.confidence })
+    }
+    if is_done {
+        d.stretches[i].done.append_move(move placed)
+        d.stretches[i].open = []
+    } else {
+        d.stretches[i].open = move placed
+    }
+}
+
+/// A clip that ends at `through` is done. `has_line` says whether it gave one: in Hebrew or English, from Whisper or, when
+/// that failed, from Apple's engine. Call it also after a lull, when nothing was said for long. The line itself goes its own way.
+pub fn Drafts.settle(mut d: Drafts, through: i64, has_line: bool) -> Settled {
+    let was_shown = false
+    if d.is_hebrew && !d.is_over {
+        for s in d.stretches {
+            if d.settings.text_of(s) is .None { continue }
+            for piece in s.done { if piece.at < through { was_shown = true } }
+            for piece in s.open { if piece.at < through { was_shown = true } }
+        }
+    }
+    if through > d.settled { d.settled = through }
+    let settled = d.settled
+    for s in mut d.stretches {
+        s.done.retain { piece => piece.at >= settled }
+        s.open.retain { piece => piece.at >= settled }
+        if s.from < settled { s.has_speech = false }
+    }
+    d.stretches.retain { s => s.from >= settled || s.done.len() + s.open.len() > 0 }
+    if !was_shown { .WasNotShown } else if has_line { .Replaced } else { .Removed }
+}
+
+/// The call is over. Nothing is shown from now on.
+pub fn Drafts.end(mut d: Drafts) {
+    d.is_over = true
+    d.stretches.clear()
+}
+
+/// What to show now, instead of what was shown before.
+pub fn Drafts.shown(d: Drafts) -> Shown {
+    if !d.is_hebrew || d.is_over { return .Nothing }
+    let all: Vec<u8> = []
+    for s in d.stretches {
+        let .Some(text) = d.settings.text_of(s) else { continue }
+        if all.len() > 0 { all.push(32) }
+        all.append_move(move text)
+    }
+    if all.len() == 0 { return .Nothing }
+    let text = std.text.from_utf8(all) catch { std.Malformed { .. } => return .Nothing }
+    .Draft(move text)
+}
+
+/// The stretch that began at `from`, made if it is new. None if it would never be shown.
+priv fn Drafts.place(mut d: Drafts, from: i64) -> Option<u64> {
+    if !d.is_hebrew || d.is_over { return .None }
+    let i = d.stretches.len()
+    while i > 0 && d.stretches[i - 1].from >= from {
+        if d.stretches[i - 1].from == from { return .Some(i - 1) }
+        i -= 1
+    }
+    d.stretches.push(Stretch { from, has_speech: false, done: [], open: [] })
+    d.stretches.sort_by { (a: Stretch, b: Stretch) -> Ordering => a.from.cmp(b.from) }
+    .Some(i)
+}
+
+/// Its words, trimmed. None if they shouldn't be shown.
+priv fn Settings.text_of(settings: Settings, s: Stretch) -> Option<Vec<u8>> {
+    if !s.has_speech { return .None }
+    let text: Vec<u8> = []
+    let sure = 0.0
+    let weight = 0.0
+    for part in 0..2 {
+        for piece in (if part == 0 { s.done.view_of() } else { s.open.view_of() }) {
+            text.append_copy(piece.text)
+            let .Some(confidence) = piece.confidence else { continue }
+            let letters = std.num.max(Letters.of(piece.text).all, 1).to_f64()
+            sure += confidence * letters
+            weight += letters
+        }
+    }
+    let letters = Letters.of(text)
+    if letters.words < settings.words || letters.words == 0 { return .None }
+    if letters.hebrew.to_f64() < settings.hebrew * (letters.hebrew + letters.latin).to_f64() { return .None }
+    if weight > 0.0 && !(sure >= settings.confidence * weight) { return .None }
+    let first = 0u64
+    let last = text.len()
+    while first < last && text[first] == 32 { first += 1 }
+    while last > first && text[last - 1] == 32 { last -= 1 }
+    .Some(text[first..last].to_vec())
+}
+
+@derive(Copy)
+priv struct Letters {
+    hebrew: u64
+    latin: u64
+    /// With digits and what isn't ASCII.
+    all: u64
+    words: u64
+}
+
+priv fn Letters.of(text: [u8]) -> Letters {
+    let found = Letters { hebrew: 0, latin: 0, all: 0, words: 0 }
+    let is_inside = false
+    for i in 0..text.len() {
+        let b = text[i]
+        // From alef to tav.
+        let is_hebrew = b == 0xD7 && i + 1 < text.len() && text[i + 1] >= 0x90 && text[i + 1] <= 0xAA
+        let is_latin = (b >= 65 && b <= 90) || (b >= 97 && b <= 122)
+        if is_hebrew { found.hebrew += 1 }
+        if is_latin { found.latin += 1 }
+        if is_hebrew || is_latin || (b >= 48 && b <= 57) || b >= 0xC0 {
+            found.all += 1
+            if !is_inside { found.words += 1 }
+            is_inside = true
+        } else if b == 32 || b == 10 { is_inside = false }
+    }
+    found
+}
+
+/// Without the invisible marks for the direction of writing, which upset how the text shows: U+200E, 200F, 202A to 202E
+/// and 2066 to 2069.
+priv fn without_marks(text: [u8]) -> Vec<u8> {
+    let kept: Vec<u8> = []
+    let i = 0u64
+    while i < text.len() {
+        if text[i] == 0xE2 && i + 2 < text.len() {
+            let (b, c) = (text[i + 1], text[i + 2])
+            if (b == 0x80 && (c == 0x8E || c == 0x8F || (c >= 0xAA && c <= 0xAE))) || (b == 0x81 && c >= 0xA6 && c <= 0xA9) {
+                i += 3
+                continue
+            }
+        }
+        kept.push(text[i])
+        i += 1
+    }
+    kept
+}

@@ -1,0 +1,131 @@
+namespace baruch_core.echo
+
+/// Both sides from 0 to `end`, in bits of 0.1 s. The other side is loud from `from` to `to`.
+priv fn call(end: f64, from: f64, to: f64) -> Timeline {
+    let t = Timeline.new(Settings {})
+    play(mut t, 0.0, end, from, to)
+    t
+}
+
+priv fn play(mut t: Timeline, begin: f64, end: f64, from: f64, to: f64) {
+    for i in (begin * 10.0 + 0.5).to_u64()..(end * 10.0 + 0.5).to_u64() {
+        let at = i.to_f64() / 10.0
+        t.heard(false, at, at + 0.1, 0.1)
+        t.heard(true, at, at + 0.1, if at + 0.05 > from && at + 0.05 < to { 0.02 } else { 0.0001 })
+    }
+}
+
+/// The user speaks from 10 to 12, and the text is there at 13.
+const LINE: Line = Line { spoken: .Some((10.0, 12.0)), finished: 13.0 }
+const FULL: Verdict = .Hold { until: 16.0 }
+
+test "the other side was silent, so it is no echo" {
+    assert call(13.0, 0.0, 0.0).decide(LINE, 13.0, false) == .NoEcho
+    assert call(13.0, 0.0, 7.9).decide(LINE, 13.0, false) == .NoEcho
+    assert call(13.0, 12.6, 13.0).decide(LINE, 13.0, false) == .NoEcho
+}
+
+test "sound during the line or near it keeps the full hold" {
+    assert call(13.0, 11.0, 11.1).decide(LINE, 13.0, false) == FULL
+    assert call(13.0, 0.0, 20.0).decide(LINE, 13.0, false) == FULL
+    assert call(13.0, 7.0, 8.2).decide(LINE, 13.0, false) == FULL
+    assert call(13.0, 12.3, 12.4).decide(LINE, 13.0, false) == FULL
+}
+
+test "after the hold the line goes on, whatever was heard" {
+    let t = call(17.0, 0.0, 20.0)
+    assert t.decide(LINE, 15.9, false) == FULL
+    assert t.decide(LINE, 16.0, false) == .HandOn
+}
+
+test "a line without times waits" {
+    let t = call(13.0, 0.0, 0.0)
+    assert t.decide(Line { spoken: .None, finished: 13.0 }, 13.0, false) == FULL
+    assert t.decide(Line { spoken: .Some((std.f64.NAN, 12.0)), finished: 13.0 }, 13.0, false) == FULL
+    assert t.decide(Line { spoken: .Some((10.0, std.f64.NAN)), finished: 13.0 }, 13.0, false) == FULL
+    assert t.decide(Line { spoken: .Some((12.0, 10.0)), finished: 13.0 }, 13.0, false) == FULL
+}
+
+test "without a timeline it waits" {
+    assert Timeline.new(Settings {}).decide(LINE, 13.0, false) == FULL
+    // Only the microphone was heard, or only the other side.
+    let mine = Timeline.new(Settings {})
+    let theirs = Timeline.new(Settings {})
+    for i in 0..130 {
+        mine.heard(false, i.to_f64() / 10.0, i.to_f64() / 10.0 + 0.1, 0.0)
+        theirs.heard(true, i.to_f64() / 10.0, i.to_f64() / 10.0 + 0.1, 0.0)
+    }
+    assert mine.decide(LINE, 13.0, false) == FULL
+    assert theirs.decide(LINE, 13.0, false) == FULL
+}
+
+test "a line at the very start of the call waits" {
+    assert call(4.0, 0.0, 0.0).decide(Line { spoken: .Some((1.0, 3.0)), finished: 4.0 }, 4.0, false) == .Hold { until: 7.0 }
+}
+
+test "a gap in either recording keeps the full hold" {
+    let t = Timeline.new(Settings {})
+    play(mut t, 0.0, 9.0, 0.0, 0.0)
+    play(mut t, 9.5, 13.0, 0.0, 0.0)
+    assert t.decide(LINE, 13.0, false) == FULL
+    // Only the user's own, in the middle of the line.
+    let mine = Timeline.new(Settings {})
+    for i in 0..130 {
+        let at = i.to_f64() / 10.0
+        mine.heard(true, at, at + 0.1, 0.0)
+        if i < 105 || i > 110 { mine.heard(false, at, at + 0.1, 0.1) }
+    }
+    assert mine.decide(LINE, 13.0, false) == FULL
+}
+
+test "bits that arrive unevenly are no gap" {
+    let t = Timeline.new(Settings {})
+    for i in 0..65 {
+        let at = i.to_f64() / 5.0
+        t.heard(false, at, at + 0.1, 0.1)
+        t.heard(true, at + 0.05, at + 0.15, 0.0)
+    }
+    assert t.decide(LINE, 13.0, false) == .NoEcho
+}
+
+test "when the text is quicker than the sound after it, it asks again soon" {
+    let line = Line { spoken: .Some((10.0, 12.0)), finished: 12.1 }
+    let t = call(12.1, 0.0, 0.0)
+    assert t.decide(line, 12.1, false) == .Hold { until: 12.6 }
+    play(mut t, 12.1, 12.6, 0.0, 0.0)
+    assert t.decide(line, 12.6, false) == .NoEcho
+    let late = call(12.1, 0.0, 0.0)
+    play(mut late, 12.1, 12.6, 12.2, 12.4)
+    assert late.decide(line, 12.6, false) == .Hold { until: 15.1 }
+    // The recording stopped: it asks until the hold is over.
+    let stopped = call(12.1, 0.0, 0.0)
+    assert stopped.decide(line, 15.05, false) == .Hold { until: 15.1 }
+    assert stopped.decide(line, 15.1, false) == .HandOn
+}
+
+test "with only the microphone the line waits for its voice" {
+    assert call(13.0, 0.0, 0.0).decide(LINE, 13.0, true) == .WaitForVoice { until: 16.0 }
+    assert call(13.0, 0.0, 0.0).decide(LINE, 16.0, true) == .HandOn
+}
+
+test "loudness that is no number counts as sound" {
+    let t = call(13.0, 0.0, 0.0)
+    t.heard(true, 11.0, 11.1, std.f32.NAN)
+    assert t.decide(LINE, 13.0, false) == FULL
+}
+
+test "a line older than what is remembered waits" {
+    assert call(400.0, 0.0, 0.0).decide(Line { spoken: .Some((200.0, 202.0)), finished: 399.0 }, 400.0, false) == .NoEcho
+    let t = Timeline.new(Settings {})
+    play(mut t, 0.0, 20.0, 0.0, 0.0)
+    play(mut t, 21.0, 400.0, 0.0, 0.0)
+    play(mut t, 401.0, 402.0, 0.0, 0.0)
+    assert t.decide(Line { spoken: .Some((10.0, 12.0)), finished: 401.0 }, 402.0, false) == .Hold { until: 404.0 }
+}
+
+test "a clock that is set back forgets what was heard" {
+    let t = call(100.0, 0.0, 0.0)
+    play(mut t, 50.0, 53.0, 0.0, 0.0)
+    assert t.decide(Line { spoken: .Some((50.5, 52.0)), finished: 53.0 }, 53.0, false) == .Hold { until: 56.0 }
+    assert t.decide(Line { spoken: .Some((97.0, 99.0)), finished: 100.0 }, 53.0, false) == .Hold { until: 56.0 }
+}
