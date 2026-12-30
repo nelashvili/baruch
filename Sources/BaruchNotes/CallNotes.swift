@@ -91,6 +91,11 @@ public final class CallNotes {
 
     /// For tests.
     package var earlierCalls: [EarlierCall] { configuration.earlierCalls() }
+    /// For tests: whether there are hints to keep up with the talk, and whether an update of them has begun.
+    var isFollowingHints: Bool { followed != nil }
+    var isUpdatingHints: Bool { followRun != nil }
+    /// For tests: also for an answer that isn't on screen yet.
+    var isAnswering: Bool { !answerRuns.isEmpty }
 
     /// Everything else that asks the AI during this call should go through it too, so that a pause covers it all.
     package let assistant: PausingAssistant

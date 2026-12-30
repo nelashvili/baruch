@@ -2,22 +2,6 @@ import Foundation
 import Testing
 @testable import BaruchNotes
 
-/// Gives every request far less time, so an hour of waiting for a slow `claude` passes in seconds.
-private struct Hurried: Assistant {
-    let base: ClaudeCLI
-    func account() async throws -> ClaudeAccount { try await base.account() }
-    func stream(_ request: AssistantRequest) -> AsyncThrowingStream<AssistantPart, any Error> {
-        var request = request
-        request.timeout = .milliseconds(200)
-        return base.stream(request)
-    }
-    func prepare(_ request: AssistantRequest) {}
-    func stopWaiting() {}
-    var lookups: Set<LookupKind> { base.lookups }
-    var canLookUp: Bool { true }
-    func lookUpTools(timeout: Duration) async throws -> ClaudeCLI.LookUp { .init() }
-}
-
 /// A real call of over an hour had more than 20 answers and 20 lookups fail, mostly because they took too long.
 @MainActor
 struct SlowCallTests {
@@ -28,23 +12,34 @@ struct SlowCallTests {
 
     /// Before there was a pause this sent 47 requests, and no failed lookup counted.
     @Test func aSlowClaudeIsLeftAloneAfterAWhile() async throws {
-        let fake = try FakeClaude("exec sleep 60")
-        var configuration = CallNotes.Configuration(language: .english, userName: "Noa", interval: .seconds(1))
+        let ai = HeldAssistant([.accounts, .web])
+        var configuration = CallNotes.Configuration(language: .english, userName: "Noa")
         configuration.lookups = [.accounts, .web]
-        let call = CallNotes(assistant: Hurried(base: fake.cli), configuration: configuration)
-        (call.lookups.settling, call.lookups.matterInterval) = (.milliseconds(10), 0.3)
-        call.start()
+        let call = CallNotes(assistant: ai, configuration: configuration)
+        (call.lookups.settling, call.lookups.matterInterval) = (.milliseconds(1), 0)
+        /// An hour passes in no time: whatever is asked takes too long.
+        func everythingTimesOut() async {
+            #expect(await eventually {
+                for one in ai.asked() where one.isOpen { one.fail(ClaudeError.timedOut) }
+                return !call.lookups.isBusy && !call.lookups.isFollowing && !call.isUpdatingNotes && call.answers.allSatisfy { $0.state != .writing }
+                    && !ai.asked().contains(where: \.isOpen) && !call.isAnswering
+            })
+        }
         for number in 0..<25 {
             call.add(question(number))
-            try await Task.sleep(for: .milliseconds(200))
+            let update = number % 5 == 4 ? Task { await call.updateNotes(byItself: true) } : nil
+            await Task.yield()
+            await everythingTimesOut()
+            await update?.value
         }
-        #expect(call.pause?.error == .timedOut && call.pause?.isOnlyLookups == false)
-        #expect(fake.runs <= 12)  // Three of each kind of model at most, and what was on its way.
+        #expect(await eventually { call.pause?.error == .timedOut && call.pause?.isOnlyLookups == false })
+        #expect(ai.asked().count <= 6)  // Three of each kind of model.
         #expect(call.lookups.automaticCount > 0)
-        let before = fake.runs
+        let before = ai.asked().count
         call.answerNow("What next?")
-        #expect(await eventually { fake.runs == before + 1 })
-        #expect(await eventually { if case .failed = call.answers.last?.state { true } else { false } })
+        try await ai.next(.answer, ai.asked(.answer).count + (ai.open(.answer) == nil ? 1 : 0)).fail(ClaudeError.timedOut)
+        #expect(ai.asked().count == before + 1)
+        #expect(await eventually { call.answers.last?.state == .failed(.timedOut) })
         call.cancel()
     }
 

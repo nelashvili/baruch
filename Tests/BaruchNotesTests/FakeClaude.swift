@@ -53,11 +53,13 @@ final class FakeClaude: Sendable {
     static func say(_ line: String) -> String { "cat <<'END'\n\(line)\nEND" }
 }
 
-/// Waits for something that happens in the background.
+/// Waits for something that happens in the background. Starting a program can take seconds on a busy Mac, so this gives up only after a
+/// minute, and a test that passes never waits longer than it has to.
 @MainActor func eventually(_ condition: () -> Bool) async -> Bool {
-    for _ in 0..<500 {
+    let end = ContinuousClock.now + .seconds(60)
+    while ContinuousClock.now < end {
         if condition() { return true }
-        try? await Task.sleep(for: .milliseconds(10))
+        try? await Task.sleep(for: .milliseconds(5))
     }
     return condition()
 }
