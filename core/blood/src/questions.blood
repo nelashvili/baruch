@@ -260,16 +260,25 @@ priv fn sentences(text: [u8]) -> Vec<(u64, u64)> {
     let result: Vec<(u64, u64)> = []
     let start = 0u64
     let at = 0u64
+    let was_digit = false
     while at < text.len() {
         let end = baruch_core.text.character_end(text, at)
-        if is_sentence_end(text[at..end]) {
+        // The point in 3.1 ends nothing.
+        let is_in_number = text[at] == '.' && was_digit && is_digit(text, end)
+        if is_sentence_end(text[at..end]) && !is_in_number {
             push_trimmed(mut result, text, start, end)
             start = end
         }
+        was_digit = is_digit(text, at)
         at = end
     }
     push_trimmed(mut result, text, start, text.len())
     result
+}
+
+/// Whether a character that is just a digit from 0 to 9 begins here.
+priv fn is_digit(text: [u8], at: u64) -> bool {
+    at < text.len() && text[at] >= '0' && text[at] <= '9' && baruch_core.text.character_end(text, at) == at + 1
 }
 
 priv fn is_sentence_end(character: [u8]) -> bool {

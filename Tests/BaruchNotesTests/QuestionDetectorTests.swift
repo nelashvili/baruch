@@ -14,6 +14,11 @@ struct QuestionDetectorTests {
         #expect(QuestionDetector.mightBeQuestion(text, language: .english))
     }
 
+    @Test func aNumberWithAPointInItStaysWhole() {
+        #expect(QuestionDetector.question(in: "We have 2.5 people. Can you start on 3.1, at 14.30?", language: .english) == "Can you start on 3.1, at 14.30?")
+        #expect(QuestionDetector.question(in: "It costs 3. Is it a lot?", language: .english) == "Is it a lot?")
+    }
+
     @Test(arguments: [
         "What I like about it is the speed.", "We launched it when the old system failed", "That's how we got here",
         "Yeah, that makes sense", "Can you hear me?", "I sent the report yesterday",
