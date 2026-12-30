@@ -1,3 +1,4 @@
+import BaruchBlood
 import Foundation
 
 /// A few facts for the call, looked up just before it in the user's own calendar, email, chat and files, read-only.
@@ -50,17 +51,19 @@ public struct Briefing: Sendable {
             prompt: Prompts.briefingPrompt(now: now, userName: userName, participants: participants, meetingApp: meetingApp,
                                            meetingTitle: meetingTitle, background: background),
             timeout: max(left, .seconds(20)), tools: .accounts(lookUp), job: .briefing))
-        let text = reply.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        return Result(text: text.isEmpty || text.contains(Prompts.nothingFound) ? nil : text, toolsUsed: reply.toolsUsed,
-                      deniedTools: reply.deniedTools, allowedTools: lookUp.mcpTools, usage: reply.usage)
+        return Result(text: Self.text(in: reply.text), toolsUsed: reply.toolsUsed, deniedTools: reply.deniedTools, allowedTools: lookUp.mcpTools, usage: reply.usage)
+    }
+
+    /// Nil if nothing useful was found.
+    private static func text(in reply: String) -> String? {
+        CoreFunction.briefing.ask(room: reply.utf8.count + 16) { $0.put(reply) } read: { try $0.optional { try $0.text() } } orSwift: { RepliesInSwift.briefing(in: reply) }
     }
 
     /// The background with the briefing after it, marked as looked up.
     public static func merge(_ briefing: String, into background: String) -> String {
-        let briefing = briefing.trimmingCharacters(in: .whitespacesAndNewlines)
-        let background = background.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !briefing.isEmpty else { return background }
-        let block = "Briefing looked up before the call:\n" + briefing
-        return background.isEmpty ? block : background + "\n\n" + block
+        CoreFunction.withBriefing.ask(room: briefing.utf8.count + background.utf8.count + 64) {
+            $0.put(briefing)
+            $0.put(background)
+        } read: { try $0.text() } orSwift: { RepliesInSwift.mergedBriefing(briefing, into: background) }
     }
 }

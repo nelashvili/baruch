@@ -19,6 +19,6 @@ let package = Package(
         .target(name: "BaruchUI"),
         .target(name: "os"),
         .target(name: "CBridge", linkerSettings: [.linkedLibrary("android")]),
-        .target(name: "BaruchKit", dependencies: ["BaruchNotes", "BaruchVoices", "BaruchCore", "BaruchUI", "os", "CBridge"]),
+        .target(name: "BaruchKit", dependencies: [blood, "BaruchNotes", "BaruchVoices", "BaruchCore", "BaruchUI", "os", "CBridge"]),
     ]
 )

@@ -1,3 +1,4 @@
+import BaruchBlood
 import Foundation
 
 /// Where a lookup for something said during a call goes. One such run never has both: words read in the user's email could
@@ -24,12 +25,10 @@ public struct Lookup: Identifiable, Equatable, Sendable {
         /// Whether the other says the same, read in the same place: the same words in the same order. One other word can turn a
         /// fact around, in any language, and the same fact twice does less harm than one that is missing.
         func isCovered(by other: Fact) -> Bool {
-            func words(_ text: String) -> [String] { text.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init) }
-            let months: Set = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec", "re", "fwd"]
-            func place(_ source: String) -> Set<String> { Set(words(source)).filter { !$0.contains(where: \.isNumber) && !months.contains($0) } }
-            let here = place(source), there = place(other.source), mine = words(text)
-            guard !here.isEmpty, !there.isEmpty, here.isSubset(of: there) || there.isSubset(of: here) else { return false }
-            return !mine.isEmpty && mine == words(other.text)
+            CoreFunction.factIsCovered.ask {
+                $0.put(self)
+                $0.put(other)
+            } read: { try $0.bool() } orSwift: { LookupInSwift.isCovered(self, by: other) }
         }
     }
     public enum State: Equatable, Sendable { case looking, found, nothing, failed(ClaudeError) }
@@ -50,32 +49,37 @@ public struct Lookup: Identifiable, Equatable, Sendable {
     /// The lines of a reply that state a fact and say where it is from. Anything else a model adds is dropped.
     /// The source may have brackets of its own, as in "Gmail: [EXT] Renewal".
     static func facts(in reply: String, most: Int = 3) -> [Fact] {
-        guard !reply.contains(Prompts.nothingFound) else { return [] }
-        return Array(reply.split(whereSeparator: \.isNewline).compactMap { line -> Fact? in
-            guard let match = try? /\s*[-•*]\s+(.+?)\s*\[((?:[^\[\]]|\[[^\[\]]*\])+)\]\.?\s*/.wholeMatch(in: line) else { return nil }
-            return Fact(text: String(match.1.prefix(300)), source: String(match.2.prefix(100)))
-        }.prefix(most))
+        CoreFunction.facts.ask(room: reply.utf8.count + 64) {
+            $0.put(reply)
+            $0.put(count: most)
+        } read: { try $0.list { Fact(text: try $0.text(), source: try $0.text()) } } orSwift: { LookupInSwift.facts(in: reply, most: most) }
     }
 
     /// The same for files, where the source is the number of an excerpt. What it points to is filled in here, so a file can't
     /// make up where something is from.
     static func facts(in reply: String, from excerpts: [CallFiles.Excerpt]) -> [Fact] {
-        facts(in: reply).compactMap { fact in
-            let numbers = fact.source.matches(of: /\d+/).compactMap { Int($0.output) }
-            guard let number = numbers.first(where: { excerpts.indices.contains($0 - 1) }) else { return nil }
-            var found = Fact(text: fact.text, source: excerpts[number - 1].source)
-            found.file = excerpts[number - 1].file
-            return found
-        }
+        CoreFunction.factsFromFiles.ask(room: reply.utf8.count + 64) {
+            $0.put(reply)
+            $0.put(count: 3)
+            $0.put(count: excerpts.count)
+        } read: {
+            try $0.list {
+                let text = try $0.text(), number = try $0.count()
+                guard excerpts.indices.contains(number) else { throw CoreError.unreadable }
+                var found = Fact(text: text, source: excerpts[number].source)
+                found.file = excerpts[number].file
+                return found
+            }
+        } orSwift: { LookupInSwift.facts(in: reply, from: excerpts) }
     }
 
     /// Whether two queries ask for the same thing: the same words but for small ones. One other word can make it another
     /// question, such as "agreed with Rafi" for "agreed with Dana", and then the old fact would be a wrong answer.
     static func isSame(_ a: String, _ b: String) -> Bool {
-        func words(_ text: String) -> Set<String> { Set(text.lowercased().split { !$0.isLetter && !$0.isNumber }.map(String.init)) }
-        let small: Set = ["the", "a", "an", "of", "for", "in", "on", "at", "is", "are", "was", "were", "what", "של", "את", "מה"]
-        let a = words(a).subtracting(small), b = words(b).subtracting(small)
-        return !a.isEmpty && a == b
+        CoreFunction.isSameQuery.ask {
+            $0.put(a)
+            $0.put(b)
+        } read: { try $0.bool() } orSwift: { LookupInSwift.isSame(a, b) }
     }
 }
 
@@ -93,16 +97,18 @@ struct LookupDecision: Decodable, Equatable {
         self.kind = query.isEmpty || kind == .web && Self.isPrivate(query) ? nil : kind
     }
 
-    static func line(_ text: String) -> String { String(text.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(200)) }
+    /// In one line and not too long.
+    static func line(_ text: String, most: Int = 200) -> String {
+        CoreFunction.oneLine.ask(room: text.utf8.count + 16) {
+            $0.put(text)
+            $0.put(count: most)
+        } read: { try $0.text() } orSwift: { LookupInSwift.line(text, most: most) }
+    }
 
     /// A search never needs an address, a link, a search operator or a long number, and those are what a planted instruction would send out.
     /// Dates and years are fine: "rate decision 2026-12-16".
     static func isPrivate(_ query: String) -> Bool {
-        query.contains(/\S@\S|https?:|www\./.ignoresCase())
-            || query.contains(/\b(?:site|inurl|intitle|allinurl|allintitle|filetype|ext|cache|related):/.ignoresCase())
-            || query.matches(of: /\d[\d \-]{6,}\d/).contains {
-                $0.output.wholeMatch(of: /(?:(?:19|20)\d\d(?:-\d\d?-\d\d?)?|\d\d?-\d\d?-(?:19|20)\d\d)(?:[ \-]+(?:(?:19|20)\d\d(?:-\d\d?-\d\d?)?|\d\d?-\d\d?-(?:19|20)\d\d))?/) == nil
-            }
+        CoreFunction.isPrivate.ask { $0.put(query) } read: { try $0.bool() } orSwift: { LookupInSwift.isPrivate(query) }
     }
 }
 
@@ -143,23 +149,25 @@ public struct MatterDecision: Decodable, Equatable {
 
         /// What of this is still to be looked up, or nil. The web or the CV may turn out to be wanted only after the rest was found.
         func unseen(after earlier: [Topic]) -> Topic? {
-            let same = earlier.last { Lookup.isSame($0.query, query) }
-            let needsWeb = !web.isEmpty && same?.web.isEmpty != false && !earlier.contains { Lookup.isSame($0.web, web) }
-            let needsCV = wantsCV && !earlier.contains(where: \.wantsCV)
-            guard !query.isEmpty && same == nil || needsWeb || needsCV else { return nil }
-            var topic = self
-            if !needsWeb { topic.web = "" }
-            // Once a call: it would only bring the same again.
-            topic.wantsCV = needsCV
-            if query.isEmpty { topic.query = needsWeb ? web : earlier.last?.query ?? "" }
-            return topic.query.isEmpty ? nil : topic
+            CoreFunction.unseen.ask {
+                $0.put(self)
+                $0.put(earlier) { $0.put($1) }
+            } read: {
+                try $0.optional {
+                    var topic = self
+                    topic.query = try $0.text()
+                    topic.wantsCV = try $0.bool()
+                    topic.web = try $0.text()
+                    return topic
+                }
+            } orSwift: { LookupInSwift.unseen(self, after: earlier) }
         }
     }
 
     /// Whether the side agent is sure that the name heard on the call is the right one to search the web for. Without its word it isn't:
     /// facts about another company of that name are worse than none.
     static func isRightForWeb(_ reply: String) -> Bool {
-        reply.split(whereSeparator: \.isNewline).contains { $0.trimmingCharacters(in: .whitespaces).lowercased() == Prompts.rightForWeb.lowercased() }
+        CoreFunction.isRightForWeb.ask { $0.put(reply) } read: { try $0.bool() } orSwift: { LookupInSwift.isRightForWeb(reply) }
     }
 
     static let summaryLength = 700
@@ -167,7 +175,7 @@ public struct MatterDecision: Decodable, Equatable {
 
     public init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: Key.self)
-        summary = String(try values.decode(String.self, forKey: .summary).split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(Self.summaryLength))
+        summary = LookupDecision.line(try values.decode(String.self, forKey: .summary), most: Self.summaryLength)
         let web = LookupDecision.line(try values.decodeIfPresent(String.self, forKey: .web) ?? "")
         why = LookupDecision.line((try? values.decode(String.self, forKey: .why)) ?? "")
         let importance = (try? values.decode(String.self, forKey: .importance)).flatMap { Importance(rawValue: $0.lowercased()) }
@@ -181,26 +189,19 @@ public struct MatterDecision: Decodable, Equatable {
 /// something. It costs nothing. Like `QuestionFinder` it leans towards yes, because a model decides next.
 public enum LookupCue {
     public static func isIn(_ text: String, language: NotesLanguage, userName: String = "", questions: QuestionFinder) -> Bool {
-        if questions.mightBeQuestion(text, language: language, userName: userName) || text.contains(ticket) { return true }
-        let text = text.lowercased().replacingOccurrences(of: "’", with: "'")
-        return text.contains(english) || language == .hebrew && text.contains(hebrew)
+        questions.mightBeQuestion(text, language: language, userName: userName) || questions.hasCue(text, language: language)
+    }
+}
+
+extension Packer {
+    fileprivate mutating func put(_ fact: Lookup.Fact) {
+        put(fact.text)
+        put(fact.source)
     }
 
-    /// Such as BAR-123.
-    nonisolated(unsafe) private static let ticket = /\b[A-Z]{2,}-\d+\b/.wordBoundaryKind(.simple)
-
-    nonisolated(unsafe) private static let english: Regex<AnyRegexOutput> = {
-        let someone = "(?:let me|lemme|let's|i'll|i will|i'm (?:going to|gonna)|i can|i could|i should|i need to|i have to|i'd have to|we'll|we can|we should|we need to|someone should)"
-        let paper = "(?:doc|document|deck|ticket|spreadsheet|sheet|contract|proposal|invoice|thread|email|slides|report|pr|pull request)"
-        return try! Regex("""
-        \\b\(someone) (?:\\w+ ){0,2}(?:check|look|find|search|dig|pull|see|verify|confirm|google|track)\\b\
-        |\\b(?:i'm|i am|we're) (?:just |still )?(?:looking for|looking at|trying to find|trying to remember|checking|searching)\\b\
-        |\\b(?:can't|cannot|don't|do not) (?:quite |really )?(?:remember|recall|find)\\b|\\b(?:don't|do not) (?:know|have) (?:what|when|who|which|where|how|the)\\b\
-        |\\bnot sure (?:what|when|who|which|where|if|how)\\b|\\bwhere(?:'s| is) (?:that|the|my|our)\\b\
-        |\\blook(?:ing)? (?:that|it|this|them) up\\b|\\b(?:the|that|our|your|a) (?:\\w+ )?\(paper) (?:about|on|from|with|for|we|you|i|that)\\b
-        """).wordBoundaryKind(.simple)
-    }()
-
-    nonisolated(unsafe) private static let hebrew = /\bו?ש?(אבדוק|נבדוק|תבדוק|בודק|בודקת|לבדוק|אחפש|נחפש|מחפש|מחפשת|לחפש|אמצא|למצוא|אסתכל|נסתכל)\b|\bלא (זוכר|זוכרת|זוכרים|מוצא|מוצאת|מוצאים|בטוח|בטוחה|בטוחים)\b|\bאיפה ה/
-        .wordBoundaryKind(.simple)
+    fileprivate mutating func put(_ topic: MatterDecision.Topic) {
+        put(topic.query)
+        put(topic.wantsCV)
+        put(topic.web)
+    }
 }

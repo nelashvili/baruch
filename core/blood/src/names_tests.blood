@@ -1,0 +1,35 @@
+namespace baruch_core.names
+
+// The recorded cases go through Swift: `swift test --filter Recorded`. These say what matters most.
+
+priv fn line(speaker: str, text: str) -> Line { Line { speaker: speaker.clone(), text: text.clone() } }
+
+priv fn said(kind: Kind, line: i64, said: str) -> Evidence { Evidence { kind, line, said: said.clone() } }
+
+priv fn found(evidence: Evidence, name: str, participants: Vec<str>) -> u64 {
+    let lines = [line("Me", "Rafi, can you start?"), line("Voice 1", "Sure, I'm Dana by the way."), line("Me", "Thanks Dana.")].to_vec()
+    let names = [Name { label: "Voice 1", name: name.clone(), evidence: [evidence.clone()] }].to_vec()
+    check(Proposed { names, lines, participants: participants.clone(), user_name: "Noa", needed: 2 }).len()
+}
+
+test "a voice is named by what it said itself, or by two others" {
+    assert found(said(.Introduced, 1, "Dana"), "Dana", []) == 1
+    assert found(said(.Introduced, 0, "Rafi"), "Rafi", []) == 0
+    assert found(said(.CalledNext, 0, "Rafi"), "Rafi", ["Rafi"]) == 0
+    assert found(said(.Introduced, 9, "Dana"), "Dana", []) == 0
+    assert found(said(.Introduced, 1, "Dan"), "Dan", []) == 0
+}
+
+test "close spellings match, other scripts pass" {
+    assert matches("Rafy", "Rafi Cohen", true)
+    assert !matches("Dan", "Dana", true)
+    assert matches("דנה", "Dana", true)
+    assert !matches("דנה", "Dana", false)
+}
+
+test "a capital inside a sentence may be a name" {
+    assert may_name(["So Dana agreed"], [])
+    assert !may_name(["Yes. Dana agreed"], [])
+    assert !may_name(["so dana agreed"], [])
+    assert may_name(["so dana agreed"], ["Dana Levi"])
+}

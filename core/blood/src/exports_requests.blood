@@ -1,0 +1,91 @@
+namespace baruch_core.c
+
+// Models, limits, and when the AI is left alone. None of these keeps anything: see bridge.blood.
+
+@export("baruch_limit_message")
+pub fn limit_message(input: [u8], mut out: [u8]) -> i64 {
+    baruch_core.bridge.call(input, mut out) { (text: str) -> Option<str> => baruch_core.limits.message(text) }
+}
+
+@export("baruch_limit_phrase_in_words")
+pub fn limit_phrase_in_words(input: [u8], mut out: [u8]) -> i64 {
+    baruch_core.bridge.call(input, mut out) { (text: str) -> baruch_core.limits.Phrase => baruch_core.limits.phrase_in_words(text) }
+}
+
+@export("baruch_limit_phrase")
+pub fn limit_phrase(input: [u8], mut out: [u8]) -> i64 {
+    baruch_core.bridge.call(input, mut out) { (text: str) -> baruch_core.limits.Said => baruch_core.limits.phrase_in(text) }
+}
+
+@export("baruch_limit_refuses")
+pub fn limit_refuses(input: [u8], mut out: [u8]) -> i64 {
+    baruch_core.bridge.call(input, mut out) { (i: baruch_core.limits.Info) -> bool => i.refuses() }
+}
+
+@export("baruch_limit_in")
+pub fn limit_in(input: [u8], mut out: [u8]) -> i64 {
+    baruch_core.bridge.call(input, mut out) { (f: baruch_core.limits.Failure) -> Option<baruch_core.limits.Limit> => baruch_core.limits.limit_in(f) }
+}
+
+@export("baruch_failure_reason")
+pub fn failure_reason(input: [u8], mut out: [u8]) -> i64 {
+    baruch_core.bridge.call(input, mut out) { (d: baruch_core.limits.Detail) -> Option<baruch_core.limits.Reason> => baruch_core.limits.reason_in(d) }
+}
+
+@export("baruch_pauses_begin")
+pub fn pauses_begin(input: [u8], mut out: [u8]) -> i64 {
+    baruch_core.bridge.call(input, mut out) { (b: baruch_core.pauses.Begin) -> baruch_core.pauses.Begun => baruch_core.pauses.begin(b) }
+}
+
+@export("baruch_pauses_end")
+pub fn pauses_end(input: [u8], mut out: [u8]) -> i64 {
+    baruch_core.bridge.call(input, mut out) { (e: baruch_core.pauses.End) -> baruch_core.pauses.Pauses => baruch_core.pauses.end(e) }
+}
+
+@derive(bind.Pack)
+priv struct Asked {
+    pauses: baruch_core.pauses.Pauses
+    key: baruch_core.pauses.Key
+    now: f64
+}
+
+@export("baruch_pauses_is_paused")
+pub fn pauses_is_paused(input: [u8], mut out: [u8]) -> i64 {
+    baruch_core.bridge.call(input, mut out) { (a: Asked) -> bool => a.pauses.is_paused(a.key, a.now) }
+}
+
+@export("baruch_pauses_shown")
+pub fn pauses_shown(input: [u8], mut out: [u8]) -> i64 {
+    baruch_core.bridge.call(input, mut out) { (p: baruch_core.pauses.Pauses) -> Option<baruch_core.pauses.Shown> => p.shown() }
+}
+
+@export("baruch_model_family")
+pub fn model_family(input: [u8], mut out: [u8]) -> i64 {
+    baruch_core.bridge.call(input, mut out) { (id: str) -> str => baruch_core.models.family(id) }
+}
+
+@export("baruch_models_newest")
+pub fn models_newest(input: [u8], mut out: [u8]) -> i64 {
+    baruch_core.bridge.call(input, mut out) { (ids: Vec<str>) -> Vec<u64> => baruch_core.models.newest(ids) }
+}
+
+@derive(bind.Pack)
+priv struct Pick {
+    id: str
+    ids: Vec<str>
+}
+
+@export("baruch_models_pick")
+pub fn models_pick(input: [u8], mut out: [u8]) -> i64 {
+    baruch_core.bridge.call(input, mut out) { (p: Pick) -> Option<u64> => baruch_core.models.pick(p.id, p.ids) }
+}
+
+@export("baruch_models_choose")
+pub fn models_choose(input: [u8], mut out: [u8]) -> i64 {
+    baruch_core.bridge.call(input, mut out) { (c: baruch_core.models.Choice) -> baruch_core.models.Chosen => baruch_core.models.choose(c) }
+}
+
+@export("baruch_models_agy")
+pub fn models_agy(input: [u8], mut out: [u8]) -> i64 {
+    baruch_core.bridge.call(input, mut out) { (lines: Vec<str>) -> Vec<baruch_core.models.Model> => baruch_core.models.agy_models(lines) }
+}

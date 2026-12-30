@@ -1,0 +1,22 @@
+namespace baruch_core.bridge
+
+// How the functions without a state of their own are called: one value goes in and one comes out, packed (`bind.Pack`), and the Swift side
+// writes and reads the same fields in the same order (Packed.swift).
+
+/// Writes what `work` makes of the input to `out` if it fits. Returns its whole length either way, or -1 if the input can't be read.
+pub fn call<In: bind.Pack, Out: bind.Pack>(input: [u8], mut out: [u8], work: In -> Out) -> i64 {
+    let given = try {
+        let r = bind.reader_with_limit(input, MOST)?
+        let value = bind.Pack.unpack<In>(input, mut r)?
+        bind.finished(input, r)?
+        Option.Some(value)
+    } catch { std.Malformed { .. } | bind.TooLarge { .. } => .None }
+    let .Some(value) = given else { return -1 }
+    let packed: Vec<u8> = []
+    work(value).pack(mut packed.items)
+    if packed.len() <= out.len() { let _ = std.slice.copy_bytes(mut out, packed) }
+    packed.len().to_i64()
+}
+
+/// The text of a file can have 2 million characters.
+priv const MOST: u64 = 67108864

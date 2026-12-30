@@ -1,0 +1,110 @@
+namespace baruch_core.renaming
+
+/// A speaker's new name, put in place of the old one in text that was already written, such as notes. The port of
+/// Sources/BaruchNotes/Renaming.swift.
+@derive(bind.Pack)
+pub struct Renaming {
+    pub was: str
+    pub name: str
+    /// Names of everyone else on the call.
+    pub others: Vec<str>
+    pub text: str
+}
+
+/// Whole names in the same case: "Will" is a name and "will" isn't.
+///
+/// Where the old name is part of longer names, those are someone else's and stay. The longest of them counts, and of equally long ones the
+/// one that starts first in the text.
+pub fn applied(r: Renaming) -> str {
+    let text: [u8] = r.text
+    let was: [u8] = r.was
+    if was.len() == 0 || baruch_core.text.same(was, r.name) { return r.text.clone() }
+    // The new name itself too: "Dana" to "Dana Levi" leaves a "Dana Levi" that is there.
+    let kept: Vec<str> = []
+    for name in r.others { if !baruch_core.text.same(name, was) && baruch_core.text.contains(name, was) { kept.push(name.clone()) } }
+    if baruch_core.text.contains(r.name, was) { kept.push(r.name.clone()) }
+    let result: Vec<u8> = Vec.with_capacity(text.len())
+    let rest = 0u64
+    while baruch_core.text.find(text, was, rest) is .Some(found) {
+        let (start, end) = found
+        if longer(kept, text, start, end, rest) is .Some(whole) {
+            result.push_bytes(text[rest..whole])
+            rest = whole
+        } else {
+            result.push_bytes(text[rest..start])
+            if is_whole(text, start, end) { result.push_bytes(r.name) } else { result.push_bytes(was) }
+            rest = end
+        }
+    }
+    result.push_bytes(text[rest..text.len()])
+    baruch_core.text.text_of(result)
+}
+
+/// Where the longer name around the place ends.
+priv fn longer(kept: [str], text: [u8], start: u64, end: u64, from: u64) -> Option<u64> {
+    let best: Option<u64> = .None
+    let best_length = 0u64
+    let best_start = 0u64
+    for name in kept {
+        let length = baruch_core.text.count(name)
+        let at = from
+        while at < text.len() && baruch_core.text.find(text, name, at) is .Some(found) {
+            let (first, last) = found
+            if first > start { break }
+            if last >= end && is_whole(text, first, last) {
+                if best is .None || length > best_length || (length == best_length && first < best_start) {
+                    best = .Some(last)
+                    best_length = length
+                    best_start = first
+                }
+                break
+            }
+            at = baruch_core.text.character_end(text, first)
+        }
+    }
+    best
+}
+
+priv fn is_whole(text: [u8], start: u64, end: u64) -> bool {
+    let first = text[start..baruch_core.text.character_end(text, start)]
+    let last = text[baruch_core.text.character_before(text, end)..end]
+    if end < text.len() {
+        let next = text[end..baruch_core.text.character_end(text, end)]
+        // Japanese and Korean put endings right after a name.
+        let is_fine = !is_word(next) || (is_unspaced(next) && !is_unspaced(last)) || (is_ending(next) && is_unspaced(last))
+        if !is_fine { return false }
+    }
+    let before = start
+    if has(first, 0x5d0, 0x5ea) {
+        // "To Dana" and "and Dana" are one word in Hebrew. Not every such letter: with another before it, a name can be a different one.
+        let letter = last_before(text, before)
+        if equals(letter, "ל") || equals(letter, "מ") || equals(letter, "ב") { before -= letter.len() }
+        if equals(last_before(text, before), "ו") { before -= 2 }
+    }
+    if before == 0 { return true }
+    let previous = last_before(text, before)
+    !is_word(previous) || (is_unspaced(previous) && !is_unspaced(first)) || (is_kana(previous) && is_unspaced(first))
+}
+
+priv fn equals(a: [u8], b: [u8]) -> bool { a == b }
+
+priv fn last_before(text: [u8], end: u64) -> [u8] {
+    if end == 0 { text[0..0] } else { text[baruch_core.text.character_before(text, end)..end] }
+}
+
+/// Whether one of the code points of a character is one of these.
+priv fn has(character: [u8], first: u32, last: u32) -> bool {
+    let at = 0u64
+    while at < character.len() {
+        let (c, size) = baruch_core.text.decode(character, at)
+        if c >= first && c <= last { return true }
+        at += size
+    }
+    false
+}
+
+priv fn is_word(character: [u8]) -> bool { baruch_core.text.is_word(baruch_core.text.first_of(character, 0)) }
+priv fn is_kana(character: [u8]) -> bool { has(character, 0x3040, 0x309f) }
+priv fn is_ending(character: [u8]) -> bool { is_kana(character) || has(character, 0xac00, 0xd7a3) }
+/// Of a script that is written without spaces, or with endings.
+priv fn is_unspaced(character: [u8]) -> bool { has(character, 0x3040, 0x30ff) || has(character, 0x3400, 0x9fff) || has(character, 0xac00, 0xd7a3) }

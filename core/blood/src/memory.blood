@@ -1,0 +1,65 @@
+namespace baruch_core.memory
+
+// Details from earlier in the call, for requests that don't get all of the talk. Oldest first. Only new ones are written each time, which is
+// much shorter than writing all of them again.
+
+/// In characters. A full memory is written again, shorter. Whatever the model does, it never gets longer than `MOST`.
+priv const FULL: u64 = 4000
+priv const MOST: u64 = 6000
+priv const MOST_ADDED: u64 = 3000
+priv const LONGEST_FACT: u64 = 300
+
+pub fn is_full(facts: Vec<str>) -> bool { length(facts) > FULL }
+
+pub fn length(facts: Vec<str>) -> u64 {
+    let n = 0u64
+    for fact in facts { n += baruch_core.text.count(fact) + 3 }
+    n
+}
+
+@derive(bind.Pack)
+pub struct Update {
+    pub facts: Vec<str>
+    /// What the model wrote.
+    pub new: Vec<str>
+    /// If the model was asked to write all of it again.
+    pub is_whole: bool
+}
+
+pub fn updated(u: Update) -> Vec<str> {
+    let new: Vec<str> = []
+    let written = 0u64
+    for text in u.new {
+        for (start, end) in baruch_core.text.pieces(text, .Newline) {
+            let line = baruch_core.text.trimmed_blanks(baruch_core.text.bytes(text)[start..end])
+            let fact = baruch_core.text.after(line, "- ") ?? line
+            if fact.len() == 0 { continue }
+            let short = fact[..baruch_core.text.end_of(fact, LONGEST_FACT)]
+            written += baruch_core.text.count(short)
+            new.push(baruch_core.text.text_of(short))
+        }
+    }
+    let facts: Vec<str> = []
+    // Far too short means that only the new ones came back, and the rest must not go.
+    if u.is_whole && written > length(u.facts) / 5 {
+        facts = new
+    } else {
+        facts = u.facts.clone()
+        let added = 0u64
+        for fact in new {
+            if baruch_core.text.any_same(u.facts, fact) { continue }
+            added += baruch_core.text.count(fact) + 3
+            if added > MOST_ADDED { break }
+            facts.push(fact.clone())
+        }
+    }
+    let total = length(facts)
+    let gone = 0u64
+    while total > MOST {
+        total -= baruch_core.text.count(facts[gone]) + 3
+        gone += 1
+    }
+    let kept: Vec<str> = []
+    for i in gone..facts.len() { kept.push(facts[i].clone()) }
+    kept
+}

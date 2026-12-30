@@ -22,7 +22,7 @@ public struct CoreTrap: Error, CustomStringConvertible {
     }
 }
 
-public enum CoreError: Error { case noHandle, gaveUp }
+public enum CoreError: Error { case noHandle, gaveUp, unreadable }
 
 /// Runs one call into the core, and throws if it trapped. The code is of the last call on this thread, so nothing may
 /// come between the two.

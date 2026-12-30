@@ -1,0 +1,25 @@
+namespace baruch_core.usage
+
+priv fn call(requests: i64, tokens: i64) -> Call {
+    Call { seconds: 899.0, answers: [.Done, .Failed], asked: 5, lookups: [Lookup { kind: .Some(.Web), state: .Found }], requests, topics: 0, tokens, problems: 0 }
+}
+
+test "an AI that told no number didn't use none" {
+    assert told(call(3, 0)).tokens is .None
+    assert told(call(0, 0)).tokens == .Some(.None)
+    assert told(call(3, 100000)).tokens == .Some(.To500k)
+}
+
+test "more asked for than there are answers is none suggested" {
+    let t = told(call(3, 1))
+    assert t.answers_suggested == .None && t.answers_asked == .Few && t.web_lookups == .Few && t.account_lookups == .None && t.length == .To15
+}
+
+test "each failure is told once, and a limit once for all areas" {
+    let one = Problem { area: .Speech, code: 1, system: .Some(5), limit: .None }
+    assert tells(Problems { told: [], new: one }) == .Some(false)
+    assert tells(Problems { told: [one], new: one }) is .None
+    assert tells(Problems { told: [one], new: Problem { area: .Speech, code: 1, system: .Some(6), limit: .None } }) is .Some(_)
+    let limit = Problem { area: .Answer, code: 2, system: .None, limit: .Some(1) }
+    assert tells(Problems { told: [limit], new: Problem { area: .Lookup, code: 2, system: .None, limit: .Some(1) } }) is .None
+}

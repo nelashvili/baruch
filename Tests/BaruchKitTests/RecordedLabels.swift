@@ -8,7 +8,7 @@ import Testing
 @MainActor
 struct RecordedLabels {
     @Test func recordedLabelsStillHold() async {
-        await #expect(processExitsWith: .success) { @MainActor in try await RecordedLabels.all().check("speaker-labels.jsonl", atLeast: 250) }
+        await #expect(processExitsWith: .success) { @MainActor in try await RecordedLabels.all().check("speaker-labels.jsonl", atLeast: 250, ported: ["labels", "clearName", "looksLikeRoom", "given", "mayName", "spokenNames"]) }
     }
 
     typealias Side = SpeakerLabels.Side

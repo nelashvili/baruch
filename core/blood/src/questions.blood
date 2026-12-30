@@ -197,7 +197,7 @@ priv fn at_word_edges(folder: baruch_core.text.Folder, text: [u8], start: u64, e
     !joins_before(folder, text, start) && !joins_after(folder, text, end)
 }
 
-priv fn joins_before(folder: baruch_core.text.Folder, text: [u8], end: u64) -> bool {
+pub fn joins_before(folder: baruch_core.text.Folder, text: [u8], end: u64) -> bool {
     let between: baruch_core.text.Joins = .Nothing
     let at = end
     while at > 0 {

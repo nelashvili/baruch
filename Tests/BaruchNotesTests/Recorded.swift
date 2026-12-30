@@ -1,3 +1,4 @@
+import BaruchBlood
 import Foundation
 import Testing
 @testable import BaruchNotes
@@ -37,7 +38,9 @@ struct Recorded {
         return try encoder.encode(value)
     }
 
-    func check(_ name: String, atLeast count: Int) async throws {
+    /// Checks Swift, and for `ported` calls the core too, and what comes of them when the core fails.
+    func check(_ name: String, atLeast count: Int, ported: Set<String> = [], isAllPorted: Bool = false) async throws {
+        let ported = isAllPorted ? Set(replays.keys) : ported
         let file = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../core/fixtures/\(name)").standardized
         if ProcessInfo.processInfo.environment["RECORD_FIXTURES"] != nil {
             var seen: Set<Data> = [], lines = Data()
@@ -50,13 +53,25 @@ struct Recorded {
         }
         let recorded = try Data(contentsOf: file).split(separator: UInt8(ascii: "\n"))
         #expect(recorded.count >= count)
-        for (number, line) in recorded.enumerated() {
-            let line = Data(line), call = try JSONDecoder().decode(Name.self, from: line).call
-            guard let replay = replays[call] else { Issue.record("\(name):\(number + 1) has an unknown call, \(call)"); continue }
-            Self.setZone(nil)
-            let now = try await replay(line)
-            // By bytes, because == takes é and e + ◌́ as the same.
-            if now != line { Issue.record("\(name):\(number + 1) is now \(String(decoding: now, as: UTF8.self).prefix(3_000))") }
+        #expect(ported.isSubset(of: replays.keys))
+        for mode in ported.isEmpty ? [.swift] : [CoreFunction.Mode.Kind.blood, .swift, .broken] {
+            CoreFunction.mode.set(mode)
+            var answered: Set<String> = []
+            let before = CoreFunction.mode.counts
+            for (number, line) in recorded.enumerated() {
+                let line = Data(line), call = try JSONDecoder().decode(Name.self, from: line).call
+                guard let replay = replays[call] else { Issue.record("\(name):\(number + 1) has an unknown call, \(call)"); continue }
+                if mode != .swift, !ported.isEmpty, !ported.contains(call) { continue }
+                Self.setZone(nil)
+                let asked = CoreFunction.mode.counts.answers
+                let now = try await replay(line)
+                if CoreFunction.mode.counts.answers > asked { answered.insert(call) }
+                // By bytes, because == takes é and e + ◌́ as the same.
+                if now != line { Issue.record("\(name):\(number + 1) in \(mode) is now \(String(decoding: now, as: UTF8.self).prefix(3_000))") }
+            }
+            let counts = CoreFunction.mode.counts
+            #expect(answered == (mode == .blood ? ported : []), "What the core answered")
+            #expect((counts.failures > before.failures) == (mode == .broken), "How often it failed")
         }
     }
 

@@ -1,0 +1,193 @@
+namespace baruch_core.given
+
+// The names the user gave speakers during a call. The port of Sources/BaruchKit/GivenNames.swift. They are the user's own, so the host keeps
+// them and gives what matters of them each time: a failure here can't lose one.
+
+/// By the name found for a line. None is plain "Them".
+@derive(bind.Pack)
+pub struct Found {
+    pub was: Option<str>
+    pub name: str
+}
+
+@derive(bind.Pack)
+pub struct Line {
+    pub side: baruch_core.labels.Side
+    pub voice: Option<i64>
+    pub is_final: bool
+    /// The name found for it, before those the user gave.
+    pub found: Option<str>
+    /// The name it has from the user.
+    pub pinned: Option<str>
+    /// It had another name while someone was renamed, so its voice isn't only that person's.
+    pub is_other: bool
+}
+
+@derive(bind.Pack)
+pub struct Request {
+    pub was: Option<str>
+    pub name: str
+    /// What the host calls a voice it doesn't know.
+    pub someone: str
+    pub lines: Vec<Line>
+    /// What each line is shown as now.
+    pub shown: Vec<Option<str>>
+    pub by_found: Vec<Found>
+    pub microphone_only: bool
+}
+
+@derive(Copy, Eq, bind.Pack)
+pub enum Change {
+    Nothing
+    /// It gets the new name.
+    Pinned
+    /// It becomes one of the others.
+    Other
+}
+
+@derive(bind.Pack)
+pub struct Renamed {
+    pub by_found: Vec<Found>
+    /// One for each line.
+    pub changes: Vec<Change>
+}
+
+priv fn same(a: Option<str>, b: Option<str>) -> bool {
+    match (a, b) { (.Some(x), .Some(y)) => baruch_core.text.same(x, y), (.None, .None) => true, _ => false }
+}
+
+priv fn place_of(all: [Found], was: Option<str>) -> Option<u64> {
+    for i in 0..all.len() { if same(all[i].was, was) { return .Some(i) } }
+    .None
+}
+
+/// None when nobody is shown by that name.
+pub fn rename(r: Request) -> Option<Renamed> {
+    let is_anyone = false
+    let was_found = false
+    let meant: Vec<bool> = []
+    for i in 0..r.lines.len() {
+        let is_meant = i < r.shown.len() && same(r.shown[i], r.was) && (r.was is .Some(_) || (r.lines[i].side == .Them && !r.microphone_only))
+        meant.push(is_meant)
+        if is_meant {
+            is_anyone = true
+            if same(r.lines[i].found, r.was) { was_found = true }
+        }
+    }
+    if !is_anyone { return .None }
+    let by_found = r.by_found.clone()
+    if r.was is .Some(was) { for i in 0..by_found.len() { if baruch_core.text.same(by_found[i].name, was) { by_found[i].name = r.name.clone() } } }
+    // "Someone" is nobody in particular: the next line under it can be anyone's.
+    let is_nobody = if r.was is .Some(was) { baruch_core.text.same(was, r.someone) } else { false }
+    if was_found && !is_nobody {
+        if place_of(by_found, r.was) is .Some(i) {
+            by_found[i].name = r.name.clone()
+        } else {
+            by_found.push(Found { was: r.was.clone(), name: r.name.clone() })
+        }
+    }
+    let changes: Vec<Change> = []
+    for i in 0..r.lines.len() {
+        changes.push(if !r.lines[i].is_final { .Nothing } else if meant[i] { .Pinned } else if r.lines[i].pinned is .None { .Other } else { .Nothing })
+    }
+    .Some(Renamed { by_found, changes })
+}
+
+@derive(bind.Pack)
+pub struct Known {
+    /// In the order they were said.
+    pub lines: Vec<Line>
+    pub by_found: Vec<Found>
+    pub microphone_only: bool
+}
+
+@derive(bind.Pack)
+pub struct Applied {
+    /// One for each line, none where what was found stays.
+    pub names: Vec<Option<str>>
+    /// Lines that now have their name for good, by their place.
+    pub pinned: Vec<u64>
+    /// Voices that have a name from the user.
+    pub voices: Vec<baruch_core.labels.Named>
+}
+
+pub fn apply(k: Known) -> Applied {
+    let voices = claimed(k.lines)
+    let names: Vec<Option<str>> = []
+    let pinned: Vec<u64> = []
+    // The first voice heard on the other side, and whether there was another.
+    let heard: Option<i64> = .None
+    let heard_more = false
+    for i in 0..k.lines.len() {
+        let line: view Line = k.lines[i]
+        if line.side == .Them {
+            if line.voice is .Some(voice) { if heard is .Some(first) { if first != voice { heard_more = true } } else { heard = .Some(voice) } }
+        }
+        if line.pinned is .Some(name) {
+            names.push(.Some(name.clone()))
+            continue
+        }
+        let own: Option<str> = .None
+        if line.voice is .Some(voice) {
+            let key = baruch_core.labels.Key { side: line.side, voice }
+            for v in voices { if v.key == key { own = .Some(v.name.clone()) } }
+        }
+        if line.found is .Some(_) {
+            names.push(if place_of(k.by_found, line.found) is .Some(p) { .Some(k.by_found[p].name.clone()) } else { own })
+        } else if own is .Some(_) {
+            names.push(own)
+        } else if !k.microphone_only && line.side == .Them && !heard_more && place_of(k.by_found, .None) is .Some(p) {
+            // As long as only one person was heard there. Once the voice is known the name is its own, also when others join.
+            names.push(.Some(k.by_found[p].name.clone()))
+            if line.voice is .Some(_) && line.is_final { pinned.push(i) }
+        } else {
+            names.push(.None)
+        }
+    }
+    Applied { names, pinned, voices }
+}
+
+/// The voices whose lines nearly all have one name from the user. Two people can sound alike and share one.
+priv fn claimed(lines: [Line]) -> Vec<baruch_core.labels.Named> {
+    let keys: Vec<baruch_core.labels.Key> = []
+    let names: Vec<Vec<baruch_core.names.Count>> = []
+    let rest: Vec<i64> = []
+    for line in lines {
+        let .Some(voice) = line.voice else { continue }
+        if line.pinned is .None && !line.is_other { continue }
+        let key = baruch_core.labels.Key { side: line.side, voice }
+        let place = keys.len()
+        for i in 0..keys.len() { if keys[i] == key { place = i } }
+        if place == keys.len() {
+            keys.push(key)
+            names.push([])
+            rest.push(0)
+        }
+        let .Some(name) = line.pinned else {
+            rest[place] += 1
+            continue
+        }
+        let is_new = true
+        for i in 0..names[place].len() {
+            if baruch_core.text.same(names[place][i].name, name) {
+                names[place][i].times += 1
+                is_new = false
+                break
+            }
+        }
+        if is_new { names[place].push(baruch_core.names.Count { name: name.clone(), times: 1 }) }
+    }
+    let result: Vec<baruch_core.labels.Named> = []
+    for i in 0..keys.len() {
+        let total = rest[i]
+        let best = 0u64
+        for k in 0..names[i].len() {
+            total += names[i][k].times
+            if names[i][k].times > names[i][best].times { best = k }
+        }
+        if names[i].len() > 0 && names[i][best].times.to_f64() >= 0.8 * total.to_f64() {
+            result.push(baruch_core.labels.Named { key: keys[i], name: names[i][best].name.clone() })
+        }
+    }
+    result
+}

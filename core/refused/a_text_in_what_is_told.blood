@@ -1,0 +1,6 @@
+// type_mismatch
+namespace baruch_core.attempt
+
+pub fn attempt(said: str) -> baruch_core.usage.Problem {
+    baruch_core.usage.Problem { area: .Answer, code: said, system: .None, limit: .None }
+}

@@ -1,0 +1,17 @@
+namespace baruch_core.renaming
+
+priv fn renamed(was: str, name: str, others: Vec<str>, text: str) -> str {
+    applied(Renaming { was: was.clone(), name: name.clone(), others: others.clone(), text: text.clone() })
+}
+
+test "whole names only" {
+    assert renamed("Will", "Bill", [], "Will will do it, not Willy") == "Bill will do it, not Willy"
+    assert renamed("Dana", "Dina", ["Dana Cohen"], "Dana, Dana Cohen") == "Dina, Dana Cohen"
+    assert renamed("דנה", "דינה", [], "לדנה ולדנה ירדנה") == "לדינה ולדינה ירדנה"
+}
+
+test "of two longer names of equal length the first in the text counts, in whatever order they come" {
+    for others in [["AAAAA Dan", "Dan B Dan"], ["Dan B Dan", "AAAAA Dan"]] {
+        assert renamed("Dan", "Max", others.to_vec(), "AAAAA Dan B Dan") == "AAAAA Dan B Max"
+    }
+}

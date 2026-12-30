@@ -1,3 +1,4 @@
+import BaruchBlood
 import Foundation
 import Synchronization
 
@@ -17,7 +18,7 @@ public struct AssistantPause: Equatable, Sendable {
 /// A request that wasn't sent, because of an `AssistantPause`. Neither a failure nor an answer, and nothing to show.
 package struct AssistantPaused: Error { package init() {} }
 
-/// When the AI is left alone. It only counts and compares times, and `PausingAssistant` does what it says.
+/// When the AI is left alone. It only counts and compares times, and `PausingAssistant` does what it says. How it counts is in pauses.blood.
 ///
 /// What fails is told apart by its model, because one can be at its limit or overloaded while another works. Runs with tools are
 /// told apart too: they may only wait for a slow mailbox.
@@ -29,15 +30,10 @@ struct RequestPauses {
     enum Outcome { case worked, failed(ClaudeError), unknown }
     struct Ticket: Sendable {
         let key: Key, job: RequestJob, began: Date
-        fileprivate let tries: [Key]
+        let tries: [Key]
     }
 
-    static let failuresInARow = 3
-    static let waits: [TimeInterval] = [30, 60, 120, 300]
-    /// For a limit that didn't say when it resets.
-    static let limitWaits: [TimeInterval] = [60, 300, 900, 1800]
-
-    private struct Outage {
+    struct Outage {
         let key: Key
         /// Of the first failure.
         let since: Date
@@ -46,123 +42,184 @@ struct RequestPauses {
         /// Each finds out with one request whether it is over. For a limit, one request does so for all.
         var trying: Set<Key> = []
         /// When others than `key` get their first try. A model that keeps failing mustn't stop one that may work.
-        let firstTry: Date
+        var firstTry: Date
         /// Of those others, the ones whose try failed as well.
         var alsoFailed: Set<Key> = []
 
         init(key: Key, since: Date, pause: AssistantPause) { (self.key, self.since, self.pause, firstTry) = (key, since, pause, pause.until) }
-
-        func waits(_ key: Key, now: Date) -> Bool {
-            if pause.isLimit { return !trying.isEmpty || now < pause.until }
-            return trying.contains(key) || now < (key == self.key || alsoFailed.contains(key) ? pause.until : firstTry)
-        }
-
-        /// Another may well work, so only this one waits.
-        var isOfOneModel: Bool {
-            guard case .failed(_, let reason) = pause.error else { return false }
-            return [.overloaded, .noModel, .requestRefused, .tooLong].contains(reason)
-        }
-
-        mutating func goOn(_ error: ClaudeError, now: Date) {
-            wait += 1
-            pause.error = error
-            pause.until = RequestPauses.until(after: error, wait: wait, now: now)
-        }
     }
-    private var outages: [Outage] = []
-    private var failures: [Key: (count: Int, since: Date)] = [:]
-    private var lastWorked: [Key: Date] = [:]
+    var outages: [Outage] = []
+    var failures: [Key: (count: Int, since: Date)] = [:]
+    var lastWorked: [Key: Date] = [:]
     /// What answers and notes were last asked with.
-    private var main = Key(model: "main")
-
-    private static func until(after error: ClaudeError, wait: Int, now: Date) -> Date {
-        guard case .usageLimit(let reset, _) = error else { return now + waits[min(wait, waits.count - 1)] }
-        if let reset, reset > now { return reset + 5 }  // The clocks may differ a little.
-        return now + limitWaits[min(wait, limitWaits.count - 1)]
-    }
-
-    private func holdsUp(_ outage: Outage, _ key: Key) -> Bool {
-        if case .usageLimit(_, let limit) = outage.pause.error {
-            guard let limit, limit.kind == .model else { return true }
-            return key.model == outage.key.model || limit.model.map { key.model.localizedCaseInsensitiveContains($0) } ?? false
-        }
-        if key == outage.key { return true }
-        if outage.isOfOneModel { return false }
-        // Another model that has worked meanwhile shows that it isn't the connection.
-        return !outage.key.usesTools && lastWorked[key].map { $0 < outage.since } ?? true
-    }
+    var main = Key(model: "main")
 
     func isPaused(_ key: Key, now: Date) -> Bool {
-        outages.contains { holdsUp($0, key) && $0.waits(key, now: now) }
+        guard !outages.isEmpty else { return false }
+        return CoreFunction.isPaused.ask {
+            $0.put(self)
+            $0.put(key)
+            $0.put(now)
+        } read: { try $0.bool() } orSwift: { isPausedInSwift(key, now: now) }
     }
 
     /// Nil if it must wait. `end` has to follow.
     mutating func begin(_ key: Key, job: RequestJob, isByHand: Bool, now: Date) -> Ticket? {
-        if [.answer, .notes, .hints].contains(job) { main = key }
-        if isByHand { return Ticket(key: key, job: job, began: now, tries: []) }
-        guard !isPaused(key, now: now) else { return nil }
-        var tries: [Key] = []
-        for index in outages.indices where holdsUp(outages[index], key) {
-            outages[index].trying.insert(key)
-            tries.append(outages[index].key)
+        var after = self
+        let ticket: Ticket? = CoreFunction.beginRequest.ask {
+            $0.put(self)
+            $0.put(key)
+            $0.put(job)
+            $0.put(isByHand)
+            $0.put(now)
+        } read: {
+            after = try $0.pauses(errors: outages.map(\.pause.error))
+            return try $0.optional { try $0.list { try $0.key() } }.map { Ticket(key: key, job: job, began: now, tries: $0) }
+        } orSwift: {
+            after = self
+            return after.beginInSwift(key, job: job, isByHand: isByHand, now: now)
         }
-        return Ticket(key: key, job: job, began: now, tries: tries)
+        self = after
+        return ticket
     }
 
     mutating func end(_ ticket: Ticket, _ outcome: Outcome, now: Date) {
-        let key = ticket.key
-        let tried = outages.indices.filter { ticket.tries.contains(outages[$0].key) }
-        for index in tried { outages[index].trying.remove(key) }
-        switch outcome {
-        case .unknown: return
-        case .worked:
-            failures[key] = nil
-            // One that was already on its way when the limit was reached says nothing about it.
-            outages = outages.filter { outage in
-                outage.pause.isLimit ? !holdsUp(outage, key) || ticket.began < outage.since : outage.key != key
+        self = CoreFunction.endRequest.ask {
+            $0.put(self)
+            $0.put(ticket.key)
+            $0.put(ticket.job)
+            $0.put(ticket.began)
+            $0.put(ticket.tries) { $0.put($1) }
+            switch outcome {
+            case .worked: $0.put(count: 0)
+            case .failed(let error):
+                $0.put(count: 1)
+                $0.put(error, number: outages.count)
+            case .unknown: $0.put(count: 2)
             }
-            lastWorked[key] = now
-        case .failed(let error):
-            if case .usageLimit = error {
-                failures[key] = nil
-                if let index = outages.firstIndex(where: { $0.pause.isLimit && $0.key == key }) ?? tried.first(where: { outages[$0].pause.isLimit }) {
-                    // Those that were on their way with the first one make it no worse.
-                    if tried.contains(index) { outages[index].goOn(error, now: now) }
-                } else {
-                    outages.append(Outage(key: key, since: now, pause: .init(error: error, until: Self.until(after: error, wait: 0, now: now), job: ticket.job)))
-                }
-                return
-            }
-            guard tried.isEmpty else {
-                for index in tried {
-                    if outages[index].pause.isLimit { outages[index].pause.until = now + Self.waits[0]; continue }
-                    if key != outages[index].key { outages[index].alsoFailed.insert(key) }
-                    // Two that fail at the same time make it no longer.
-                    if now >= outages[index].pause.until { outages[index].goOn(error, now: now) }
-                }
-                return
-            }
-            guard !outages.contains(where: { holdsUp($0, key) }) else { return }
-            let count = (failures[key]?.count ?? 0) + 1, since = failures[key]?.since ?? ticket.began
-            failures[key] = (count, since)
-            guard count >= Self.failuresInARow else { return }
-            failures[key] = nil
-            outages.append(Outage(key: key, since: since, pause: .init(error: error, until: Self.until(after: error, wait: 0, now: now), job: ticket.job)))
+            $0.put(now)
+        } read: {
+            var errors = outages.map(\.pause.error)
+            if case .failed(let error) = outcome { errors.append(error) }
+            return try $0.pauses(errors: errors)
+        } orSwift: {
+            var after = self
+            after.endInSwift(ticket, outcome, now: now)
+            return after
         }
     }
 
     /// The one to tell the user about: what holds up the most.
     var pause: AssistantPause? {
-        let all = outages.map { outage in
-            var pause = outage.pause
-            // The small model chooses what to look up. It also translates, but macOS takes that over.
-            pause.isOnlyLookups = !pause.isLimit && !holdsUp(outage, main)
-            return pause
-        }
-        return all.first { $0.isLimit && $0.limit?.kind != .model } ?? all.first { !$0.isLimit && !$0.isOnlyLookups } ?? all.first { $0.isLimit } ?? all.first
+        guard !outages.isEmpty else { return nil }
+        return CoreFunction.shownPause.ask { $0.put(self) } read: {
+            try $0.optional {
+                let place = try $0.count()
+                guard outages.indices.contains(place) else { throw CoreError.unreadable }
+                var pause = outages[place].pause
+                pause.isOnlyLookups = try $0.bool()
+                return pause
+            }
+        } orSwift: { pauseInSwift }
     }
 
     mutating func startOver() { self = .init() }
+}
+
+// The state as pauses.blood has it. Times are as Swift keeps them, in seconds since 2001, so none is rounded on the way.
+
+extension Packer {
+    fileprivate mutating func put(_ time: Date) { put(time.timeIntervalSinceReferenceDate) }
+
+    fileprivate mutating func put(_ job: RequestJob) { put(count: RequestJob.allCases.firstIndex(of: job)!) }
+
+    fileprivate mutating func put(_ key: RequestPauses.Key) {
+        put(key.model)
+        put(key.usesTools)
+    }
+
+    /// Only what tells failures apart. The words for the user stay here, and the core gives back the number.
+    fileprivate mutating func put(_ error: ClaudeError, number: Int) {
+        put(count: number)
+        switch error {
+        case .usageLimit(let reset, let limit):
+            put(count: 0)
+            put(reset) { $0.put($1) }
+            put(limit?.kind == .model)
+            put(limit?.model)
+        case .failed(_, let reason):
+            put(count: 1)
+            put(count: ClaudeError.Reason.allCases.firstIndex(of: reason)!)
+        default: put(count: 2)
+        }
+    }
+
+    fileprivate mutating func put(_ pauses: RequestPauses) {
+        put(pauses.outages.enumerated().map { ($0, $1) }) { packer, item in
+            let (number, outage) = item
+            packer.put(outage.key)
+            packer.put(outage.since)
+            packer.put(outage.pause.error, number: number)
+            packer.put(outage.pause.until)
+            packer.put(outage.pause.job)
+            packer.put(count: outage.wait)
+            packer.put(outage.trying) { $0.put($1) }
+            packer.put(outage.firstTry)
+            packer.put(outage.alsoFailed) { $0.put($1) }
+        }
+        put(pauses.failures) {
+            $0.put($1.key)
+            $0.put($1.value.count)
+            $0.put($1.value.since)
+        }
+        put(pauses.lastWorked) {
+            $0.put($1.key)
+            $0.put($1.value)
+        }
+        put(pauses.main)
+    }
+}
+
+extension Unpacker {
+    fileprivate mutating func time() throws -> Date { Date(timeIntervalSinceReferenceDate: try double()) }
+    fileprivate mutating func key() throws -> RequestPauses.Key { .init(model: try text(), usesTools: try bool()) }
+
+    private mutating func one<Item>(of items: [Item]) throws -> Item {
+        let place = try count()
+        guard items.indices.contains(place) else { throw CoreError.unreadable }
+        return items[place]
+    }
+
+    private mutating func error(_ errors: [ClaudeError]) throws -> ClaudeError {
+        let error = try one(of: errors)
+        // What it was told of the error comes back too.
+        switch try count() {
+        case 0:
+            _ = try optional { try $0.time() }
+            _ = try bool()
+            _ = try optional { try $0.text() }
+        case 1: _ = try count()
+        default: break
+        }
+        return error
+    }
+
+    fileprivate mutating func pauses(errors: [ClaudeError]) throws -> RequestPauses {
+        var result = RequestPauses()
+        result.outages = try list {
+            let key = try $0.key(), since = try $0.time(), error = try $0.error(errors), until = try $0.time()
+            var outage = RequestPauses.Outage(key: key, since: since, pause: .init(error: error, until: until, job: try $0.one(of: RequestJob.allCases)))
+            outage.wait = try $0.count()
+            outage.trying = Set(try $0.list { try $0.key() })
+            outage.firstTry = try $0.time()
+            outage.alsoFailed = Set(try $0.list { try $0.key() })
+            return outage
+        }
+        for (key, count, since) in try list({ (try $0.key(), try $0.number(), try $0.time()) }) { result.failures[key] = (count, since) }
+        for (key, time) in try list({ (try $0.key(), try $0.time()) }) { result.lastWorked[key] = time }
+        result.main = try key()
+        return result
+    }
 }
 
 extension AssistantPause {

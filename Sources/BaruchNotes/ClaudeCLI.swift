@@ -1,3 +1,4 @@
+import BaruchBlood
 import Foundation
 import Synchronization
 
@@ -20,16 +21,16 @@ public enum ClaudeError: LocalizedError, Equatable, Sendable {
 
         /// From what the program or the service said. The programs say it in English whatever the language of the Mac.
         init(in detail: String, status: Int? = nil, otherwise: Reason = .other) {
-            let text = detail.lowercased()
-            func mentions(_ phrases: String...) -> Bool { phrases.contains(where: text.contains) }
-            self = if status == 529 || mentions("overloaded") { .overloaded }
-                else if mentions("prompt is too long") { .tooLong }
-                else if mentions("selected model") || mentions("model") && mentions("is not available") { .noModel }
-                else if mentions("connection error", "unable to connect", "no connection", "fetch failed", "network error", "enotfound", "econnrefused",
-                                 "econnreset", "etimedout", "error sending request") { .noConnection }
-                else if status.map({ $0 >= 500 }) ?? mentions("internal server error", "api error: 5") { .serverError }
-                else if status.map({ (400..<500).contains($0) }) ?? mentions("api error: 4") { .requestRefused }
-                else { otherwise }
+            self = CoreFunction.failureReason.ask {
+                $0.put(detail)
+                $0.put(status)
+            } read: {
+                try $0.optional {
+                    let place = try $0.count()
+                    guard Self.allCases.indices.contains(place) else { throw CoreError.unreadable }
+                    return Self.allCases[place]
+                } ?? otherwise
+            } orSwift: { UsageLimitInSwift.reason(in: detail, status: status, otherwise: otherwise) }
         }
     }
 

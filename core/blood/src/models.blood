@@ -1,0 +1,130 @@
+namespace baruch_core.models
+
+// Which of an AI's models to use: the port of the pure parts of AssistantModel.swift. A model is known by its id, such as "gemini-4-neon".
+
+/// "gemini-neon" for "gemini-4-neon": a choice stays with its kind when a newer version comes.
+pub fn family(id: str) -> str { std.text.join([part.clone() for part in parts(id, '-') if !starts_with_number(part)], "-") }
+
+priv fn version(id: str) -> Vec<i64> {
+    let result: Vec<i64> = []
+    for part in parts(id, '-') { if starts_with_number(part) { for number in parts(part, '.') { result.push(number_of(number)) } } }
+    result
+}
+
+/// 0 for what isn't a whole number that fits.
+priv fn number_of(text: [u8]) -> i64 {
+    let n = 0i64
+    for b in text {
+        if b < '0' || b > '9' { return 0 }
+        let digit = (b - '0').to_i64()
+        if n > (9223372036854775807 - digit) / 10 { return 0 }
+        n = n * 10 + digit
+    }
+    n
+}
+
+/// Without empty ones.
+priv fn parts(text: [u8], between: u8) -> Vec<str> {
+    let result: Vec<str> = []
+    let start = 0u64
+    for at in 0..text.len() + 1 {
+        if at < text.len() && text[at] != between { continue }
+        if at > start { result.push(baruch_core.text.text_of(text[start..at])) }
+        start = at + 1
+    }
+    result
+}
+
+priv fn starts_with_number(text: [u8]) -> bool { text.len() > 0 && baruch_core.text.is_number(baruch_core.text.first_of(text, 0)) }
+
+priv fn is_older(a: Vec<i64>, b: Vec<i64>) -> bool {
+    for i in 0..a.len() {
+        if i >= b.len() { return false }
+        if a[i] != b[i] { return a[i] < b[i] }
+    }
+    a.len() < b.len()
+}
+
+/// The places of the newest of each kind, in the order they came.
+pub fn newest(ids: Vec<str>) -> Vec<u64> {
+    let families = [family(id) for id in ids]
+    let versions = [version(id) for id in ids]
+    let result: Vec<u64> = []
+    for i in 0..ids.len() {
+        let is_newest = true
+        for k in 0..ids.len() { if is_older(versions[i], versions[k]) && baruch_core.text.same(families[i], families[k]) { is_newest = false } }
+        if is_newest { result.push(i) }
+    }
+    result
+}
+
+/// The place of the one with this id, or else of the first of its kind.
+pub fn pick(id: str, ids: Vec<str>) -> Option<u64> {
+    for i in 0..ids.len() { if baruch_core.text.same(ids[i], id) { return .Some(i) } }
+    let kind = family(id)
+    for i in 0..ids.len() { if baruch_core.text.same(family(ids[i]), kind) { return .Some(i) } }
+    .None
+}
+
+@derive(bind.Pack)
+pub struct Choice {
+    /// The user's, if there is one.
+    pub choice: Option<str>
+    /// What the program listed.
+    pub offered: Vec<str>
+    pub standard: str
+    /// When not even the default is there.
+    pub last_resort: Option<str>
+}
+
+@derive(bind.Pack)
+pub struct Chosen {
+    /// Its place among those offered. None is the default, which isn't.
+    pub place: Option<u64>
+    /// There is nothing like the user's choice.
+    pub is_gone: bool
+}
+
+pub fn choose(c: Choice) -> Chosen {
+    if c.choice is .Some(id) && pick(id, c.offered) is .Some(place) { return Chosen { place: .Some(place), is_gone: false } }
+    let is_gone = c.choice is .Some(_)
+    let place = pick(c.standard, c.offered)
+    if place is .None && c.last_resort is .Some(id) {
+        for i in 0..c.offered.len() { if place is .None && baruch_core.text.same(c.offered[i], id) { place = .Some(i) } }
+    }
+    if place is .None && c.offered.len() > 0 { place = .Some(0) }
+    Chosen { place, is_gone }
+}
+
+@derive(bind.Pack)
+pub struct Model {
+    pub id: str
+    pub name: str
+}
+
+/// From Antigravity's list, with lines such as "gemini-4-neon-low⇥Gemini Neon (Low)". Only those with every effort that Baruch asks for, and only
+/// Gemini: with agy 1.6.5 its Claude models put the whole of the notes, decisions and all, in the summary.
+pub fn agy_models(lines: Vec<str>) -> Vec<Model> {
+    let listed: Vec<Model> = []
+    for line in lines {
+        let both = parts(line, '\t')
+        if both.len() == 2 { listed.push(Model { id: both[0].clone(), name: both[1].clone() }) }
+    }
+    let result: Vec<Model> = []
+    for one in listed {
+        if !starts(one.id, "gemini-") || !ends(one.id, "-low") { continue }
+        let id = without_end(one.id, 4)
+        if !has(listed, "$id-medium") || !has(listed, "$id-high") { continue }
+        result.push(Model { id, name: if ends(one.name, " (Low)") { without_end(one.name, 6) } else { one.name.clone() } })
+    }
+    result
+}
+
+priv fn has(models: Vec<Model>, id: str) -> bool {
+    for model in models { if baruch_core.text.same(model.id, id) { return true } }
+    false
+}
+
+priv fn without_end(text: [u8], size: u64) -> str { baruch_core.text.text_of(text[..text.len() - size]) }
+priv fn starts(text: [u8], words: [u8]) -> bool { text.len() >= words.len() && text[..words.len()] == words }
+priv fn ends(text: [u8], words: [u8]) -> bool { text.len() >= words.len() && text[text.len() - words.len()..] == words }

@@ -3,9 +3,11 @@
 What the Swift code does today, written by that code, so that its port to Blood can be held to the same. Every call, name and file in them is made up.
 
 ```sh
-swift test --filter Recorded                       # checks that Swift still does all of this
+swift test --filter Recorded                       # checks that all of this still holds
 RECORD_FIXTURES=1 swift test --filter Recorded     # writes the files again, then checks them
 ```
+
+What is ported is checked three times: in Blood, in Swift, and with a core that fails, when Swift has to give the same.
 
 Write them again only when the behavior was meant to change, and read the difference. To add a case, add it to the list in its test.
 
@@ -14,8 +16,8 @@ Write them again only when the behavior was meant to change, and read the differ
 | File | Lines | Written by | What |
 | --- | --- | --- | --- |
 | `prompts.jsonl` | 363 | `RecordedPrompts` | Every prompt and every fixed instruction, over all languages and options |
-| `notes.jsonl` | 126 | `RecordedNotes` | Transcript lines, the memory, the replies with notes and hints, corrections, the notes as Markdown |
-| `speaker-names.jsonl` | 460 | `RecordedNames` | `SpeakerNamer`: folding, likeness and checking of names. `Renaming` |
+| `notes.jsonl` | 222 | `RecordedNotes` | Transcript lines, the memory, the JSON in a reply, the replies with notes and hints, corrections, the notes as Markdown |
+| `speaker-names.jsonl` | 465 | `RecordedNames` | `SpeakerNamer`: folding, likeness and checking of names. `Renaming` |
 | `speaker-labels.jsonl` | 381 | `RecordedLabels` | `SpeakerLabels`, `GivenNames`, `SpokenNames`, `MyVoice.learned` |
 | `lookups.jsonl` | 701 | `RecordedLookups` | Facts, decisions, topics, cues, private queries, the briefing, translated lines |
 | `files.jsonl` | 224 | `RecordedFiles` | `CallFile`, `CallFiles`, `FileIndex` |
@@ -45,7 +47,7 @@ The two older files have an object with its own fields on each line, with `null`
 - Whatever waits for an AI: `core/async-parts.md`.
 - **What the Mac does and the port would get as input:** the language of a file (`language` in the cases), the text of a PDF or Word file, other encodings than UTF-8, a file's permissions.
 - Texts that say when a limit ends, which are told from now, such as "It resets in 2 hours".
-- The reader that finds the JSON in a reply (`JSONFinder`): not recorded yet.
+- Numbers that no reply has, such as `1e+0000000001`, which Foundation refuses in JSON and the port reads.
 - What came out differently from one run to the next: see "Order".
 
 ## Traps
@@ -75,7 +77,7 @@ The two older files have an object with its own fields on each line, with `null`
 
 ### Order
 - A dictionary and a set come in another order in each run. Where that shows, the test sorts: `unnamed`, `rooms`, `roomVoices`, the list of common words, the files of a folder. Keys of saved calls come in any order.
-- **`Renaming` really differs between runs** when two other names of the same length both overlap the place: in "AAAAA Dan B Dan", with others called "AAAAA Dan" and "Dan B Dan", "Dan" becomes "Max" only in some runs. No case has that.
+- `Renaming`: of two longer names around the place, the longest counts, and of equally long ones the one that starts first in the text. Before the port, that differed between runs.
 - `FileIndex.scores` adds up in the order of a dictionary, so the last digits vary: compare to nine places. `RequestTally.total` adds prices the same way.
 - `max(by:)` takes the first of equals. Calls that began at the same time: a new one goes before the other.
 

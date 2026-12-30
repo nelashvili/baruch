@@ -362,7 +362,7 @@ public final class CallNotes {
         // Only what is really in the transcript, and never a whole sentence: this repairs words, it doesn't rewrite.
         summary.corrections = summary.corrections?.filter { fix in
             !fix.meant.isEmpty && fix.heard != fix.meant && fix.heard.split(separator: " ").count <= 4
-                && lines.contains { Correction.range(of: fix.heard, in: $0.text) != nil }
+                && lines.contains { Correction.isHeard(fix.heard, in: $0.text) }
         }
         summary.actionItems = summary.actionItems.compactMap { item in
             guard let task = item.task.cleaned() else { return nil }

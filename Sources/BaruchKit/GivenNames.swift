@@ -1,3 +1,4 @@
+import BaruchBlood
 import BaruchNotes
 import BaruchUI
 import Foundation
@@ -16,7 +17,7 @@ struct GivenNames {
     private var others: Set<UUID> = []
     /// By the name found for a line. `unnamed` stands for plain "Them".
     private var byFound: [String: String] = [:]
-    private static let unnamed = ""
+    static let unnamed = ""
     /// Voices that have a name from the user.
     private(set) var voices: [Key: String] = [:]
 
@@ -28,60 +29,89 @@ struct GivenNames {
     /// shown by that name.
     mutating func rename(_ was: String?, to name: String, lines: [SpeakerLabels.LineFacts], found: [UUID: String], shown: [UUID: String],
                          microphoneOnly: Bool) -> Bool {
-        func isMeant(_ line: SpeakerLabels.LineFacts) -> Bool {
-            shown[line.id] == was && (was != nil || line.side == .them && !microphoneOnly)
-        }
-        let meant = lines.filter(isMeant)
-        guard !meant.isEmpty else { return false }
-        for (key, given) in byFound where given == was { byFound[key] = name }
-        // "Someone" is nobody in particular: the next line under it can be anyone's.
-        if was != BaruchNotes.TranscriptLine.someone, meant.contains(where: { found[$0.id] == was }) { byFound[was ?? Self.unnamed] = name }
-        for line in lines where line.isFinal {
-            if isMeant(line) {
-                pinned[line.id] = name
-                others.remove(line.id)
-            } else if pinned[line.id] == nil {
-                others.insert(line.id)
+        let given = self
+        let renamed: GivenNames? = CoreFunction.renameGiven.ask(room: 1024 + lines.count) {
+            $0.put(was)
+            $0.put(name)
+            $0.put(BaruchNotes.TranscriptLine.someone)
+            given.put(lines, found, in: &$0)
+            $0.put(lines) { $0.put(shown[$1.id]) }
+            given.putByFound(in: &$0)
+            $0.put(microphoneOnly)
+        } read: {
+            try $0.optional {
+                var renamed = given
+                renamed.byFound = try Dictionary($0.list { (try $0.optional { try $0.text() } ?? Self.unnamed, try $0.text()) }) { first, _ in first }
+                let changes = try $0.list { try $0.count() }
+                guard changes.count == lines.count else { throw CoreError.unreadable }
+                for (line, change) in zip(lines, changes) {
+                    switch change {
+                    case 1:
+                        renamed.pinned[line.id] = name
+                        renamed.others.remove(line.id)
+                    case 2: renamed.others.insert(line.id)
+                    default: break
+                    }
+                }
+                return renamed
             }
+        } orSwift: {
+            var swift = given.inSwift
+            return swift.rename(was, to: name, lines: lines, found: found, shown: shown, microphoneOnly: microphoneOnly) ? GivenNames(swift) : nil
         }
+        guard let renamed else { return false }
+        self = renamed
         return true
     }
 
     /// What each line is shown as. The lines are in the order they were said.
     mutating func apply(to found: [UUID: String], lines: [SpeakerLabels.LineFacts], microphoneOnly: Bool) -> [UUID: String] {
         guard !isEmpty else { return found }
-        voices = claimed(lines)
-        var shown = found, heard: Set<Key> = []
-        for line in lines {
-            let key = line.voice.map { Key(side: line.side, voice: $0) }
-            if line.side == .them, let key { heard.insert(key) }
-            if let name = pinned[line.id] {
-                shown[line.id] = name
-            } else if let was = found[line.id] {
-                shown[line.id] = byFound[was] ?? key.flatMap { voices[$0] } ?? was
-            } else if let name = key.flatMap({ voices[$0] }) {
-                shown[line.id] = name
-            } else if !microphoneOnly, line.side == .them, heard.count <= 1, let name = byFound[Self.unnamed] {
-                // As long as only one person was heard there. Once the voice is known the name is its own, also when others join.
-                shown[line.id] = name
-                if key != nil, line.isFinal { pinned[line.id] = name }
-            }
+        let given = self
+        let shown: [UUID: String]
+        (self, shown) = CoreFunction.applyGiven.ask(room: 1024 + 32 * lines.count) {
+            given.put(lines, found, in: &$0)
+            given.putByFound(in: &$0)
+            $0.put(microphoneOnly)
+        } read: {
+            var (now, shown) = (given, found)
+            let names = try $0.list { try $0.optional { try $0.text() } }
+            guard names.count == lines.count else { throw CoreError.unreadable }
+            for (line, name) in zip(lines, names) { if let name { shown[line.id] = name } }
+            for line in try $0.list({ try $0.place(in: lines) }) { now.pinned[line.id] = shown[line.id] }
+            now.voices = try Dictionary($0.list { (try $0.key(), try $0.text()) }) { first, _ in first }
+            return (now, shown)
+        } orSwift: {
+            var swift = given.inSwift
+            let shown = swift.apply(to: found, lines: lines, microphoneOnly: microphoneOnly)
+            return (GivenNames(swift), shown)
         }
         return shown
     }
 
-    /// The voices whose lines nearly all have one name from the user. Two people can sound alike and share one.
-    private func claimed(_ lines: [SpeakerLabels.LineFacts]) -> [Key: String] {
-        var names: [Key: [String: Int]] = [:], rest: [Key: Int] = [:]
-        for line in lines {
-            guard let voice = line.voice else { continue }
-            let key = Key(side: line.side, voice: voice)
-            if let name = pinned[line.id] { names[key, default: [:]][name, default: 0] += 1 }
-            else if others.contains(line.id) { rest[key, default: 0] += 1 }
-        }
-        return names.reduce(into: [:]) { result, voice in
-            let total = voice.value.values.reduce(0, +) + rest[voice.key, default: 0]
-            if let top = voice.value.max(by: { $0.value < $1.value }), Double(top.value) >= 0.8 * Double(total) { result[voice.key] = top.key }
+    // MARK: To the core, as given_names.blood has it
+
+    private func put(_ lines: [SpeakerLabels.LineFacts], _ found: [UUID: String], in packer: inout Packer) {
+        packer.put(lines) { packer, line in
+            packer.put(line.side)
+            packer.put(line.voice)
+            packer.put(line.isFinal)
+            packer.put(found[line.id])
+            packer.put(pinned[line.id])
+            packer.put(others.contains(line.id))
         }
     }
+
+    private func putByFound(in packer: inout Packer) {
+        packer.put(byFound) { packer, given in
+            packer.put(given.key == Self.unnamed ? nil : given.key)
+            packer.put(given.value)
+        }
+    }
+
+    private var inSwift: GivenNamesInSwift { .init(pinned: pinned, others: others, byFound: byFound, voices: voices) }
+}
+
+private extension GivenNames {
+    init(_ swift: GivenNamesInSwift) { (pinned, others, byFound, voices) = (swift.pinned, swift.others, swift.byFound, swift.voices) }
 }

@@ -1,3 +1,4 @@
+import BaruchBlood
 import Foundation
 import Synchronization
 
@@ -9,19 +10,20 @@ public struct AssistantModel: Equatable, Sendable, Identifiable {
 
     public init(_ id: String, _ name: String) { (self.id, self.name) = (id, name) }
 
-    private var parts: [Substring] { id.split(separator: "-") }
     /// "gemini-neon" for "gemini-4-neon": a choice stays with its kind when a newer version comes.
-    var family: String { parts.filter { $0.first?.isNumber != true }.joined(separator: "-") }
-    private var version: [Int] { parts.filter { $0.first?.isNumber == true }.flatMap { $0.split(separator: ".").map { Int($0) ?? 0 } } }
+    var family: String { CoreFunction.modelFamily.ask { $0.put(id) } read: { try $0.text() } orSwift: { AssistantModelInSwift(id: id).family } }
 
     /// The newest of each kind, in the order they came.
     static func newest(_ models: [Self]) -> [Self] {
-        models.filter { one in !models.contains { $0.family == one.family && one.version.lexicographicallyPrecedes($0.version) } }
+        CoreFunction.newestModels.ask { $0.put(models.map(\.id)) } read: { try $0.list { try $0.item(of: models) } } orSwift: { AssistantModelInSwift.newest(models) }
     }
 
     /// The one with this id, or else the newest of its kind.
     static func pick(_ id: String, from models: [Self]) -> Self? {
-        models.first { $0.id == id } ?? models.first { $0.family == Self(id, "").family }
+        CoreFunction.pickModel.ask {
+            $0.put(id)
+            $0.put(models.map(\.id))
+        } read: { try $0.optional { try $0.item(of: models) } } orSwift: { AssistantModelInSwift.pick(id, from: models) }
     }
 }
 
@@ -56,9 +58,15 @@ extension ClaudeCLI.Provider {
     /// The model for the user's choice, which is nil if there is none. `offered` is what the program listed. `isGone` if it has nothing
     /// like the choice.
     public func model(for choice: String?, in offered: [AssistantModel]) -> (model: AssistantModel, isGone: Bool) {
-        if let found = choice.flatMap({ AssistantModel.pick($0, from: offered) }) { return (found, false) }
-        let standIn = AssistantModel.pick(defaultModel.id, from: offered) ?? offered.first { $0.id == lastResort } ?? offered.first
-        return (standIn ?? defaultModel, choice != nil)
+        let (defaultModel, lastResort) = (defaultModel, lastResort)
+        return CoreFunction.chooseModel.ask {
+            $0.put(choice)
+            $0.put(offered.map(\.id))
+            $0.put(defaultModel.id)
+            $0.put(lastResort)
+        } read: {
+            (try $0.optional { try $0.item(of: offered) } ?? defaultModel, try $0.bool())
+        } orSwift: { AssistantModelInSwift.model(for: choice, in: offered, defaultModel: defaultModel, lastResort: lastResort) }
     }
 }
 
@@ -123,13 +131,15 @@ extension ClaudeCLI {
     /// Lines such as "gemini-4-neon-low⇥Gemini Neon (Low)". Only those with every effort that Baruch asks for, and only Gemini: with agy 1.6.5
     /// its Claude models put the whole of the notes, decisions and all, in the summary.
     static func agyModels(in lines: [String]) -> [AssistantModel] {
-        let listed = lines.map { $0.split(separator: "\t").map(String.init) }.filter { $0.count == 2 }
-        let ids = Set(listed.map { $0[0] })
-        return listed.compactMap { line in
-            guard line[0].hasPrefix("gemini-"), line[0].hasSuffix("-low") else { return nil }
-            let id = String(line[0].dropLast(4))
-            guard ids.isSuperset(of: ["\(id)-medium", "\(id)-high"]) else { return nil }
-            return .init(id, line[1].replacing(#/ \(Low\)$/#, with: ""))
-        }
+        CoreFunction.agyModels.ask { $0.put(lines) } read: { try $0.list { AssistantModel(try $0.text(), try $0.text()) } } orSwift: { AssistantModelInSwift.agyModels(in: lines) }
+    }
+}
+
+extension Unpacker {
+    /// One of these, by its place.
+    fileprivate mutating func item<Item>(of items: [Item]) throws -> Item {
+        let place = try count()
+        guard items.indices.contains(place) else { throw CoreError.unreadable }
+        return items[place]
     }
 }

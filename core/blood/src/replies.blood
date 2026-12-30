@@ -1,0 +1,135 @@
+namespace baruch_core.replies
+
+// Reading what an AI wrote.
+
+// MARK: Hints
+
+/// One point to raise while talking through a big question.
+@derive(bind.Pack)
+pub struct Hint {
+    pub text: str
+    /// The user has made this point.
+    pub is_covered: bool
+}
+
+/// Lines starting with "- " are still to come and "+ " are covered. Anything else is a short answer, not hints.
+pub fn hints(text: str) -> Vec<Hint> {
+    let result: Vec<Hint> = []
+    let is_first = true
+    for (start, end) in baruch_core.text.pieces(text, .Newline) {
+        let line = baruch_core.text.trimmed_blanks(baruch_core.text.bytes(text)[start..end])
+        if line.len() == 0 { continue }
+        if baruch_core.text.after(line, "- ") is .Some(point) {
+            result.push(Hint { text: baruch_core.text.text_of(point), is_covered: false })
+        } else if baruch_core.text.after(line, "+ ") is .Some(point) {
+            result.push(Hint { text: baruch_core.text.text_of(point), is_covered: true })
+        } else if is_first {
+            return []
+        }
+        is_first = false
+    }
+    result
+}
+
+// MARK: Words that speech recognition got wrong
+
+@derive(bind.Pack)
+pub struct Correction {
+    pub heard: str
+    pub meant: str
+    pub text: str
+}
+
+/// Whether the words are in the text. Whole words only, so "bat" isn't found in "battery".
+pub fn is_heard(words: str, text: str) -> bool { find_words(text, baruch_core.text.without_case(words), 0, "") is .Some(_) }
+
+/// `before` is what stands in front of `from` by now.
+priv fn find_words(text: [u8], key: [u32], from: u64, before: [u8]) -> Option<(u64, u64)> {
+    let place = from
+    while baruch_core.text.find_any_case(text, key, place) is .Some((start, end)) {
+        let is_apart = if start == from { !ends_in_word(before) } else { !ends_in_word(text[..start]) }
+        if is_apart && (end == text.len() || !baruch_core.text.is_word(baruch_core.text.first_of(text, end))) { return .Some((start, end)) }
+        place = end
+    }
+    .None
+}
+
+priv fn ends_in_word(text: [u8]) -> bool {
+    text.len() > 0 && baruch_core.text.is_word(baruch_core.text.first_of(text, baruch_core.text.character_before(text, text.len())))
+}
+
+pub fn corrected(c: Correction) -> str {
+    let key = baruch_core.text.without_case(c.heard)
+    let heard = baruch_core.text.bytes(c.heard)
+    let is_small = heard.len() > 0 && baruch_core.text.is_small(heard[..baruch_core.text.end_of(heard, 1)])
+    let meant = baruch_core.text.bytes(c.meant)
+    let first = baruch_core.text.end_of(meant, 1)
+    let capital = baruch_core.text.upper(meant[..first])
+    let text = baruch_core.text.bytes(c.text)
+    let result: Vec<u8> = Vec.with_capacity(text.len() + meant.len())
+    let done = 0u64
+    while find_words(text, key, done, result) is .Some((start, end)) {
+        result.push_bytes(text[done..start])
+        // A capital at the start of a sentence stays one.
+        if is_small && baruch_core.text.is_capital(text[start..start + baruch_core.text.end_of(text[start..], 1)]) {
+            result.push_bytes(capital)
+            result.push_bytes(meant[first..])
+        } else {
+            result.push_bytes(meant)
+        }
+        done = end
+    }
+    result.push_bytes(text[done..])
+    baruch_core.text.text_of(result)
+}
+
+// MARK: A translated line
+
+@derive(bind.Pack)
+pub struct Translated {
+    pub reply: str
+    pub original: str
+}
+
+/// Whether the model talked instead of translating, which would look like something said on the call: in paragraphs, or at far greater length.
+/// A short wrong answer gets through.
+pub fn says_more(t: Translated) -> bool {
+    let is_in_parts = baruch_core.text.contains(baruch_core.text.trimmed(t.reply), "\n\n") && !baruch_core.text.contains(t.original, "\n\n")
+    is_in_parts || baruch_core.text.pieces(t.reply, .White).len() > baruch_core.text.pieces(t.original, .White).len() * 3 + 8
+}
+
+/// Without what the model puts around it: the tags of the prompt, and quotation marks that weren't in the original.
+pub fn translation(t: Translated) -> str {
+    let plain = baruch_core.prompts.without_line_tags(t.reply)
+    let text = baruch_core.text.text_of(baruch_core.text.joined(plain, baruch_core.text.pieces(plain, .White), " "))
+    for (open, close) in [("\"", "\""), ("“", "”"), ("„", "”")] {
+        if baruch_core.text.count(text) <= 2 || baruch_core.text.has_prefix(t.original, open) || !baruch_core.text.ends_with(text, close) { continue }
+        let .Some(rest) = baruch_core.text.after(text, open) else { continue }
+        let inside = rest[..baruch_core.text.character_before(rest, rest.len())]
+        if !baruch_core.text.contains(inside, open) { text = baruch_core.text.text_of(inside) }
+    }
+    text
+}
+
+// MARK: The briefing
+
+@derive(bind.Pack)
+pub struct Backgrounds {
+    pub briefing: str
+    pub background: str
+}
+
+/// The background with the briefing after it, marked as looked up.
+pub fn with_briefing(b: Backgrounds) -> str {
+    let briefing = baruch_core.text.text_of(baruch_core.text.trimmed(b.briefing))
+    let background = baruch_core.text.text_of(baruch_core.text.trimmed(b.background))
+    if briefing.len() == 0 { return background }
+    let block = "Briefing looked up before the call:\n$briefing"
+    if background.len() == 0 { block } else { "$background\n\n$block" }
+}
+
+/// Nothing if nothing useful was found.
+pub fn briefing(reply: str) -> Option<str> {
+    let text = baruch_core.text.trimmed(reply)
+    if text.len() == 0 || baruch_core.text.contains(text, baruch_core.prompts.NOTHING_FOUND) { .None } else { .Some(baruch_core.text.text_of(text)) }
+}

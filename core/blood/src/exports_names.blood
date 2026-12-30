@@ -1,0 +1,85 @@
+namespace baruch_core.c
+
+// Names of speakers. None of these keeps anything: see bridge.blood for how the input and the result cross. All return the length of the
+// result, or -1.
+
+@export("baruch_names_words")
+pub fn names_words(input: [u8], mut out: [u8]) -> i64 {
+    baruch_core.bridge.call(input, mut out) { (text: str) -> Vec<str> => baruch_core.names.words(text) }
+}
+
+@derive(bind.Pack)
+priv struct Alike {
+    said: str
+    name: str
+    other_scripts: bool
+}
+
+@export("baruch_names_match")
+pub fn names_match(input: [u8], mut out: [u8]) -> i64 {
+    baruch_core.bridge.call(input, mut out) { (a: Alike) -> bool => baruch_core.names.matches(a.said, a.name, a.other_scripts) }
+}
+
+@export("baruch_names_check")
+pub fn names_check(input: [u8], mut out: [u8]) -> i64 {
+    baruch_core.bridge.call(input, mut out) { (p: baruch_core.names.Proposed) -> Vec<baruch_core.names.Name> => baruch_core.names.check(p) }
+}
+
+@derive(bind.Pack)
+priv struct Voices {
+    lines: Vec<baruch_core.names.Line>
+    names: Vec<baruch_core.names.Name>
+}
+
+@export("baruch_names_display")
+pub fn names_display(input: [u8], mut out: [u8]) -> i64 {
+    baruch_core.bridge.call(input, mut out) { (v: Voices) -> Vec<baruch_core.names.Shown> => baruch_core.names.display_names(v.lines, v.names) }
+}
+
+@derive(bind.Pack)
+priv struct Talk {
+    texts: Vec<str>
+    participants: Vec<str>
+}
+
+@export("baruch_names_may_be_said")
+pub fn names_may_be_said(input: [u8], mut out: [u8]) -> i64 {
+    baruch_core.bridge.call(input, mut out) { (t: Talk) -> bool => baruch_core.names.may_name(t.texts, t.participants) }
+}
+
+/// The place of the name that was given more often than all others together.
+@export("baruch_names_given_most")
+pub fn names_given_most(input: [u8], mut out: [u8]) -> i64 {
+    baruch_core.bridge.call(input, mut out) { (c: Vec<baruch_core.names.Count>) -> Option<u64> => baruch_core.names.given_most(c) }
+}
+
+@export("baruch_rename")
+pub fn rename(input: [u8], mut out: [u8]) -> i64 {
+    baruch_core.bridge.call(input, mut out) { (r: baruch_core.renaming.Renaming) -> str => baruch_core.renaming.applied(r) }
+}
+
+@export("baruch_labels")
+pub fn labels(input: [u8], mut out: [u8]) -> i64 {
+    baruch_core.bridge.call(input, mut out) { (f: baruch_core.labels.Facts) -> baruch_core.labels.Found => baruch_core.labels.answer(f) }
+}
+
+/// The place of the name on a tile that is clear.
+@export("baruch_labels_clear_name")
+pub fn labels_clear_name(input: [u8], mut out: [u8]) -> i64 {
+    baruch_core.bridge.call(input, mut out) { (s: Vec<baruch_core.labels.Seen>) -> Option<u64> => baruch_core.labels.clear_name(s) }
+}
+
+@export("baruch_labels_is_room")
+pub fn labels_is_room(input: [u8], mut out: [u8]) -> i64 {
+    baruch_core.bridge.call(input, mut out) { (name: str) -> bool => baruch_core.labels.looks_like_room(name) }
+}
+
+@export("baruch_given_rename")
+pub fn given_rename(input: [u8], mut out: [u8]) -> i64 {
+    baruch_core.bridge.call(input, mut out) { (r: baruch_core.given.Request) -> Option<baruch_core.given.Renamed> => baruch_core.given.rename(r) }
+}
+
+@export("baruch_given_apply")
+pub fn given_apply(input: [u8], mut out: [u8]) -> i64 {
+    baruch_core.bridge.call(input, mut out) { (k: baruch_core.given.Known) -> baruch_core.given.Applied => baruch_core.given.apply(k) }
+}

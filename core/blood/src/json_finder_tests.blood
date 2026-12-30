@@ -1,0 +1,21 @@
+namespace baruch_core.json
+
+priv fn found(text: [u8]) -> str {
+    match object_in(text) { .Some((start, end)) => baruch_core.text.text_of(text[start..end]), .None => "none" }
+}
+
+test "the longest object counts" {
+    assert found("Here {really}: {\"a\":\"}\"} or {\"bcd\":[1,{}]}.") == "{\"bcd\":[1,{}]}"
+    assert found("{\"a\":{\"b\":1},\"c\":oops}") == "{\"b\":1}"
+    assert found("{\"a\":1,}") == "{\"a\":1,}"
+}
+
+test "what is cut off or malformed is no object" {
+    for text in ["", "{", "[1]", "{\"a\":\"cut", "{\"a\":01}", "{\"a\":\"\\ud83d\"}", "{\"a\":1e999}", "{\"a\\"] { assert found(text) == "none" }
+}
+
+test "one that is too deep is no object, and doesn't use up the stack" {
+    let text = ""
+    for _ in 0..100000 { text.push("{\"a\":") }
+    assert found(text) == "none"
+}

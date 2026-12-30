@@ -1,0 +1,86 @@
+namespace baruch_core.c
+
+// What is sent to an AI and how its replies are read. None of these keeps anything: see bridge.blood.
+
+@export("baruch_prompt")
+pub fn prompt(input: [u8], mut out: [u8]) -> i64 {
+    baruch_core.bridge.call(input, mut out) { (r: baruch_core.prompts.Request) -> str => baruch_core.prompts.write(r) }
+}
+
+/// The words around a call's notes in a file.
+@export("baruch_call_words")
+pub fn call_words(input: [u8], mut out: [u8]) -> i64 {
+    baruch_core.bridge.call(input, mut out) { (l: baruch_core.prompts.Language) -> Vec<str> => baruch_core.prompts.call_words(l) }
+}
+
+@export("baruch_memory_length")
+pub fn memory_length(input: [u8], mut out: [u8]) -> i64 {
+    baruch_core.bridge.call(input, mut out) { (facts: Vec<str>) -> u64 => baruch_core.memory.length(facts) }
+}
+
+@export("baruch_memory_update")
+pub fn memory_update(input: [u8], mut out: [u8]) -> i64 {
+    baruch_core.bridge.call(input, mut out) { (u: baruch_core.memory.Update) -> Vec<str> => baruch_core.memory.updated(u) }
+}
+
+/// About how many words a line has. Japanese and Chinese have no spaces between them, and take about two characters a word.
+@export("baruch_word_count")
+pub fn word_count(input: [u8], mut out: [u8]) -> i64 {
+    baruch_core.bridge.call(input, mut out) { (text: str) -> u64 => baruch_core.text.word_count(text) }
+}
+
+@export("baruch_hints")
+pub fn hints(input: [u8], mut out: [u8]) -> i64 {
+    baruch_core.bridge.call(input, mut out) { (text: str) -> Vec<baruch_core.replies.Hint> => baruch_core.replies.hints(text) }
+}
+
+@export("baruch_correct")
+pub fn correct(input: [u8], mut out: [u8]) -> i64 {
+    baruch_core.bridge.call(input, mut out) { (c: baruch_core.replies.Correction) -> str => baruch_core.replies.corrected(c) }
+}
+
+@derive(bind.Pack)
+priv struct Heard {
+    words: str
+    text: str
+}
+
+@export("baruch_is_heard")
+pub fn is_heard(input: [u8], mut out: [u8]) -> i64 {
+    baruch_core.bridge.call(input, mut out) { (h: Heard) -> bool => baruch_core.replies.is_heard(h.words, h.text) }
+}
+
+@export("baruch_translation")
+pub fn translation(input: [u8], mut out: [u8]) -> i64 {
+    baruch_core.bridge.call(input, mut out) { (t: baruch_core.replies.Translated) -> str => baruch_core.replies.translation(t) }
+}
+
+@export("baruch_translation_says_more")
+pub fn translation_says_more(input: [u8], mut out: [u8]) -> i64 {
+    baruch_core.bridge.call(input, mut out) { (t: baruch_core.replies.Translated) -> bool => baruch_core.replies.says_more(t) }
+}
+
+@export("baruch_with_briefing")
+pub fn with_briefing(input: [u8], mut out: [u8]) -> i64 {
+    baruch_core.bridge.call(input, mut out) { (b: baruch_core.replies.Backgrounds) -> str => baruch_core.replies.with_briefing(b) }
+}
+
+@export("baruch_briefing")
+pub fn briefing(input: [u8], mut out: [u8]) -> i64 {
+    baruch_core.bridge.call(input, mut out) { (reply: str) -> Option<str> => baruch_core.replies.briefing(reply) }
+}
+
+@derive(bind.Pack)
+priv struct Place {
+    start: u64
+    end: u64
+}
+
+/// Where the JSON object in a reply is, in bytes.
+@export("baruch_find_json")
+pub fn find_json(input: [u8], mut out: [u8]) -> i64 {
+    baruch_core.bridge.call(input, mut out) { (text: str) -> Option<Place> => match baruch_core.json.object_in(text) {
+        .Some((start, end)) => .Some(Place { start, end }),
+        .None => .None,
+    } }
+}

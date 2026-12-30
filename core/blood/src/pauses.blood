@@ -1,0 +1,285 @@
+namespace baruch_core.pauses
+
+// When the AI is left alone. It only counts and compares times, and `PausingAssistant` does what it says: the port of `RequestPauses`. All of
+// the state comes in with each call and goes back, because it is small and requests are few.
+//
+// What fails is told apart by its model, because one can be at its limit or overloaded while another works. Runs with tools are told apart
+// too: they may only wait for a slow mailbox.
+
+/// In a row.
+priv const FAILURES: i64 = 3
+/// In seconds.
+priv const WAITS: [f64; 4] = [30.0, 60.0, 120.0, 300.0]
+/// For a limit that didn't say when it resets.
+priv const LIMIT_WAITS: [f64; 4] = [60.0, 300.0, 900.0, 1800.0]
+
+@derive(Eq, bind.Pack)
+pub struct Key {
+    pub model: str
+    pub uses_tools: bool
+}
+
+/// Times are in seconds, all from the same moment.
+@derive(bind.Pack)
+pub enum Problem {
+    Limit {
+        resets_at: Option<f64>
+        /// It is of one model only, and that one's name if it is known.
+        is_of_model: bool
+        model: Option<str>
+    }
+    Failed { reason: baruch_core.limits.Reason }
+    Other
+}
+
+/// `id` is the host's number for the whole error.
+@derive(bind.Pack)
+pub struct Failure {
+    pub id: u64
+    pub problem: Problem
+}
+
+priv fn Failure.is_limit(f: Failure) -> bool { f.problem is .Limit { .. } }
+
+/// In the order of `RequestJob`.
+@derive(Copy, Eq, bind.Pack)
+pub enum Job { Notes, Answer, Hints, FinalNotes, Names, Briefing, Translation, LookupChoice, TopicCheck, Lookup, Topic, Other }
+
+@derive(bind.Pack)
+pub struct Outage {
+    pub key: Key
+    /// Of the first failure.
+    pub since: f64
+    pub error: Failure
+    /// The next request that nobody asked for is let through then, and the others only once one has worked.
+    pub until: f64
+    /// What was asked when it began.
+    pub job: Job
+    pub wait: u64
+    /// Each finds out with one request whether it is over. For a limit, one request does so for all.
+    pub trying: Vec<Key>
+    /// When others than `key` get their first try. A model that keeps failing mustn't stop one that may work.
+    pub first_try: f64
+    /// Of those others, the ones whose try failed as well.
+    pub also_failed: Vec<Key>
+}
+
+@derive(bind.Pack)
+pub struct Count {
+    pub key: Key
+    pub count: i64
+    pub since: f64
+}
+
+@derive(bind.Pack)
+pub struct Worked {
+    pub key: Key
+    pub at: f64
+}
+
+@derive(bind.Pack)
+pub struct Pauses {
+    pub outages: Vec<Outage>
+    pub failures: Vec<Count>
+    pub last_worked: Vec<Worked>
+    /// What answers and notes were last asked with.
+    pub main: Key
+}
+
+priv fn start(key: Key, since: f64, error: Failure, job: Job, now: f64) -> Outage {
+    let until = until_after(error, 0, now)
+    Outage { key: key.clone(), since, error: error.clone(), until, job, wait: 0, trying: [], first_try: until, also_failed: [] }
+}
+
+priv fn until_after(error: Failure, wait: u64, now: f64) -> f64 {
+    let place = if wait > 3 { 3u64 } else { wait }
+    match error.problem {
+        .Limit { resets_at, .. } => match resets_at {
+            // The clocks may differ a little.
+            .Some(reset) => if reset > now { reset + 5.0 } else { now + LIMIT_WAITS[place] },
+            .None => now + LIMIT_WAITS[place],
+        },
+        _ => now + WAITS[place],
+    }
+}
+
+priv fn Outage.goes_on(mut o: Outage, error: Failure, now: f64) {
+    o.wait += 1
+    o.error = error.clone()
+    o.until = until_after(error, o.wait, now)
+}
+
+priv fn Outage.waits(o: Outage, key: Key, now: f64) -> bool {
+    if o.error.is_limit() { return o.trying.len() > 0 || now < o.until }
+    has(o.trying, key) || now < (if key == o.key || has(o.also_failed, key) { o.until } else { o.first_try })
+}
+
+/// Another may well work, so only this one waits.
+priv fn Outage.is_of_one_model(o: Outage) -> bool {
+    match o.error.problem {
+        .Failed { reason } => reason == .Overloaded || reason == .NoModel || reason == .RequestRefused || reason == .TooLong,
+        _ => false,
+    }
+}
+
+priv fn has(keys: Vec<Key>, key: Key) -> bool {
+    for k in keys { if k == key { return true } }
+    false
+}
+
+priv fn Pauses.holds_up(p: Pauses, o: Outage, key: Key) -> bool {
+    if o.error.problem is .Limit { is_of_model, model, .. } {
+        if !is_of_model || key.model == o.key.model { return true }
+        return match model { .Some(name) => baruch_core.text.find_any_case(key.model, baruch_core.text.without_case(name), 0) is .Some(_), .None => false }
+    }
+    if key == o.key { return true }
+    if o.is_of_one_model() || o.key.uses_tools { return false }
+    // Another model that has worked meanwhile shows that it isn't the connection.
+    for worked in p.last_worked { if worked.key == key { return worked.at < o.since } }
+    true
+}
+
+pub fn Pauses.is_paused(p: Pauses, key: Key, now: f64) -> bool {
+    for outage in p.outages { if p.holds_up(outage, key) && outage.waits(key, now) { return true } }
+    false
+}
+
+@derive(bind.Pack)
+pub struct Begin {
+    pub pauses: Pauses
+    pub key: Key
+    pub job: Job
+    /// The user asked for it, so it is tried in any case.
+    pub is_by_hand: bool
+    pub now: f64
+}
+
+@derive(bind.Pack)
+pub struct Begun {
+    pub pauses: Pauses
+    /// The outages that the request finds out about, by key. None if it must wait.
+    pub tries: Option<Vec<Key>>
+}
+
+pub fn begin(b: Begin) -> Begun {
+    let pauses = b.pauses.clone()
+    if b.job == .Answer || b.job == .Notes || b.job == .Hints { pauses.main = b.key.clone() }
+    if b.is_by_hand { return Begun { pauses, tries: .Some([]) } }
+    if pauses.is_paused(b.key, b.now) { return Begun { pauses, tries: .None } }
+    let tries: Vec<Key> = []
+    for i in 0..pauses.outages.len() {
+        if !pauses.holds_up(pauses.outages[i], b.key) { continue }
+        if !has(pauses.outages[i].trying, b.key) { pauses.outages[i].trying.push(b.key.clone()) }
+        tries.push(pauses.outages[i].key.clone())
+    }
+    Begun { pauses, tries: .Some(tries) }
+}
+
+@derive(bind.Pack)
+pub enum Outcome { Worked, Failed(Failure), Unknown }
+
+@derive(bind.Pack)
+pub struct End {
+    pub pauses: Pauses
+    pub key: Key
+    pub job: Job
+    pub began: f64
+    pub tries: Vec<Key>
+    pub outcome: Outcome
+    pub now: f64
+}
+
+pub fn end(e: End) -> Pauses {
+    let pauses = e.pauses.clone()
+    let tried: Vec<u64> = []
+    for i in 0..pauses.outages.len() {
+        if !has(e.tries, pauses.outages[i].key) { continue }
+        tried.push(i)
+        pauses.outages[i].trying = [k.clone() for k in pauses.outages[i].trying if k != e.key]
+    }
+    match e.outcome {
+        .Unknown => {}
+        .Worked => {
+            pauses.forget_failures(e.key)
+            let left: Vec<Outage> = []
+            for outage in pauses.outages {
+                // One that was already on its way when the limit was reached says nothing about it.
+                let stays = if outage.error.is_limit() { !pauses.holds_up(outage, e.key) || e.began < outage.since } else { outage.key != e.key }
+                if stays { left.push(outage.clone()) }
+            }
+            pauses.outages = left
+            pauses.last_worked = [w.clone() for w in pauses.last_worked if w.key != e.key]
+            pauses.last_worked.push(Worked { key: e.key.clone(), at: e.now })
+        }
+        .Failed(error) => if error.is_limit() { pauses.limit_reached(e, error, tried) } else { pauses.failed(e, error, tried) },
+    }
+    pauses
+}
+
+priv fn Pauses.forget_failures(mut p: Pauses, key: Key) { p.failures = [f.clone() for f in p.failures if f.key != key] }
+
+priv fn Pauses.limit_reached(mut p: Pauses, e: End, error: Failure, tried: Vec<u64>) {
+    p.forget_failures(e.key)
+    let place: Option<u64> = .None
+    for i in 0..p.outages.len() { if place is .None && p.outages[i].error.is_limit() && p.outages[i].key == e.key { place = .Some(i) } }
+    for i in tried { if place is .None && p.outages[i].error.is_limit() { place = .Some(i) } }
+    match place {
+        // Those that were on their way with the first one make it no worse.
+        .Some(i) => if tried.contains(i) { p.outages[i].goes_on(error, e.now) },
+        .None => p.outages.push(start(e.key, e.now, error, e.job, e.now)),
+    }
+}
+
+priv fn Pauses.failed(mut p: Pauses, e: End, error: Failure, tried: Vec<u64>) {
+    for i in tried {
+        if p.outages[i].error.is_limit() {
+            p.outages[i].until = e.now + WAITS[0]
+            continue
+        }
+        if e.key != p.outages[i].key && !has(p.outages[i].also_failed, e.key) { p.outages[i].also_failed.push(e.key.clone()) }
+        // Two that fail at the same time make it no longer.
+        if e.now >= p.outages[i].until { p.outages[i].goes_on(error, e.now) }
+    }
+    if tried.len() > 0 { return }
+    for outage in p.outages { if p.holds_up(outage, e.key) { return } }
+    let count = 1i64
+    let since = e.began
+    for f in p.failures {
+        if f.key == e.key {
+            count = f.count + 1
+            since = f.since
+        }
+    }
+    p.forget_failures(e.key)
+    if count < FAILURES {
+        p.failures.push(Count { key: e.key.clone(), count, since })
+    } else {
+        p.outages.push(start(e.key, since, error, e.job, e.now))
+    }
+}
+
+@derive(bind.Pack)
+pub struct Shown {
+    /// Which outage.
+    pub place: u64
+    /// Answers and notes go on.
+    pub is_only_lookups: bool
+}
+
+/// The one to tell the user about: what holds up the most.
+pub fn Pauses.shown(p: Pauses) -> Option<Shown> {
+    let best: Option<Shown> = .None
+    let best_rank = 9u64
+    for i in 0..p.outages.len() {
+        let is_limit = p.outages[i].error.is_limit()
+        let is_of_model = match p.outages[i].error.problem { .Limit { is_of_model, .. } => is_of_model, _ => false }
+        // The small model chooses what to look up. It also translates, but macOS takes that over.
+        let is_only_lookups = !is_limit && !p.holds_up(p.outages[i], p.main)
+        let rank = if is_limit && !is_of_model { 0u64 } else if !is_limit && !is_only_lookups { 1u64 } else if is_limit { 2u64 } else { 3u64 }
+        if rank < best_rank {
+            best_rank = rank
+            best = .Some(Shown { place: i, is_only_lookups })
+        }
+    }
+    best
+}

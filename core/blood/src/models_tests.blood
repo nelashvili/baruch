@@ -1,0 +1,13 @@
+namespace baruch_core.models
+
+test "a choice stays with its kind" {
+    assert family("gemini-4-neon") == "gemini-neon"
+    assert pick("gemini-3-neon", ["gemini-helium", "gemini-4-neon"]) == .Some(1)
+    assert newest(["a-1.9", "a-1.10", "b"]) == [1u64, 2].to_vec()
+}
+
+test "without the choice there is the default, and then the last resort" {
+    let gone = choose(Choice { choice: .Some("x"), offered: ["y", "auto"], standard: "z", last_resort: .Some("auto") })
+    assert gone.is_gone && gone.place == .Some(1)
+    assert choose(Choice { choice: .None, offered: [], standard: "z", last_resort: .None }).place is .None
+}
