@@ -1,0 +1,40 @@
+package com.elashvili.baruch
+
+import com.elashvili.baruch.AfterCall.Next
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AfterCallTest {
+    @Test fun itGoesOnUntilTheNotesAreWrittenAndTheCallIsSaved() {
+        val after = AfterCall()
+        after.begin()
+        assertEquals(Next.WORK, after.next(isRunning = true, hasUnsaved = true, now = 0))
+        after.writing += "A"
+        assertEquals(Next.WORK, after.next(false, true, 1_000))
+        after.writing -= "A"
+        assertEquals(Next.SAVE, after.next(false, true, 2_000))
+        assertEquals(Next.REST, after.next(false, false, 3_000))
+        assertEquals("Only after a call", Next.REST, after.next(false, true, 4_000))
+    }
+    @Test fun itDoesNotTryForever() {
+        val after = AfterCall()
+        after.begin()
+        assertEquals(Next.SAVE, after.next(false, true, 5_000))
+        assertEquals(Next.SAVE, after.next(false, true, 5_000 + AfterCall.LONGEST - 1))
+        assertEquals(Next.REST, after.next(false, true, 5_000 + AfterCall.LONGEST))
+        after.begin()
+        assertEquals("The next call has its own time", Next.SAVE, after.next(false, true, 10 * AfterCall.LONGEST))
+    }
+    @Test fun itNeverSaysSavedOfWhatIsNot() {
+        fun told(isWritten: Boolean, isUnsaved: Boolean, hasKey: Boolean = true) = AfterCall.told(isWritten, isUnsaved, hasKey, "The recording goes.")
+        assertEquals("Your notes are ready" to "The recording goes.", told(true, false))
+        assertEquals("The transcript is saved" to "The notes couldn't be written yet. The recording goes.", told(false, false))
+        assertEquals("The transcript is saved" to null, AfterCall.told(false, false, false, null))
+        for (hasKey in listOf(true, false)) for (isWritten in listOf(true, false)) told(isWritten, true, hasKey).let { (title, text) ->
+            assertFalse(title, "is saved" in title)
+            assertTrue(text, "saved yet" in "$title $text" && "keeps trying" in text!!)
+        }
+    }
+}

@@ -1,0 +1,42 @@
+package com.elashvili.baruch
+
+/**
+ * Decides how long Baruch goes on once a call is over: until its notes are written, and then until everything is saved, because
+ * Android may end an app that does nothing, and what is only in memory would be lost. Times are in milliseconds while the phone is awake.
+ */
+class AfterCall {
+    enum class Next {
+        /** A call or its notes. The phone has to stay awake for it. */
+        WORK,
+        /** Only a call that couldn't be saved. The phone may sleep: it is tried again whenever it is awake. */
+        SAVE,
+        REST,
+    }
+    /** Calls whose notes are being written. */
+    val writing = mutableSetOf<String>()
+    /** Without a call there is nothing to go on with, whatever isn't saved. */
+    private var isOn = false
+    private var savesSince: Long? = null
+
+    fun begin() { isOn = true; savesSince = null }
+
+    fun next(isRunning: Boolean, hasUnsaved: Boolean, now: Long): Next {
+        if (isRunning || writing.isNotEmpty()) return Next.WORK
+        if (isOn && hasUnsaved && now - (savesSince ?: now.also { savesSince = it }) < LONGEST) return Next.SAVE
+        isOn = false
+        return Next.REST
+    }
+
+    companion object {
+        const val LONGEST = 60 * 60_000L
+
+        /** The title and the text of the notification for a call that is over. `recording` says when its sound goes. */
+        fun told(isWritten: Boolean, isUnsaved: Boolean, hasKey: Boolean, recording: String?): Pair<String, String?> = Pair(
+            if (isWritten) "Your notes are ready" else if (isUnsaved) "The transcript isn't saved yet" else "The transcript is saved",
+            listOfNotNull(
+                if (isWritten && isUnsaved) "They aren't saved yet." else null,
+                if (isUnsaved) "The phone may be full. Baruch keeps trying for as long as it runs." else null,
+                if (isWritten || !hasKey) null else "The notes couldn't be written yet.",
+                recording).joinToString(" ").ifEmpty { null })
+    }
+}

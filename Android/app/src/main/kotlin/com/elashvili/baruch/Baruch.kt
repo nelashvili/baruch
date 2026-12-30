@@ -201,7 +201,9 @@ class Baruch(private val context: Context) {
     fun writeNotes(id: String) { Usage.used(UsageAction.RETRY); shared.send("writeNotes", "id" to id) }
     /** Those that couldn't be saved. They are also tried every half minute. */
     fun saveAgain() = shared.send("saveAgain")
-    fun delete(ids: List<String>) { Usage.used(UsageAction.DELETE); shared.send("delete", "ids" to ids); ids.forEach(recordings::delete) }
+    /** Since the start. */
+    val deleted = mutableSetOf<String>()
+    fun delete(ids: List<String>) { Usage.used(UsageAction.DELETE); deleted += ids; shared.send("delete", "ids" to ids); ids.forEach(recordings::delete) }
     /** The notes as text, for other apps: plain, html, markdown, title and fileName. */
     fun export(id: String, onReady: (JSONObject) -> Unit) { onShared = onReady; shared.send("share", "id" to id) }
 }
