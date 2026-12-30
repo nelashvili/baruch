@@ -6,7 +6,7 @@ import Testing
 @MainActor
 struct RecordedFlows {
     @Test func recordedFlowsStillHold() async {
-        await #expect(processExitsWith: .success) { @MainActor in try await RecordedFlows.all().check("notes-flow.jsonl", atLeast: 50) }
+        await #expect(processExitsWith: .success) { @MainActor in try await RecordedFlows.all().check("notes-flow.jsonl", atLeast: 50, isAllPorted: true) }
     }
 
     static func all() -> Recorded {

@@ -1,0 +1,11 @@
+namespace baruch_core.briefing
+
+test "a third is for the tools, and the run gets the rest but at least 20 seconds" {
+    assert Briefing { limit: 60000, passed: 0, stage: .Asked { can_look_up: true } }.next() == .List { within: 20000 }
+    assert Briefing { limit: 60000, passed: 5000, stage: .Listed }.next() == .Run { within: 55000 }
+    assert Briefing { limit: 60000, passed: 59000, stage: .Listed }.next() == .Run { within: 20000 }
+}
+
+test "without anything to look in there is none" {
+    assert Briefing { limit: 60000, passed: 0, stage: .Asked { can_look_up: false } }.next() == .Refuse
+}

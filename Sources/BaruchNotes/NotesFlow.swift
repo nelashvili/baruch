@@ -134,6 +134,14 @@ struct NotesFlow: Equatable, Sendable {
         case over
     }
 
+    /// What comes of an event.
+    struct Came: Equatable, Sendable, Codable {
+        var actions: [Action]
+        /// When to send the next `tick`, if nothing else happens before.
+        var wakeAt: Int?
+        var hints: Hints
+    }
+
     struct Line: Equatable, Sendable {
         var line: Int, time: Double, characters: Int, words: Int
         var inNotes = false, inMemory = false

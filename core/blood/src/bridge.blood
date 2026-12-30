@@ -5,17 +5,30 @@ namespace baruch_core.bridge
 
 /// Writes what `work` makes of the input to `out` if it fits. Returns its whole length either way, or -1 if the input can't be read.
 pub fn call<In: bind.Pack, Out: bind.Pack>(input: [u8], mut out: [u8], work: In -> Out) -> i64 {
-    let given = try {
+    let .Some(value) = read<In>(input) else { return -1 }
+    give(written(work(value)), mut out)
+}
+
+/// None if the bytes are of something else.
+pub fn read<T: bind.Pack>(input: [u8]) -> Option<T> {
+    try {
         let r = bind.reader_with_limit(input, MOST)?
-        let value = bind.Pack.unpack<In>(input, mut r)?
+        let value = bind.Pack.unpack<T>(input, mut r)?
         bind.finished(input, r)?
         Option.Some(value)
     } catch { std.Malformed { .. } | bind.TooLarge { .. } => .None }
-    let .Some(value) = given else { return -1 }
+}
+
+pub fn written<T: bind.Pack>(value: T) -> Vec<u8> {
     let packed: Vec<u8> = []
-    work(value).pack(mut packed.items)
-    if packed.len() <= out.len() { let _ = std.slice.copy_bytes(mut out, packed) }
-    packed.len().to_i64()
+    value.pack(mut packed.items)
+    packed
+}
+
+/// Copies them if they fit, and returns how many there are either way.
+pub fn give(bytes: [u8], mut out: [u8]) -> i64 {
+    if bytes.len() <= out.len() { let _ = std.slice.copy_bytes(mut out, bytes) }
+    bytes.len().to_i64()
 }
 
 /// The text of a file can have 2 million characters.

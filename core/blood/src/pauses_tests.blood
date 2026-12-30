@@ -32,3 +32,9 @@ test "what is asked by hand is always tried" {
     let begun = begin(Begin { pauses: failing(), key: key("opus"), job: .Answer, is_by_hand: true, now: 4.0 })
     assert begun.tries is .Some(_)
 }
+
+test "what an ending says about the AI" {
+    assert Ending.Replied.says() == .Works && Ending.WrongFormat.says() == .Works
+    assert Ending.TimedOut { within: 9.9 }.says() == .Nothing && Ending.TimedOut { within: 10.0 }.says() == .Fails
+    assert Ending.LeftOff.says() == .Nothing && Ending.Failed.says() == .Fails
+}

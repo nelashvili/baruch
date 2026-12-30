@@ -5,7 +5,6 @@ import Foundation
 /// requests that it makes.
 struct FlowScript: Codable {
     struct Step: Codable { var event: NotesFlow.Event, at: NotesFlow.Moment }
-    struct Came: Codable, Equatable { var actions: [NotesFlow.Action], wakeAt: Int?, hints: NotesFlow.Hints }
     enum Kind { case notes, answer, hints, final }
 
     var name: String, settings: NotesFlow.Settings
@@ -26,10 +25,10 @@ struct FlowScript: Codable {
         (name, settings, steps) = (try values.decode(String.self, forKey: .name), try values.decode(NotesFlow.Settings.self, forKey: .settings), try values.decode([Step].self, forKey: .steps))
     }
 
-    /// What comes of all of it.
-    func played() -> [Came] {
-        var flow = NotesFlow(settings)
-        return steps.map { Came(actions: flow.step($0.event, at: $0.at), wakeAt: flow.wakeAt, hints: flow.hints) }
+    /// What comes of all of it, in Blood or in Swift.
+    @MainActor func played(_ make: @escaping KeptNotesFlow.Make = KeptNotesFlow.core) -> [NotesFlow.Came] {
+        let flow = KeptNotesFlow(settings, make: make)
+        return steps.map { NotesFlow.Came(actions: flow.step($0.event, at: $0.at), wakeAt: flow.wakeAt, hints: flow.hints) }
     }
 
     @discardableResult

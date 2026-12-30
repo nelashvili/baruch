@@ -1,5 +1,40 @@
+import BaruchBlood
 import Testing
 @testable import BaruchNotes
+
+/// Both languages side by side, on calls that are made up anew each time.
+@MainActor @Suite(.enabled(if: usesBlood))
+struct BothNotesFlows {
+    @Test func bloodAndSwiftDoTheSame() throws {
+        for _ in 0..<400 {
+            let seed = UInt64.random(in: 0...UInt64.max)
+            var random = Recorded.Seeded(state: seed)
+            let script = FlowScript.random(&random, steps: 150)
+            var swift = NotesFlow(script.settings)
+            let blood = KeptNotesFlow(script.settings)
+            for (number, step) in script.steps.enumerated() {
+                let actions = swift.step(step.event, at: step.at)
+                #expect(blood.step(step.event, at: step.at) == actions, "seed \(seed), step \(number)")
+                #expect(blood.wakeAt == swift.wakeAt && blood.hints == swift.hints, "seed \(seed), step \(number)")
+                // Byte for byte, so either can go on from what the other saved.
+                try #require(blood.saved == Packer.bytes(of: swift), "seed \(seed), step \(number)")
+            }
+            let saved = try #require(blood.saved)
+            #expect(try Unpacker.read(saved) { try NotesFlow(from: &$0) } == swift)
+        }
+    }
+
+    /// A state that isn't one is refused by both.
+    @Test func damagedStatesAreRefused() throws {
+        var call = FlowScript("")
+        call.say(.them, asks: true)
+        let saved = Packer.bytes(of: call.flow)
+        for bytes in [[], Array(saved.dropLast()), saved + [0], [0] + saved.dropFirst()] {
+            #expect(throws: (any Error).self) { try BloodFlow(.notes, saved: bytes) }
+            #expect(throws: (any Error).self) { try Unpacker.read(bytes) { try NotesFlow(from: &$0) } }
+        }
+    }
+}
 
 /// The rules at their edges, with a clock that is only a number.
 struct NotesFlowTests {
@@ -81,7 +116,7 @@ struct NotesFlowTests {
     }
 
     /// Whatever comes in whatever order: nothing runs twice, nothing is told of what was called off, and the numbers fit what is there.
-    @Test func whateverHappensItStaysInOrder() {
+    @Test @MainActor func whateverHappensItStaysInOrder() {
         for seed in 0..<400 as Range<UInt64> {
             var random = Recorded.Seeded(state: seed)
             let script = FlowScript.random(&random, steps: 120)

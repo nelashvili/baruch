@@ -1,0 +1,77 @@
+namespace baruch_core.c
+
+// What `CallNotes` decides: see notes_flow.blood. As in exports_ready.blood, a handle is used by one call at a time, -1 is a handle that can't be used,
+// and a trap returns 0 and leaves its handle unusable. Values go in and come out packed, as in bridge.blood.
+
+priv struct NotesBox {
+    flow: baruch_core.notes_flow.Flow
+    /// What came of the last event, for `baruch_notes_again`.
+    came: Vec<u8>
+}
+
+/// `settings` is a `Settings`. 0 if it can't be read.
+@export("baruch_notes_new")
+pub fn notes_new(settings: [u8]) -> u64 {
+    let .Some(settings) = baruch_core.bridge.read<baruch_core.notes_flow.Settings>(settings) else { return 0 }
+    notes_box(baruch_core.notes_flow.Flow.new(settings))
+}
+
+priv fn notes_box(move flow: baruch_core.notes_flow.Flow) -> u64 {
+    match std.hot.try_box_new_shared(NotesBox { flow, came: [] }) { .Ok(handle) => handle, .Err(_) => 0 }
+}
+
+@export("baruch_notes_free")
+pub fn notes_free(handle: u64) -> bool { std.hot.try_box_drop<NotesBox>(handle) }
+
+@derive(bind.Pack)
+priv struct Told {
+    event: baruch_core.notes_flow.Event
+    at: baruch_core.notes_flow.Moment
+}
+
+@derive(bind.Pack)
+priv struct Came {
+    actions: Vec<baruch_core.notes_flow.Action>
+    wake_at: Option<i64>
+    hints: baruch_core.notes_flow.Hints
+}
+
+/// `told` is an event and its time. Writes what to do now, when to come back and whether there are hints to `out` if that fits, and returns its whole
+/// length. If it didn't fit, `baruch_notes_again` gives it: the event has happened. -2 if `told` can't be read, and then it hasn't.
+@export("baruch_notes_step")
+pub fn notes_step(handle: u64, told: [u8], mut out: [u8]) -> i64 {
+    let .Some(told) = baruch_core.bridge.read<Told>(told) else { return -2 }
+    let came = std.hot.try_with_box_mut<NotesBox, Vec<u8>>(handle) { mut b =>
+        let actions = b.flow.step(told.event, told.at)
+        b.came = baruch_core.bridge.written(Came { actions, wake_at: b.flow.wake_at(), hints: b.flow.hints() })
+        b.came.clone()
+    }
+    let .Some(bytes) = came else { return -1 }
+    baruch_core.bridge.give(bytes, mut out)
+}
+
+@export("baruch_notes_again")
+pub fn notes_again(handle: u64, mut out: [u8]) -> i64 {
+    let .Some(bytes) = std.hot.try_with_box<NotesBox, Vec<u8>>(handle) { b => b.came.clone() } else { return -1 }
+    baruch_core.bridge.give(bytes, mut out)
+}
+
+/// The state, in the same way. Keep the last one: after a trap, `baruch_notes_load` makes a new handle that goes on from it.
+@export("baruch_notes_save")
+pub fn notes_save(handle: u64, mut out: [u8]) -> i64 {
+    let .Some(bytes) = std.hot.try_with_box<NotesBox, Vec<u8>>(handle) { b => b.flow.save() } else { return -1 }
+    baruch_core.bridge.give(bytes, mut out)
+}
+
+/// A new handle, or 0 if these bytes weren't saved by this version.
+@export("baruch_notes_load")
+pub fn notes_load(bytes: [u8]) -> u64 {
+    let .Some(flow) = baruch_core.notes_flow.Flow.load(bytes) else { return 0 }
+    notes_box(move flow)
+}
+
+/// How the time for a briefing is shared out: see briefing.blood.
+@export("baruch_briefing_next")
+pub fn briefing_next(input: [u8], mut out: [u8]) -> i64 {
+    baruch_core.bridge.call(input, mut out) { (b: baruch_core.briefing.Briefing) -> baruch_core.briefing.Next => b.next() }
+}
