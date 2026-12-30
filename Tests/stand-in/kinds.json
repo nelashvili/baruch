@@ -1,0 +1,15 @@
+{
+  "notes": {"asks": "Update the running notes with", "reply": {"summary": "- Nothing planned for this", "decisions": [], "followUps": [], "memory": []}},
+  "final_notes": {"asks": "Write its final notes", "reply": {"title": null, "summary": "Nothing planned for this.", "decisions": [], "actionItems": [], "corrections": []}},
+  "answer": {"asks": "Help the user reply to the other side", "reply": "[skip]"},
+  "hints": {"asks": "Update the hints to", "reply": "[done]"},
+  "lookup_choice": {"asks": "decide whether looking something up now would help", "reply": {"kind": "none", "query": ""}},
+  "topic_check": {"asks": "why says in at most 12 words", "reply": {"summary": "A made-up call.", "query": "", "why": "nothing planned", "importance": "", "cv": false, "web": ""}},
+  "lookup in files": {"asks": "asks for in the excerpts", "reply": "[nothing]"},
+  "lookup in accounts": {"asks": "You have about 15 seconds", "reply": "[nothing]"},
+  "on the web": {"asks": "Search the web for what <query> asks for", "reply": "[nothing]"},
+  "topic in accounts": {"asks": "turned out to be about <topic>", "reply": "[nothing]"},
+  "briefing": {"asks": "Prepare a short briefing", "reply": "[nothing]"},
+  "names": {"asks": "work out which participant each voice is", "reply": {"speakers": []}},
+  "translation": {"asks": "You are an interpreter on a live call", "reply": "תרגום שלא הוכן"}
+}

@@ -1,0 +1,41 @@
+{
+  "about": "A call in both languages, read in Hebrew: a translation that fails and comes later, a limit on requests, and final notes that fail for good and are written when asked again.",
+  "userName": "Sam", "start": {"participants": "Dana, Avi", "background": ""},
+  "language": "automatic", "shows": true, "delete": false, "end": 100,
+  "translate": {"after": 5, "to": "hebrew"},
+  "lines": [
+    {"after": 3, "me": false, "text": "Good morning Sam, this is Dana. Avi is here with me today.", "seconds": 5, "voice": 1},
+    {"after": 10, "me": true, "text": "Good morning, nice to meet you.", "seconds": 3},
+    {"after": 16, "me": false, "text": "אני רוצה לשאול משהו על לוח הזמנים של ההתקנה.", "seconds": 4, "voice": 2, "language": "HEBREW"},
+    {"after": 24, "me": false, "text": "מתי אתם מתחילים את ההתקנה אצלנו במשרד?", "seconds": 4, "voice": 2, "language": "HEBREW"},
+    {"after": 34, "me": true, "text": "אנחנו מתחילים ביום ראשון בבוקר.", "seconds": 3, "language": "HEBREW"},
+    {"after": 44, "me": false, "text": "Great. How many people will come to our office on Sunday?", "seconds": 4, "voice": 1},
+    {"after": 56, "me": true, "text": "Three people will come, and they bring all the equipment.", "seconds": 4},
+    {"after": 66, "me": false, "text": "Then we agree that the installation starts on Sunday morning.", "seconds": 4, "voice": 1},
+    {"after": 90, "me": false, "text": "Thank you very much, and see you on Sunday.", "seconds": 3, "voice": 1}
+  ],
+  "does": [{"after": 74, "do": "updateNotes"}],
+  "then": [{"after": 1, "do": "open"}, {"after": 3, "do": "writeNotes"}, {"after": 9, "do": "search", "text": "Sunday"}],
+  "replies": [
+    {"kind": "translation", "has": "nice to meet", "fail": "overloaded", "times": 2},
+    {"kind": "translation", "has": "Good morning Sam", "reply": "בוקר טוב סאם, כאן דנה. אבי נמצא כאן איתי היום."},
+    {"kind": "translation", "has": "nice to meet", "reply": "בוקר טוב, נעים להכיר."},
+    {"kind": "translation", "has": "How many people", "reply": "מעולה. כמה אנשים יבואו אלינו למשרד ביום ראשון?"},
+    {"kind": "translation", "has": "Three people", "reply": "יבואו שלושה אנשים, והם מביאים את כל הציוד."},
+    {"kind": "translation", "has": "we agree", "reply": "אז סיכמנו שההתקנה מתחילה ביום ראשון בבוקר."},
+    {"kind": "translation", "has": "Thank you very much", "reply": "תודה רבה, ונתראה ביום ראשון."},
+    {"kind": "names", "names": {"Dana": "this is Dana"}},
+    {"kind": "answer", "in": "question", "has": "מתי אתם", "reply": "אנחנו מתחילים ביום ראשון."},
+    {"kind": "answer", "in": "question", "has": "How many people", "after": 3, "reply": "Three people will come."},
+    {"kind": "notes", "fail": "limit", "times": 1},
+    {"kind": "notes", "reply": {"summary": "- Installation: starts on Sunday morning\n- Team: three people come", "decisions": ["The installation starts on Sunday morning."], "followUps": ["Who opens the office?"], "memory": ["Three people bring the equipment."]}},
+    {"kind": "final_notes", "fail": "overloaded", "times": 2},
+    {"kind": "final_notes", "reply": {"title": "Installation at Dana's office", "summary": "Dana, Avi and Sam agreed on the installation.", "decisions": ["The installation starts on Sunday morning."], "actionItems": [{"task": "Bring the equipment", "owner": "Sam", "due": "Sunday"}], "corrections": []}}
+  ],
+  "expects": {
+    "requests": {"translation": 5, "answer": 2, "notes": 2, "final_notes": 3},
+    "shown": ["אנחנו מתחילים ביום ראשון.", "Three people will come.", "Installation: starts on Sunday morning", "נעים להכיר"],
+    "saved": ["Installation at Dana's office", "Bring the equipment", "נעים להכיר", "ונתראה ביום ראשון"],
+    "found": {"Sunday": 1}
+  }
+}

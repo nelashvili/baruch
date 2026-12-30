@@ -47,10 +47,11 @@ class Claude(private val key: () -> String?, private val spending: Spending, pri
     private val runs = ConcurrentHashMap<Int, Run>()
     private val threads = Executors.newCachedThreadPool()
     private var client: Pair<String, AnthropicClient>? = null
+    internal var connect: (String) -> AnthropicClient = { AnthropicOkHttpClient.builder().apiKey(it).maxRetries(1).build() }
 
     @Synchronized private fun client(key: String): AnthropicClient {
         client?.let { if (it.first == key) return it.second }
-        return AnthropicOkHttpClient.builder().apiKey(key).maxRetries(1).build().also { client = key to it }
+        return connect(key).also { client = key to it }
     }
 
     /** Gives pieces of the answer, then all of it with what it cost, or why there is none. All from one thread. */

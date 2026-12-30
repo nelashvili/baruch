@@ -1,5 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <application>
+    <application android:networkSecurityConfig="@xml/stand_in_network">
+        <provider android:name=".StandInStart" android:authorities="${applicationId}.stand-in" android:exported="false"/>
         <!-- Only adb may open it. -->
         <activity android:name=".ReplayActivity" android:launchMode="singleInstance"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode|density|fontScale|keyboard|keyboardHidden|navigation|locale|layoutDirection|colorMode|touchscreen" android:exported="true" android:permission="android.permission.DUMP"/>

@@ -1,0 +1,63 @@
+{
+  "about": "A call in English: answers by themselves and by hand, notes, hints, lookups in a file, the accounts and on the web, names, quiet mode, and Claude overloaded once.",
+  "userName": "Sam", "start": {"participants": "Dana, Tom", "background": "Planning the launch with Norwind. My own note: NOTEWALRUS."},
+  "language": "automatic", "files": ["offer.txt"], "shows": true, "delete": false, "end": 150,
+  "lines": [
+    {"after": 3, "me": false, "text": "Hi Sam, this is Dana from Norwind. Thanks for making time to talk about the launch.", "seconds": 5, "voice": 1},
+    {"after": 8, "me": true, "text": "Hi Dana, good to see you both.", "seconds": 2},
+    {"after": 17, "me": false, "text": "And Tom here. I look after the testing at Norwind, and my team and I will write the report about it.", "seconds": 6, "voice": 2},
+    {"after": 23, "me": false, "text": "When exactly do you plan to launch the new version?", "seconds": 4, "voice": 1},
+    {"after": 31, "me": true, "text": "The plan is still the beginning of March.", "seconds": 3},
+    {"after": 38, "me": false, "text": "What did we agree with you about the renewal discount?", "seconds": 4, "voice": 1},
+    {"after": 52, "me": false, "text": "What is the current price of the Pixel phone in the store?", "seconds": 4, "voice": 1},
+    {"after": 66, "me": false, "text": "And how long is the notice period in the contract?", "seconds": 4, "voice": 1},
+    {"after": 76, "me": true, "text": "We should move the date one week later, so that the testing has enough time.", "seconds": 5},
+    {"after": 84, "me": false, "text": "Fine, then we move the launch by one week. That is decided.", "seconds": 4, "voice": 2},
+    {"after": 92, "me": false, "text": "How would you explain the rollout strategy to the whole team?", "seconds": 4, "voice": 1},
+    {"after": 101, "me": true, "text": "First we start with a small group of ten customers, and we watch the errors every single day.", "seconds": 6},
+    {"after": 113, "me": false, "text": "When can you send us the test report?", "seconds": 3, "voice": 2},
+    {"after": 134, "me": false, "text": "What do you think about hiring another tester this summer?", "seconds": 4, "voice": 1},
+    {"after": 141, "me": true, "text": "Let us talk about that next time. Goodbye everyone, and thank you.", "seconds": 4}
+  ],
+  "does": [
+    {"after": 108, "do": "updateNotes"},
+    {"after": 122, "do": "answerNow"},
+    {"after": 128, "do": "rename", "was": "Tom", "name": "Tomas"},
+    {"after": 131, "do": "quiet", "on": true}
+  ],
+  "then": [
+    {"after": 1, "do": "search", "text": "discount"}, {"after": 3, "do": "search", "text": "zeppelin"}, {"after": 5, "do": "search", "text": ""}, {"after": 6, "do": "open"}
+  ],
+  "replies": [
+    {"kind": "briefing", "tool": {"name": "search_past_calls", "input": {"words": ["Norwind"]}}, "reply": "- Dana leads the launch at Norwind, code word BRIEFOTTER [Call: Norwind sync, Dec 14]"},
+    {"kind": "names", "names": {"Dana": "this is Dana", "Tom": "look after the testing"}},
+    {"kind": "answer", "in": "question", "has": "plan to launch", "reply": "We plan to launch in the first week of March."},
+    {"kind": "answer", "in": "question", "has": "discount", "reply": "I'm not sure about the discount, I'll check the last mail."},
+    {"kind": "answer", "in": "question", "has": "Pixel", "reply": "I don't know the price by heart, let me look."},
+    {"kind": "answer", "in": "question", "has": "notice period", "reply": "I'll read it out of the contract in a second."},
+    {"kind": "answer", "in": "question", "has": "rollout", "reply": "- Start with ten customers\n- Watch the errors daily\n- Then open it to everyone"},
+    {"kind": "hints", "has": "small group", "reply": "+ Start with ten customers\n- Watch the errors daily\n- Then open it to everyone\n- Say who can stop it"},
+    {"kind": "answer", "in": "question", "has": "test report", "fail": "overloaded", "times": 1},
+    {"kind": "answer", "has": "The user asked for help now", "reply": "You'll have the test report by Friday morning."},
+    {"kind": "lookup_choice", "in": "just_said", "has": "discount", "reply": {"kind": "accounts", "query": "Norwind renewal discount agreed"}},
+    {"kind": "lookup_choice", "in": "just_said", "has": "Pixel", "reply": {"kind": "web", "query": "Pixel phone current price"}},
+    {"kind": "lookup_choice", "in": "just_said", "has": "notice period", "reply": {"kind": "files", "query": "notice period in the contract"}},
+    {"kind": "lookup in accounts", "tool": {"name": "search_past_calls", "input": {"words": ["discount"]}}, "reply": "- Norwind gets MAILHERON percent off for the renewal [Mail: Renewal]"},
+    {"kind": "on the web", "in": "query", "has": "Pixel", "reply": "- The Pixel phone costs WEBFALCON dollars [store.example]"},
+    {"kind": "on the web", "in": "query", "has": "Norwind", "reply": "- Norwind builds wind turbines, WEBFALCON of them a year [norwind.example]"},
+    {"kind": "lookup in files", "reply": "- The notice period is FILEBADGER days, in writing [1]"},
+    {"kind": "topic_check", "in": "new", "has": "Norwind", "times": 1, "reply": {"summary": "Dana and Tom of Norwind plan a launch with the user.", "query": "Launch with Dana at Norwind", "why": "the call is about it", "importance": "main", "cv": false, "web": "Norwind"}},
+    {"kind": "topic in accounts", "after": 1, "tool": {"name": "read_transcript", "input": {"path": "$transcript"}}, "reply": "WEB: yes\n- Dana asked for the SIDEHERON plan in December [Call: Norwind sync, Dec 14]"},
+    {"kind": "notes", "in": "new_transcript", "has": "decided", "reply": {"summary": "- Launch: moves by one week\n- Rollout: starts with ten customers", "decisions": ["The launch moves by one week."], "followUps": ["Who signs off the testing?", "What happens if a test fails?"], "memory": ["The rollout starts with ten customers."]}},
+    {"kind": "notes", "in": "new_transcript", "has": "launch", "reply": {"summary": "- Launch: planned for the beginning of March", "decisions": [], "followUps": ["Is the date fixed?"], "memory": ["Dana and Tom are from Norwind."]}},
+    {"kind": "final_notes", "after": 1, "reply": {"title": "Launch plan with Norwind", "summary": "Sam, Dana and Tomas moved the launch by one week.\n- The rollout starts with ten customers", "decisions": ["The launch moves by one week."], "actionItems": [{"task": "Send the test report", "owner": "Sam", "due": "Friday"}], "corrections": []}}
+  ],
+  "expects": {
+    "requests": {"briefing": 1, "names": 1, "answer": 6, "hints": 1, "lookup_choice": 3, "lookup in accounts": 1, "on the web": 2, "lookup in files": 1, "topic_check": 1, "topic in accounts": 1, "notes": 2, "final_notes": 1},
+    "quiet": [131.5, 150],
+    "shown": ["We plan to launch in the first week of March.", "You'll have the test report by Friday morning.", "MAILHERON", "WEBFALCON dollars", "FILEBADGER days", "SIDEHERON", "BRIEFOTTER", "planned for the beginning of March", "overloaded"],
+    "covered": "Start with ten customers",
+    "saved": ["Launch plan with Norwind", "The launch moves by one week.", "Send the test report", "Tomas", "Dana", "thank you"],
+    "found": {"discount": 1, "zeppelin": 0}
+  }
+}
