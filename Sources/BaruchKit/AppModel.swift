@@ -496,6 +496,14 @@ public final class AppModel {
             transcript: session.transcript,
             problems: problems, microphoneOnly: session.microphoneOnly, knowsUserVoice: session.knowsUserVoice, endsAt: session.endsAt,
             catchingUp: CatchingUp(sound: session.backlog.sound, timeLeft: session.backlog.timeLeft, isOver: session.state == .stopping))
+        call.drafts = [Speaker.them, .me].compactMap { speaker in
+            session.drafts[speaker].map { shown in
+                // With only the microphone nobody is known before their voice is, as for a new line.
+                let isRoom = session.microphoneOnly != nil
+                return LiveDraftText(side: speaker == .me && !isRoom ? .me : .them, speaker: isRoom ? BaruchNotes.TranscriptLine.someone : nil,
+                                     time: shown.began, text: shown.draft.text)
+            }
+        }
         call.lookups = notes?.lookups.shown.map { LookedUp($0, from: command) } ?? []
         // Of the assistant this call began with, whatever is picked for the next.
         call.lookupPlaces = notes.map { LookupPlaces($0.lookups.possible) } ?? .init()

@@ -4,7 +4,8 @@ import Synchronization
 
 /// Works out the language of each clip, so nothing has to be shown in the wrong language first. Both of Apple's engines
 /// hear every clip; the one that understood it gives the text, or Whisper does for Hebrew if it's installed.
-/// Unless the call is in Hebrew, a live English engine also shows words as they are spoken.
+/// Unless the call is in Hebrew, a live English engine also shows words as they are spoken. In Hebrew there is a draft instead,
+/// which goes its own way (`HebrewDrafts`).
 final class AutomaticTranscriber: Transcriber {
     private struct Attempt: Sendable {
         let clip: SpeechClip
@@ -56,32 +57,34 @@ final class AutomaticTranscriber: Transcriber {
 
     private let feed: ClipFeed
     private let preview: LivePreview
+    private let drafts: HebrewDrafts
     private let worker: Task<Void, any Error>
 
     static func start(
         whisper: LazyWhisper?, detected: DetectedLanguage, expected: CallLanguage?, sides: BothSides, begins: EarlyStart.Switches,
-        onUpdate: @escaping @Sendable (TranscriptUpdate) -> Void
+        onDraft: @escaping @Sendable (DraftChange) -> Void, onUpdate: @escaping @Sendable (TranscriptUpdate) -> Void
     ) async throws -> AutomaticTranscriber {
         // Downloads Apple's models now if they're missing, rather than in the middle of the call.
         for language in CallLanguage.automatic { _ = try await recognize([], as: language) }
-        let new = AutomaticTranscriber(whisper: whisper, detected: detected, expected: expected, sides: sides, begins: begins, onUpdate: onUpdate)
+        let new = AutomaticTranscriber(whisper: whisper, detected: detected, expected: expected, sides: sides, begins: begins, onDraft: onDraft, onUpdate: onUpdate)
         await new.preview.begin()
         return new
     }
 
     private init(
         whisper: LazyWhisper?, detected: DetectedLanguage, expected: CallLanguage?, sides: BothSides, begins: EarlyStart.Switches,
-        onUpdate: @escaping @Sendable (TranscriptUpdate) -> Void
+        onDraft: @escaping @Sendable (DraftChange) -> Void, onUpdate: @escaping @Sendable (TranscriptUpdate) -> Void
     ) {
         preview = LivePreview(onUpdate: onUpdate)
+        drafts = HebrewDrafts(onDraft: onDraft)
         /// Whether Whisper will write this side's next clip, as far as is known.
         let isHebrew = Mutex(false)
         let takesWhisper: @Sendable () -> Bool = { whisper != nil && isHebrew.withLock { $0 } }
         feed = ClipFeed(sides: sides, early: EarlyStart(usesWhisper: {
             let usesWhisper = begins.whisper && takesWhisper()
             return begins.apple || usesWhisper ? usesWhisper : nil
-        }, begin: { Early(on: $0, begins: begins, whisper: begins.whisper && takesWhisper() ? whisper : nil) }))
-        worker = Task { [feed, preview] in
+        }, begin: { Early(on: $0, begins: begins, whisper: begins.whisper && takesWhisper() ? whisper : nil) }), drafts: drafts)
+        worker = Task { [feed, preview, drafts] in
             SpeechCheck.warmUp()
             var detector = CallLanguageDetector()
             var undecided: [Attempt] = []
@@ -105,8 +108,10 @@ final class AutomaticTranscriber: Transcriber {
                     }
                 }
                 gaps.record(engineFailed: engineFailed, text: text)
+                text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                drafts.settle(through: attempt.clip.endSample, hasLine: !text.isEmpty)
                 preview.settle(through: attempt.clip.end, with: .init(
-                    text: text.trimmingCharacters(in: .whitespacesAndNewlines), isFinal: true,
+                    text: text, isFinal: true,
                     began: attempt.clip.began, ended: attempt.clip.ended, language: language))
             }
 
@@ -122,7 +127,11 @@ final class AutomaticTranscriber: Transcriber {
                 // What was begun in time stands. Only what failed there, or wasn't begun, is done now.
                 let early = clip.early as? Early
                 let speech = if let early { await early.speech.value } else { SpeechCheck.speech(in: clip) }
-                guard let speech else { preview.settle(through: clip.end, with: nil); continue }
+                guard let speech else {
+                    drafts.settle(through: clip.endSample, hasLine: false)
+                    preview.settle(through: clip.end, with: nil)
+                    continue
+                }
                 // In a Hebrew call, Whisper starts right away instead of waiting for the language check.
                 let whisperText = detector.current == .hebrew ? whisper.map { whisper in
                     Task {
@@ -145,6 +154,7 @@ final class AutomaticTranscriber: Transcriber {
                 if let now = detector.current, !attempt.english.text.isEmpty || !attempt.hebrew.text.isEmpty { detected.report(now) }
                 if let now = detector.current, now != before {
                     if now == .english { await preview.begin() } else { preview.stop() }
+                    drafts.speaks(hebrew: now == .hebrew)
                 }
                 isHebrew.withLock { [current = detector.current] in $0 = current == .hebrew }
                 if language != .hebrew {
@@ -161,6 +171,7 @@ final class AutomaticTranscriber: Transcriber {
             }
             await settleUndecided(as: detected.value)
             preview.stop()
+            drafts.end()
             if let error = gaps.error { throw error }
         }
     }

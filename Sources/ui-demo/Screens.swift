@@ -91,6 +91,8 @@ struct Screen: Identifiable {
         live("2-live-hebrew", Samples.live(.hebrew)),
         live("2-live-hebrew-streaming", Samples.live(.hebrew, answers: [SuggestedAnswer(question: Samples.questionHebrew, text: String(Samples.answerHebrew.prefix(60)), state: .streaming)])),
         live("2-live-hebrew-transcript", Samples.live(.hebrew), tab: .transcript),
+        live("2-live-hebrew-draft", Samples.drafting([.them]), tab: .transcript),
+        live("2-live-hebrew-drafts", Samples.drafting([.them, .me]), tab: .transcript, width: 320),
 
         // Read in another language than the one spoken
         live("2-translation-to-hebrew", Samples.translated(to: .hebrew), tab: .translation),

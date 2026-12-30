@@ -429,6 +429,23 @@ public struct LookupPlaces: Equatable, Sendable {
     public var isEmpty: Bool { !accounts && !web }
 }
 
+/// Words that are still being spoken, to look at until their line is in the transcript. It isn't one of its lines, so nothing that
+/// uses those can take it for one.
+public struct LiveDraftText: Identifiable, Equatable, Sendable {
+    public var side: Side
+    /// As for a line. Nobody's name is known yet.
+    public var speaker: String?
+    /// When the speech began: its line will go there.
+    public var time: Date
+    public var text: String
+    public var id: Side { side }
+
+    public init(side: Side, speaker: String? = nil, time: Date, text: String) { (self.side, self.speaker, self.time, self.text) = (side, speaker, time, text) }
+
+    /// The line it will be, for its place and the name above it.
+    var line: TranscriptLine { TranscriptLine(side: side, time: time, text: text, isFinal: false, language: .hebrew, speaker: speaker) }
+}
+
 public struct LiveCall: Equatable, Sendable {
     public var title: String
     public var language: LanguageSetting
@@ -447,6 +464,8 @@ public struct LiveCall: Equatable, Sendable {
     /// False while Claude isn't ready, so nothing offers to ask it.
     public var hasClaude: Bool
     public var transcript: [TranscriptLine]
+    /// At most one for each side. Only the transcript tab shows them.
+    public var drafts: [LiveDraftText] = []
     public var shareSources: [ShareSource]
     public var sharingID: ShareSource.ID?
     public var problems: [Problem]

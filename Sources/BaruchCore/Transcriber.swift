@@ -149,11 +149,12 @@ public final class TranscriptionEngine: Sendable {
         return choice == .automatic ? "Apple and Whisper (ivrit.ai)" : "Whisper (ivrit.ai)"
     }
 
+    /// `onDraft` gets Hebrew that is still being spoken, to look at only. It never comes to `onUpdate`.
     public func makeTranscriber(
-        onUpdate: @escaping @Sendable (TranscriptUpdate) -> Void
+        onDraft: @escaping @Sendable (DraftChange) -> Void = { _ in }, onUpdate: @escaping @Sendable (TranscriptUpdate) -> Void
     ) async throws -> any Transcriber {
         guard let language = choice.fixed else {
-            return try await AutomaticTranscriber.start(whisper: whisper, detected: detected, expected: expected, sides: sides, begins: begins, onUpdate: onUpdate)
+            return try await AutomaticTranscriber.start(whisper: whisper, detected: detected, expected: expected, sides: sides, begins: begins, onDraft: onDraft, onUpdate: onUpdate)
         }
         if let whisper {
             return WhisperTranscriber(server: try await whisper.server(), language: language, sides: sides, begins: begins, onUpdate: onUpdate)

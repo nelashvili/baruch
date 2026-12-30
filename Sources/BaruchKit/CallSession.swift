@@ -36,6 +36,8 @@ public final class CallSession {
     public private(set) var state = State.idle
     private(set) var apps: [SCRunningApplication] = []
     private(set) var lines: [Line] = []
+    /// What is being said in Hebrew right now, for the screen only. See `ShownDraft`.
+    private(set) var drafts: [Speaker: ShownDraft] = [:]
     private(set) var level: [Speaker: Float] = [:]
     /// What went wrong: the start failed, or the recording stopped.
     public internal(set) var error: String?
@@ -257,6 +259,7 @@ public final class CallSession {
         (ending, tally) = (.user, CallTally())
         Usage.forgetProblems()
         lines = []
+        drafts = [:]
         heldBack = []
         echoes = nil
         translator.start(into: nil)
@@ -397,10 +400,26 @@ public final class CallSession {
         self.engine = engine
         for speaker in microphoneOnly == nil ? [Speaker.me, .them] : [.me] {
             try Task.checkCancellation()
-            transcribers[speaker] = try await engine.makeTranscriber { [weak self] update in
-                Task { @MainActor in self?.apply(update, from: speaker) }
-            }
+            let (onDraft, onUpdate) = hearing(speaker)
+            transcribers[speaker] = try await engine.makeTranscriber(onDraft: onDraft, onUpdate: onUpdate)
         }
+    }
+
+    /// What a transcriber of that side calls.
+    func hearing(_ speaker: Speaker) -> (onDraft: @Sendable (DraftChange) -> Void, onUpdate: @Sendable (TranscriptUpdate) -> Void) {
+        let slot = DraftSlot()
+        return ({ [weak self] change in
+            if slot.take(change) { Task { @MainActor in self?.show(slot.value, of: speaker) } }
+        }, { [weak self] update in
+            Task { @MainActor in
+                self?.show(slot.value, of: speaker)
+                self?.apply(update, from: speaker)
+            }
+        })
+    }
+
+    private func show(_ draft: ShownDraft?, of speaker: Speaker) {
+        if drafts[speaker] != draft { drafts[speaker] = draft }
     }
 
     /// Everything that follows once sound is coming in. Tests call it directly, to run a call without recording.
@@ -913,6 +932,7 @@ public final class CallSession {
             }
         }
         transcribers = [:]
+        drafts = [:]
         voices?.finish()
         myVoices?.finish()
         await voices?.finished()

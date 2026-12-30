@@ -225,6 +225,9 @@ final class CallSessionTests {
         #expect(await eventually { session.notes != nil })
         say("So how many people were in the Zanzibar beta?", .them, in: session)
         #expect(await eventually { model.liveCall?.answers.last?.state == .done })
+        let hebrew = DraftTests.Side(.them, of: session)
+        try await hebrew.draft("כמה משתמשים היו בזנזיבר")
+        #expect(await eventually { model.liveCall?.drafts.count == 1 })
         model.liveActions.answerNow()
         #expect(await eventually { model.liveCall?.answers.count == 2 && model.liveCall?.answers.last?.state == .done })
         model.renameSpeaker("Them", to: "Quillfeather", in: id)
@@ -239,7 +242,7 @@ final class CallSessionTests {
         #expect(told.contains { $0.name == .notesWritten && $0.values[.isRetry] == .flag(false) })
         #expect(told.contains { $0.name == .searchUsed })
         let all = String(describing: told).lowercased()
-        for word in ["zanzibar", "maya", "quillfeather", "beta", "340", "plan", "ship it", "dana", "example.com"] { #expect(!all.contains(word), "\(word)") }
+        for word in ["זנזיבר", "zanzibar", "maya", "quillfeather", "beta", "340", "plan", "ship it", "dana", "example.com"] { #expect(!all.contains(word), "\(word)") }
     }
 
     @Test func guardrailsAreOffOnlyWhileTheSwitchSaysSo() throws {

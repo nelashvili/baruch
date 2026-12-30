@@ -9,7 +9,8 @@ namespace baruch_core.drafts
 /// Everything is placed by where it was in that side's sound, in samples at 16 kHz, as `clips.Cutter` counts them. A clip
 /// that is done, whatever came of it, settles all sound up to its end: drafts of that sound go and never come back. For
 /// that the draft's engine should begin anew at each cut, since what it may still change has one time for all its words.
-/// Text that began before a cut and went on after it is not shown at all, rather than next to its final line.
+/// Text that began before a cut and went on after it is not shown at all, rather than next to its final line. Where nobody
+/// paused, the cut is in sound that the old engine heard too: words from there on are the new engine's, or they'd show twice.
 @derive(Copy)
 pub struct Settings {
     /// The average below which words are taken for another language, where the engine says how sure it is. In made-up speech
@@ -94,11 +95,12 @@ pub fn Drafts.speech(mut d: Drafts, from: i64) {
 /// What the engine that began at `from` heard. Until `is_done`, the next update has the same words again, maybe changed.
 pub fn Drafts.heard(mut d: Drafts, from: i64, is_done: bool, pieces: [Piece]) {
     let .Some(i) = d.place(from) else { return }
+    let end = if i + 1 < d.stretches.len() { d.stretches[i + 1].from } else { std.i64.MAX }
     let placed: Vec<Placed> = []
     for piece in pieces {
         let at = from
         if piece.start is .Some(seconds) && seconds > 0.0 { at += (std.f64.min(seconds, 1000000.0) * 16000.0).to_i64() }
-        if at < d.settled { continue }
+        if at < d.settled || at >= end { continue }
         placed.push(Placed { at, text: without_marks(piece.text), confidence: piece.confidence })
     }
     if is_done {
@@ -161,6 +163,10 @@ priv fn Drafts.place(mut d: Drafts, from: i64) -> Option<u64> {
     }
     d.stretches.push(Stretch { from, has_speech: false, done: [], open: [] })
     d.stretches.sort_by { (a: Stretch, b: Stretch) -> Ordering => a.from.cmp(b.from) }
+    if i > 0 {
+        d.stretches[i - 1].done.retain { piece => piece.at < from }
+        d.stretches[i - 1].open.retain { piece => piece.at < from }
+    }
     .Some(i)
 }
 

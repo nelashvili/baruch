@@ -29,11 +29,13 @@ let engine = if args.count == 4 {
 } else {
     try await TranscriptionEngine(choice: choice, expected: expected, begins: begins) { log("language: \($0.label)") }
 }
-let transcriber = try await engine.makeTranscriber { update in
+let transcriber = try await engine.makeTranscriber { change in
+    log("draft " + (change.draft?.text ?? "-") + (change.isLineNext ? " (its line is next)" : ""))
+} onUpdate: { update in
     log((update.isFinal ? "FINAL " : "  ... ") + update.text)
     if update.isFinal { print(update.text) }
 }
-let other = hasTwoSides ? try await engine.makeTranscriber { _ in } : nil
+let other = hasTwoSides ? try await engine.makeTranscriber(onUpdate: { _ in }) : nil
 log("ready, engine: \(engine.name)")
 let audioBegan = ContinuousClock.now
 let chunk = AVAudioFrameCount(file.processingFormat.sampleRate / 10)

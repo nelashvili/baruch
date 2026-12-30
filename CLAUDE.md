@@ -15,3 +15,4 @@ What is new with the core has switches of its own:
 
 - **The user's lines without the 3 second wait:** `EchoCheck.isOn` in `Sources/BaruchKit/EchoCheck.swift`.
 - **Recognition from the first 0.3 s of silence:** `EarlyStart.Switches` in `Sources/BaruchCore/EarlyStart.swift`, for Apple's engines and Whisper apart.
+- **The live Hebrew draft:** `HebrewDrafts.isOn` in `Sources/BaruchCore/HebrewDrafts.swift`. A draft is only for the screen: `DraftTests` checks that it gets nowhere else.

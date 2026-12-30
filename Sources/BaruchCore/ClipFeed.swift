@@ -29,6 +29,7 @@ public final class ClipFeed: @unchecked Sendable {
     private var cutter: CallClips
     private let sides: BothSides
     private let early: EarlyStart?
+    private let drafts: HebrewDrafts?
     /// The work on a clip that may be about to end.
     private var attempt: (any EarlyWork)?
     private static let lull = ClipCutter.rate * 8
@@ -41,10 +42,11 @@ public final class ClipFeed: @unchecked Sendable {
 
     public convenience init() { self.init(sides: BothSides(), early: nil) }
 
-    /// The two sides of a call share `sides`. With `early`, a clip can come with what was made of it before it ended.
-    init(sides: BothSides, early: EarlyStart?, cutter: CallClips = CallClips()) {
+    /// The two sides of a call share `sides`. With `early`, a clip can come with what was made of it before it ended. `drafts`
+    /// hears each clip while it is built.
+    init(sides: BothSides, early: EarlyStart?, drafts: HebrewDrafts? = nil, cutter: CallClips = CallClips()) {
         (clips, output) = AsyncStream.makeStream(of: SpeechClip.self)
-        (self.sides, self.early, self.cutter) = (sides, early, cutter)
+        (self.sides, self.early, self.drafts, self.cutter) = (sides, early, drafts, cutter)
     }
 
     public func add(_ buffer: AVAudioPCMBuffer) throws {
@@ -54,6 +56,7 @@ public final class ClipFeed: @unchecked Sendable {
         received += samples.count
         cutter.add(samples).forEach(handle)
         sides.speaks(self, cutter.hasSpeech)
+        if cutter.hasSpeech { drafts?.hear(cutter.recent, from: cutter.recentStart) }
         if let end = lastClipEnd, received - end > Self.lull {
             if !cutter.hasSpeech { output.yield(clip([], start: end)) }  // Nothing to work on, so it isn't counted.
             lastClipEnd = nil
@@ -105,6 +108,7 @@ public final class ClipFeed: @unchecked Sendable {
             var clip = clip(samples, start: start)
             clip.early = isTried ? attempt : nil
             attempt = nil
+            drafts?.cut()
             send(clip)
         }
     }
