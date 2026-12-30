@@ -10,6 +10,32 @@ final class FinalNotesTests {
     private let folder = FileManager.default.temporaryDirectory.appending(path: "baruch-final-\(UUID().uuidString)")
     deinit { try? FileManager.default.removeItem(at: folder) }
 
+    /// The saved call has every line, whatever happened to the notes during the call.
+    @Test func aLineThatTheLiveNotesLackIsInTheFinalOnes() async throws {
+        let prompts = Mutex<[String]>([])
+        let assistant = ScriptedAssistant { request in
+            prompts.withLock { $0.append(request.prompt) }
+            return AsyncThrowingStream {
+                $0.yield(#"{"title":"Launch","summary":"It is in May.","decisions":[],"actionItems":[]}"#)
+                $0.finish()
+            }
+        }
+        for lacks in [false, true] {
+            prompts.withLock { $0 = [] }
+            let library = CallLibrary(store: nil, findAssistant: { assistant })
+            let lines = ["We launch in May.", "And the price stays."].enumerated().map { SavedCall.Line(id: UUID(), isMe: false, time: Date(timeIntervalSince1970: 1000 + Double($0.offset)), text: $0.element, name: "Rina") }
+            let call = SavedCall(id: UUID(), title: "Zoom call", appName: "Zoom", began: Date(timeIntervalSince1970: 1000), duration: 60, isHebrew: false, userName: "Dana", participants: [], background: "",
+                                 transcript: lines, notes: .init(summary: "", decisions: [], followUps: []))
+            library.save(call)
+            let live = CallNotes(assistant: assistant, configuration: .init(language: .english))
+            for line in lines.dropLast(lacks ? 1 : 0) { live.add(.init(id: line.id, speaker: .them, time: line.time, text: line.text, name: "Speaker 2")) }
+            #expect(await library.writeNotes(for: call.id, using: live) != nil)
+            let prompt = try #require(prompts.withLock { $0.count == 1 ? $0[0] : nil })
+            for line in lines { #expect(prompt.components(separatedBy: line.text).count == 2) }
+            #expect(prompt.contains(lacks ? "Rina" : "Speaker 2"))
+        }
+    }
+
     @Test func aSpeakerNamedMeanwhileIsInThemByTheNewName() async throws {
         let isAsked = Mutex(false), goOn = Mutex(false)
         let assistant = ScriptedAssistant { _ in

@@ -93,6 +93,30 @@ struct FlowTrapTests {
         return traps
     }
 
+    /// What it saves can't be read, and then it fails for good.
+    private final class Forgetful: BloodFlow {
+        var fails = false
+        override func step(_ told: [UInt8]) throws -> [UInt8] { if fails { throw CoreError.noHandle } else { try super.step(told) } }
+        override func saved() throws -> [UInt8] { [1, 2, 3] }
+    }
+
+    @Test func notesOfNothingAreNeverTheFinalOnes() async throws {
+        var core: Forgetful?
+        let call = CallNotes(assistant: HeldAssistant(), configuration: .init(language: .english)) { settings, saved in
+            if let saved { return try BloodFlow(.notes, saved: saved) }
+            let made = try Forgetful(.notes, settings: settings)
+            core = made
+            return made
+        }
+        let said = line(.them, "We launch in May.", at: 1)
+        call.add(said)
+        #expect(call.covers([said.id]) && !call.covers([said.id, UUID()]))
+        try #require(core).fails = true
+        call.end()
+        #expect(call.isInSwift && !call.covers([said.id]))
+        await #expect(throws: ClaudeError.wrongFormat) { try await call.finish() }
+    }
+
     @Test func theTrapIsReal() throws {
         let traps = Traps { _ in true }
         let core = try traps.make(Packer.bytes(of: NotesFlow.Settings.standard), nil)

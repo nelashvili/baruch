@@ -17,6 +17,8 @@ final class KeptNotesFlow {
     private(set) var saved: [UInt8]?
     private(set) var wakeAt: Int?
     private(set) var hints = NotesFlow.Hints.none
+    /// Not even Swift could go on from what was saved, so this no longer knows what was said before.
+    private(set) var hasLostLines = false
     /// For tests: Swift had to go on.
     var isInSwift: Bool { swift != nil }
 
@@ -39,7 +41,9 @@ final class KeptNotesFlow {
     }
 
     private func inSwift(_ event: NotesFlow.Event, _ now: NotesFlow.Moment) -> NotesFlow.Came {
-        var flow = swift.take() ?? saved.flatMap { try? Unpacker.read($0) { try NotesFlow(from: &$0) } } ?? NotesFlow(settings)
+        let known = swift.take() ?? saved.flatMap { try? Unpacker.read($0) { try NotesFlow(from: &$0) } }
+        if known == nil, saved != nil { hasLostLines = true }
+        var flow = known ?? NotesFlow(settings)
         let actions = flow.step(event, at: now)
         (swift, blood, saved) = (flow, nil, nil)
         return .init(actions: actions, wakeAt: flow.wakeAt, hints: flow.hints)

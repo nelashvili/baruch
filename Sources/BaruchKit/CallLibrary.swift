@@ -149,7 +149,8 @@ final class CallLibrary {
         guard let call = call(id) else { return nil }
         do {
             let notes: CallNotes
-            if let live { notes = live } else {
+            if let live, live.covers(call.transcript.map(\.id)) { notes = live } else {
+                live?.cancel()  // It lacks a line, and the saved call has all of them.
                 var configuration = call.notesConfiguration
                 configuration.answersAutomatically = false  // The questions in it were asked long ago.
                 notes = CallNotes(assistant: try await findAssistant(), configuration: configuration)
