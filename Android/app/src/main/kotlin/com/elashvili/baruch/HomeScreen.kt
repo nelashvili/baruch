@@ -195,5 +195,6 @@ private fun dayName(day: LocalDate): String {
     }
 }
 fun time(at: java.time.Instant): String = at.atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT))
-fun date(at: java.time.Instant): String = at.atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT))
+/** On a phone in Hebrew it runs from the right. Marked, so that what stands beside it keeps its order. */
+fun date(at: java.time.Instant): String = "\u2068${at.atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT))}\u2069"
 fun length(seconds: Double): String { val minutes = maxOf(1, Math.round(seconds / 60)); return if (minutes < 60) "$minutes min" else "${minutes / 60} h ${minutes % 60} min" }
