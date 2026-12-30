@@ -140,7 +140,7 @@ struct NotesUpdate: Decodable, Sendable {
 public struct Answer: Identifiable, Equatable, Sendable {
     public enum State: Equatable, Sendable { case writing, done, failed(ClaudeError) }
 
-    public let id = UUID()
+    public internal(set) var id = UUID()
     /// What the other side asked, or nil when the user asked for help without a detected question.
     public internal(set) var question: String?
     public internal(set) var text = ""

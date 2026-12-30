@@ -42,6 +42,11 @@ pub fn pauses_end(input: [u8], mut out: [u8]) -> i64 {
     baruch_core.bridge.call(input, mut out) { (e: baruch_core.pauses.End) -> baruch_core.pauses.Pauses => baruch_core.pauses.end(e) }
 }
 
+@export("baruch_pauses_ending")
+pub fn pauses_ending(input: [u8], mut out: [u8]) -> i64 {
+    baruch_core.bridge.call(input, mut out) { (e: baruch_core.pauses.Ending) -> baruch_core.pauses.Said => e.says() }
+}
+
 @derive(bind.Pack)
 priv struct Asked {
     pauses: baruch_core.pauses.Pauses

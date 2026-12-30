@@ -1,3 +1,4 @@
+import BaruchBlood
 #if os(Android)
 import Android
 #endif
@@ -80,6 +81,19 @@ extension ClaudeCLI {
         copilotStandby.fill(choice.arguments + [login.key], for: request.instructions) { try? startCopilot(choice.arguments, login: login) }
     }
 
+    func copilotRecipe(for request: AssistantRequest, with cli: ClaudeCLI) -> (BloodReady.Recipe, ReadyPrograms<CopilotRun>.Start)? {
+        guard let login = copilotLogin() else { return nil }
+        let choice = copilotChoice(for: request)
+        return (.init(model: choice.model, isLockLifted: false, command: (choice.arguments + [login.key]).joined(separator: "\0")), { try cli.startCopilot(choice.arguments, login: login) })
+    }
+
+    private func waitingCopilot(for request: AssistantRequest, _ choice: (model: String, arguments: [String]), login: CopilotLogin) -> CopilotRun? {
+        guard request.jpeg == nil else { return nil }  // The slide is on its command line.
+        guard let readyCopilot, readyCopilot.isWorking else { return copilotStandby.take(choice.arguments + [login.key], for: request.instructions) }
+        guard let job = readyJob(of: request), let (recipe, _) = copilotRecipe(for: request, with: self) else { return nil }
+        return readyCopilot.take(job, recipe)
+    }
+
     /// `auto` takes no effort. Beside the default, which is small, the final notes use it: there Copilot's own choice is worth its price.
     private func copilotChoice(for request: AssistantRequest) -> (model: String, arguments: [String]) {
         guard let model = model(for: request), model != "auto", request.effort != .high || model != provider.defaultModel.id else { return ("auto", ["--model", "auto"]) }
@@ -110,7 +124,7 @@ extension ClaudeCLI {
 
     private func runCopilot(_ request: AssistantRequest, _ choice: (model: String, arguments: [String]), login: CopilotLogin,
                             onPart: (AssistantPart) -> Void) async throws {
-        let run = try (request.jpeg == nil ? copilotStandby.take(choice.arguments + [login.key], for: request.instructions) : nil)
+        let run = try waitingCopilot(for: request, choice, login: login)
             ?? startCopilot(choice.arguments, login: login, jpeg: request.jpeg)
         defer { run.end() }
         let started = ContinuousClock.now

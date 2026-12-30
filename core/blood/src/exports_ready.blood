@@ -4,15 +4,15 @@ namespace baruch_core.c
 // used, and a trap returns 0. Times are in milliseconds, from a clock that doesn't go back. Every event returns how many actions there are
 // to do; get them with `baruch_ready_next` before the next event.
 //
-// Not connected yet. Where it goes, in Swift:
-//   new, end         CallNotes.init and cancel; the provider decides `most`: 4 for Claude Code, 1 for Copilot, else 0
-//   keep             CallNotes.getReady and LineTranslation.prepareToTranslate, in place of Assistant.prepare
-//   forget           CallNotes.stopFollowing (hints), quietDown and answersAutomatically (answers)
-//   need             CallLookups.start, when the lookup flow says `get_choice_ready`
-//   take             ClaudeCLI.launch, in place of standby.take, and CopilotStandby.take
-//   started, failed  ClaudeCLI.start, and the end of a ChildProcess that wasn't taken
-//   paused           PausingAssistant.onChange, and once `AssistantPause.until` has passed
-//   model_missing    ClaudeCLI.goesOn(without:), in place of stopWaiting
+// In Swift, ReadyPrograms.swift does what comes out, and these say what goes in:
+//   new, end         ClaudeCLI.init and stopWaiting, at the end of a call and on quitting; the provider decides `most`: 4 for Claude Code, 1 for Copilot, else 0
+//   keep             CallNotes.getReady and LineTranslation.prepareToTranslate, through Assistant.prepare
+//   forget           Assistant.letGo: hints that are over, answers no longer by themselves, and translations into another language
+//   need             CallLookups.start, through Assistant.prepareOnce
+//   take             ClaudeCLI.launch and waitingCopilot
+//   started, failed  ReadyPrograms.start, and the end of a program that wasn't taken
+//   paused           PausingAssistant.leaveAlone, at each change and once `AssistantPause.until` has passed
+//   model_missing    ClaudeCLI.goesOn(without:)
 // The recipe's command is what ClaudeCLI.arguments(for:) gives, joined with zero bytes, and its lock is lifted if `isUnlocked` is on and
 // `locked` would leave the lock out.
 

@@ -127,8 +127,12 @@ public final class CallLookups {
             if !isLooking { cancelRun() }
             (waiting, cued, unread) = (nil, nil, [])
             callOffMatter()
+            assistant.letGo(of: .lookupChoice)
         }
     }
+
+    /// Whether a program may be started before it is needed.
+    @ObservationIgnored var keepsReady = false
 
     /// How long one may take in all, with the decision.
     @ObservationIgnored var limit = Duration.seconds(25)
@@ -242,7 +246,10 @@ public final class CallLookups {
 
     private func start(isRequested: Bool) {
         let id = UUID(), lookup = Lookup(isRequested: isRequested)
-        if isRequested { shown.append(lookup) }
+        if isRequested { shown.append(lookup) } else if keepsReady {
+            // The choice is asked for only in a moment, which is long enough to start a program for it.
+            assistant.prepareOnce(.init(instructions: Prompts.lookupInstructions(kinds, microphoneOnly: conversation()?.microphoneOnly ?? false), prompt: "", isSmall: true, job: .lookupChoice))
+        }
         let task = Task {
             if !isRequested { try? await Task.sleep(for: settling) }
             guard !Task.isCancelled else { return }

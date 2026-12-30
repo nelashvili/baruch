@@ -118,9 +118,9 @@ struct LockTests {
         #expect(json["a"] == reply.text)
     }
 
-    @Test @MainActor func theOneThatWaitsAndTheOneThatListsTheToolsAreLocked() async throws {
-        let waiting = try FakeClaude("exit 1")
-        waiting.cli.prepare(.init(instructions: "x", prompt: "x"))
+    @Test(arguments: [true, false]) @MainActor func theOneThatWaitsAndTheOneThatListsTheToolsAreLocked(keepsReady: Bool) async throws {
+        let waiting = try FakeClaude("exit 1", keepsReady: keepsReady)
+        waiting.cli.prepare(.init(instructions: "x", prompt: "x", job: .answer))
         // Written after the arguments, which are all there by then.
         #expect(await eventually { !waiting.saved("directory").isEmpty })
         waiting.cli.stopWaiting()

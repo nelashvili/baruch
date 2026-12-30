@@ -1,0 +1,64 @@
+namespace baruch_core.notes_flow
+
+priv fn at(ms: i64) -> Moment { Moment { ms, date: 1000000.0 + ms.to_f64() / 1000.0 } }
+priv fn started() -> Flow {
+    let f = Flow.new(Settings { interval: 60000, hint_interval: 7000, answers_within: .Some(20.0), is_automatic: true, keeps_ready: false })
+    let _ = f.step(.Start, at(0))
+    f
+}
+priv fn says(line: i64, voice: Voice, ms: i64, asks: bool) -> Event {
+    .Heard(Heard { line, voice, time: at(ms).date, characters: 40, pieces: 8, words: 8, asks, is_whole: true })
+}
+/// The request for an answer among them.
+priv fn asked(actions: Vec<Action>) -> i64 {
+    for action in actions { if action is .AskAnswer { request, .. } { return request } }
+    0
+}
+
+test "an answer shows once it is more than a skip" {
+    let f = started()
+    let request = asked(f.step(says(0, .Them, 0, true), at(0)))
+    assert f.step(.Wrote { request, text: "[sk" }, at(100)).is_empty()
+    assert f.step(.Wrote { request, text: "ip]" }, at(200)).is_empty()
+    assert f.step(.Replied { request, text: "[skip]" }, at(300)) == [Action.Skipped { answer: 1, request }]
+    let next = asked(f.step(says(1, .Them, 20000, true), at(20000)))
+    assert f.step(.Wrote { request: next, text: "In May" }, at(21000)) == [
+        Action.Show(Shown { answer: 3, request: next, state: .Writing, asked_at: 1000020.0, first_word_after: .Some(1.0), finished_after: .None }),
+        Action.Current { answer: .Some(3) },
+    ]
+}
+
+test "the first words may be a skip" {
+    for text in ["", "[", "[skip", "[skip]", "So: [skip]", "Yes", "- Yes"] { assert !may_show(text) }
+    for text in ["Yes, in", "[skipping] that", "כן, במאי"] { assert may_show(text) }
+}
+
+test "an update that fails leaves its lines for the next" {
+    let f = started()
+    let _ = f.step(says(0, .Them, 0, false), at(0))
+    let _ = f.step(.Update { by_itself: false }, at(10))
+    assert f.step(.Failed { request: 1, problem: .Lasting }, at(20)) == [Action.NotesFailed { request: 1 }, Action.UpdateEnded]
+    assert f.step(.Update { by_itself: false }, at(30)) == [
+        Action.AskNotes { request: 2, by_hand: true, context: Span { from: 0, count: 0 }, new: [Span { from: 0, count: 1 }], slide: .None, seconds: 60 },
+    ]
+    assert f.step(.NotesCame { request: 1, memory: .None }, at(40)).is_empty()
+    assert f.step(.NotesCame { request: 2, memory: .None }, at(40)) == [Action.TakeNotes { request: 2, renamed: [] }, Action.UpdateEnded]
+    assert f.step(.Update { by_itself: false }, at(50)).is_empty()
+}
+
+test "the final notes end once, also from what was saved" {
+    let f = started()
+    let _ = f.step(says(0, .Them, 0, false), at(0))
+    assert f.step(.Finish { retry_after: 5000 }, at(10)) == [Action.Over, Action.AskFinal { request: 1, seconds: 240 }]
+    let .Some(again) = Flow.load(f.save()) else { return assert false }
+    assert again.step(.Finish { retry_after: 5000 }, at(20)).is_empty()
+    assert again.step(.FinalCame { request: 1 }, at(30)) == [Action.FinalDone { request: 1 }]
+    assert again.step(.FinalCame { request: 1 }, at(40)).is_empty()
+}
+
+test "what isn't a saved call is refused" {
+    assert Flow.load([]) is .None
+    let saved = started().save()
+    assert Flow.load(saved[..saved.len() - 1]) is .None
+    assert Flow.load(saved) is .Some(_)
+}

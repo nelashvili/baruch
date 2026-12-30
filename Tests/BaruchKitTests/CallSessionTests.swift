@@ -18,6 +18,7 @@ final class CallSessionTests {
     private static let script = """
         #!/bin/sh
         if [ "$1" = auth ]; then echo '{"loggedIn":true,"email":"dana@example.com"}'; exit; fi
+        case "$*" in *"Help the user reply"*) echo $$ >> "$(dirname "$0")/started";; esac
         cat > /dev/null
         cat <<'END'
         {"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"About 340 people."}}}
@@ -84,6 +85,19 @@ final class CallSessionTests {
         #expect(notes.earlierCalls.map(\.summary) == ["Old notes"])
         library.delete([old.id])
         #expect(notes.earlierCalls.isEmpty)
+        await session.stop()
+    }
+
+    @Test func quittingEndsTheProgramsThatWait() async throws {
+        let (session, library) = try make()
+        let model = AppModel(session: session, library: library)
+        func started() -> [pid_t] { ((try? String(contentsOf: folder.appending(path: "started"), encoding: .utf8)) ?? "").split(separator: "\n").compactMap { pid_t($0) } }
+        session.beginCall()
+        #expect(await eventually { !started().isEmpty })  // For the first answer. Nobody has said anything.
+        let waiting = try #require(started().first)
+        #expect(kill(waiting, 0) == 0)
+        model.willQuit()
+        #expect(await eventually { kill(waiting, 0) != 0 })
         await session.stop()
     }
 

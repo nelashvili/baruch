@@ -193,6 +193,7 @@ struct CallNotesTests {
     @Test func restartsWhenTheQuestionGoesOn() async throws {
         let fake = try FakeClaude("if [ $n = 1 ]; then exec sleep 30; fi\n\(FakeClaude.result("Two weeks."))")
         let call = call(fake)
+        call.stopTheClock()
         call.add(line(.them, "How long would it take", at: 1))
         #expect(await eventually { !fake.saved("input").isEmpty })
         call.add(line(.them, "to move all our data over", at: 2))
@@ -201,16 +202,25 @@ struct CallNotesTests {
     }
 
     @Test func secondPartOfAQuestionReplacesTheAnswerInPlace() async throws {
-        let fake = try FakeClaude("if [ $n = 1 ]; then\n\(FakeClaude.result("Six years."))\nelse\nsleep 0.3\n\(FakeClaude.result("Six years, now in insurance."))\nfi")
-        let call = call(fake)
+        let ai = HeldAssistant()
+        let call = CallNotes(assistant: ai, configuration: .init(language: .english, keepsClaudeReady: true))
+        call.stopTheClock()
         call.add(line(.them, "Tell me about yourself.", at: 1))
+        try await ai.next(.answer).reply("Six years.")
         #expect(await eventually { call.answers.first?.state == .done })
         let id = call.answers.first?.id
         call.add(line(.them, "What do you do now?", at: 4))
-        #expect(call.answers.map(\.text) == ["Six years."]) // stays readable meanwhile
+        let second = try await ai.next(.answer, 2)
+        let prepared = ai.prepared.withLock { $0.count }
+        second.write("Six years, now")
+        #expect(await eventually { ai.prepared.withLock { $0.count } > prepared })  // The words have arrived.
+        #expect(call.answers.map(\.text) == ["Six years."])  // It stays readable meanwhile.
+        #expect(call.answers.first?.question == "Tell me about yourself.")
+        second.reply("Six years, now in insurance.")
         #expect(await eventually { call.answers.first?.text == "Six years, now in insurance." })
         #expect(call.answers.map(\.id) == [id])
         #expect(call.answers.first?.question == "Tell me about yourself. What do you do now?")
+        call.cancel()
     }
 
     @Test func laterQuestionGetsItsOwnAnswer() async throws {
@@ -259,47 +269,102 @@ struct CallNotesTests {
     }
 
     @Test func hintsFollowTheTalk() async throws {
-        let fake = try FakeClaude("""
-            if grep -q 'Update the hints' "$folder/run$n/input"; then
-            if grep -q 'notice period is one month' "$folder/run$n/input"; then
-            \(FakeClaude.result("[done]"))
-            else
-            \(FakeClaude.result("+ Ask: how many users?\\n- Cache hot links"))
-            fi
-            elif grep -q 'two clicks' "$folder/run$n/input"; then
-            \(FakeClaude.result("Both count."))
-            else
-            \(FakeClaude.result("- Ask: how many users?\\n- Store links in Postgres"))
-            fi
-            """)
-        let call = call(fake)
+        let ai = HeldAssistant()
+        var configuration = CallNotes.Configuration(language: .english)
+        configuration.hintInterval = .milliseconds(1)
+        let call = CallNotes(assistant: ai, configuration: configuration)
         call.add(line(.them, "I'd like you to design a URL shortener.", at: 1))
+        try await ai.next(.answer).reply("- Ask: how many users?\n- Store links in Postgres")
         #expect(await eventually { call.answers.first?.state == .done })
         #expect(call.answers.first?.hints == [Hint(text: "Ask: how many users?", isCovered: false), Hint(text: "Store links in Postgres", isCovered: false)])
         let design = call.currentAnswerID
 
         call.add(line(.me, "Hmm, okay.", at: 5))
-        try await Task.sleep(for: .milliseconds(300))
-        #expect(fake.runs == 1) // too little to go on
+        #expect(call.isFollowingHints && !call.isUpdatingHints)  // Too little to go on.
         call.add(line(.me, "How many people would be using this?", at: 8))
-        #expect(await eventually { call.answers.first?.hints.first?.isCovered == true })
+        #expect(call.isUpdatingHints)
+        let first = try await ai.next(.hints)
+        #expect(first.request.prompt.contains("How many people would be using this?") && first.request.prompt.contains("- Store links in Postgres"))
+        first.reply("+ Ask: how many users?\n- Cache hot links")
+        #expect(await eventually { call.answers.first?.hints.first?.isCovered == true && !call.isUpdatingHints })
         #expect(call.answers.first?.hints.last?.text == "Cache hot links")
 
         // A side question takes over, and the hints come back once the user has dealt with it.
         call.add(line(.them, "How do you count two clicks?", at: 40))
+        try await ai.next(.answer, 2).reply("Both count.")
         #expect(await eventually { call.answers.last?.text == "Both count." })
-        #expect(call.currentAnswerID == call.answers.last?.id)
+        #expect(call.currentAnswerID == call.answers.last?.id && call.currentAnswerID != design)
+        try await ai.next(.hints, 2).reply("+ Ask: how many users?\n- Cache hot links")
+        #expect(await eventually { !call.isUpdatingHints })
+        #expect(call.currentAnswerID != design)  // The user hasn't replied to it yet.
         call.add(line(.me, "We would count both of them, every time.", at: 50))
-        try await Task.sleep(for: .milliseconds(200))
-        call.add(line(.me, "Next I want to talk about the cache.", at: 60))
-        #expect(await eventually { call.currentAnswerID == design })
+        try await ai.next(.hints, 3).reply("+ Ask: how many users?\n- Cache hot links")
+        #expect(await eventually { call.currentAnswerID == design && !call.isUpdatingHints })
 
         call.add(line(.me, "My notice period is one month, by the way.", at: 90))
-        try await Task.sleep(for: .milliseconds(500))
-        let runs = fake.runs
+        let last = try await ai.next(.hints, 4)
+        #expect(last.request.prompt.contains("notice period is one month"))
+        last.reply("[done]")
+        #expect(await eventually { !call.isFollowingHints })
         call.add(line(.me, "And I could start at the end of spring.", at: 95))
-        try await Task.sleep(for: .milliseconds(300))
-        #expect(fake.runs == runs) // the topic is over
+        #expect(!call.isUpdatingHints && ai.asked(.hints).count == 4)  // The topic is over.
+        #expect(call.answers.first?.hints.last?.text == "Cache hot links")
+        call.cancel()
+    }
+
+    @Test func threeFailuresInARowEndTheHints() async throws {
+        let ai = HeldAssistant()
+        var configuration = CallNotes.Configuration(language: .english)
+        configuration.hintInterval = .milliseconds(1)
+        let call = CallNotes(assistant: ai, configuration: configuration)
+        call.answerNow("How would you design it?")
+        try await ai.next(.answer).reply("- Ask: how many users?")
+        #expect(await eventually { call.isFollowingHints })
+        func talkOn(_ number: Int) async throws -> HeldAssistant.Asked {
+            call.add(line(.me, "And then there is one more thing.", at: Double(number)))
+            return try await ai.next(.hints, number)
+        }
+        // One that works in between starts the count again. A reply in the wrong format is no failure: the AI is there.
+        for number in 1...2 {
+            try await talkOn(number).fail(ClaudeError.wrongFormat)
+            #expect(await eventually { !call.isUpdatingHints })
+        }
+        try await talkOn(3).reply("- Ask: how many links?")
+        #expect(await eventually { !call.isUpdatingHints })
+        for number in 4...6 {
+            #expect(call.isFollowingHints)
+            try await talkOn(number).fail(ClaudeError.wrongFormat)
+            #expect(await eventually { !call.isUpdatingHints })
+        }
+        #expect(!call.isFollowingHints && call.pause == nil)
+        call.add(line(.me, "Nobody listens to this any more, though.", at: 9))
+        #expect(!call.isUpdatingHints && ai.asked(.hints).count == 6)
+        #expect(call.answers.map(\.text) == ["- Ask: how many links?"])  // What is on screen still helps.
+        call.cancel()
+    }
+
+    /// Either there already, but not read yet, when the call ends, or later.
+    @Test(arguments: [true, false]) func aReplyThatComesAfterTheCallChangesNothing(isThere: Bool) async throws {
+        let ai = HeldAssistant()
+        let call = CallNotes(assistant: ai, configuration: .init(language: .english))
+        call.add(line(.them, "It rained yesterday.", at: 1))
+        let update = Task { await call.updateNotes() }
+        let notes = try await ai.next(.notes)
+        call.answerNow("What next?")
+        let answer = try await ai.next(.answer)
+        if !isThere {
+            call.cancel()
+            #expect(await eventually { notes.wasCancelled && answer.wasCancelled })
+        }
+        notes.reply(json: #"{"summary":"LATE","decisions":["LATE"],"followUps":[],"memory":["LATE"]}"#)
+        answer.reply("LATE")
+        call.cancel()
+        await update.value
+        #expect(call.notes == LiveNotes() && call.notesError == nil && call.answers.isEmpty && !call.isUpdatingNotes)
+        #expect(call.usage.calls == 0)
+        await call.updateNotes()
+        call.answerNow("And now?")
+        #expect(ai.asked().count == 2 && call.answers.isEmpty)
     }
 
     @Test func steadyTalkDoesNotDelayAnAnswerForever() async throws {
@@ -316,7 +381,7 @@ struct CallNotesTests {
     }
 
     @Test func answersOnDemandWhileNotesAreRunning() async throws {
-        let fake = try FakeClaude("if grep -q 'Update the notes' \"$folder/run$n/input\"; then sleep 2; fi\n\(FakeClaude.result("Say this."))")
+        let fake = try FakeClaude("if grep -q 'Update the notes' \"$folder/run$n/input\"; then exec sleep 600; fi\n\(FakeClaude.result("Say this."))")
         let call = call(fake)
         call.add(line(.them, "It rained yesterday."))
         let notes = Task { await call.updateNotes() }

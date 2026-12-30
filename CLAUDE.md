@@ -11,8 +11,11 @@ A local build has the same ID as the app in `/Applications`, so both use the sam
 
 To go back to Swift for what is ported, set `usesBlood` to false in `core/swift/Sources/BaruchBlood/BaruchBlood.swift`. The old Swift stays for one release.
 
+What happens when in a call's notes, answers and hints is decided in `core/blood/src/notes_flow.blood`, and by `Sources/BaruchNotes/NotesFlow.swift` without the core or after it failed. Change both together: `NotesFlowTests` compares their every step and saved state. `CallNotes.swift` has the texts and does what they say.
+
 What is new with the core has switches of its own:
 
 - **The user's lines without the 3 second wait:** `EchoCheck.isOn` in `Sources/BaruchKit/EchoCheck.swift`.
 - **Recognition from the first 0.3 s of silence:** `EarlyStart.Switches` in `Sources/BaruchCore/EarlyStart.swift`, for Apple's engines and Whisper apart.
 - **The live Hebrew draft:** `HebrewDrafts.isOn` in `Sources/BaruchCore/HebrewDrafts.swift`. A draft is only for the screen: `DraftTests` checks that it gets nowhere else.
+- **Programs started ahead of requests in a call:** `ReadySwitch.isOn` in `Sources/BaruchNotes/ReadyPrograms.swift`. Claude Code keeps up to 4, Copilot 1. One that waits must never be sent anything: `ReadyProgramsTests` checks that.

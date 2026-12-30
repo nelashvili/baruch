@@ -116,3 +116,13 @@ extension RequestPauses.Outage {
         pause.until = RequestPauses.until(after: error, wait: wait, now: now)
     }
 }
+
+extension RequestPauses {
+    /// What this error says about the AI. Nil for nothing.
+    static func works(after error: ClaudeError, within seconds: Double) -> Bool? {
+        if error == .wrongFormat { return true }  // It answered.
+        // A line to translate gets five seconds, which says little about the others.
+        if error == .timedOut, seconds < 10 { return nil }
+        return false
+    }
+}

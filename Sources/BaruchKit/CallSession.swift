@@ -458,6 +458,7 @@ public final class CallSession {
         heldBack.forEach(release)  // The final notes need the last words.
         await translator.finish(within: translationPatience)
         callTranslator.use(nil)
+        stopWaitingPrograms()  // What still comes, the names and the final notes, starts its own.
         saving?.cancel()
         saving = nil
         save()
@@ -650,6 +651,9 @@ public final class CallSession {
             }
         }
     }
+
+    /// The call is over, or Baruch quits: there are no next requests for what is kept ready.
+    func stopWaitingPrograms() { notes?.assistant.stopWaiting() }
 
     /// The user put the lock back: what was started without it ends now, and later lookups have it.
     func stopAccountLookups() {

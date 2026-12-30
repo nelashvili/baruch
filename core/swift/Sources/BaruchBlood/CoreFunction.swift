@@ -146,6 +146,8 @@ extension CoreFunction {
     public static let failureReason = CoreFunction("limits", baruch_failure_reason)
     public static let beginRequest = CoreFunction("pauses", baruch_pauses_begin)
     public static let endRequest = CoreFunction("pauses", baruch_pauses_end)
+    public static let requestEnding = CoreFunction("pauses", baruch_pauses_ending)
+    public static let briefingNext = CoreFunction("briefing", baruch_briefing_next)
     public static let isPaused = CoreFunction("pauses", baruch_pauses_is_paused)
     public static let shownPause = CoreFunction("pauses", baruch_pauses_shown)
     public static let modelFamily = CoreFunction("models", baruch_model_family)

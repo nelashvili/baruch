@@ -592,6 +592,7 @@ public final class AppModel {
     /// Saves the call. Baruch may end right after, so the call counts as ended now. Can be called more than once.
     public func willQuit() {
         session.save()
+        session.stopWaitingPrograms()
         if isLive { tellCallEnded(.baruchQuit) }
     }
 

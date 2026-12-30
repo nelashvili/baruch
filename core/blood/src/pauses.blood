@@ -178,6 +178,32 @@ pub fn begin(b: Begin) -> Begun {
 @derive(bind.Pack)
 pub enum Outcome { Worked, Failed(Failure), Unknown }
 
+/// How a request ended, as `PausingAssistant` sees it.
+@derive(Copy, Eq, bind.Pack)
+pub enum Ending {
+    Replied
+    /// Without a reply, or because nobody waited for it any more.
+    LeftOff
+    WrongFormat
+    /// `within` is how many seconds it had.
+    TimedOut { within: f64 }
+    Failed
+}
+
+@derive(Copy, Eq, Show, bind.Pack)
+pub enum Said { Works, Fails, Nothing }
+
+/// What that says about the AI.
+pub fn Ending.says(e: Ending) -> Said {
+    match e {
+        .Replied | .WrongFormat => .Works,  // It answered.
+        // A line to translate gets five seconds, which says little about the others.
+        .TimedOut { within } => if within < 10.0 { .Nothing } else { .Fails },
+        .LeftOff => .Nothing,
+        .Failed => .Fails,
+    }
+}
+
 @derive(bind.Pack)
 pub struct End {
     pub pauses: Pauses

@@ -1,7 +1,31 @@
+/// What goes to the core and comes from it as a whole.
+public protocol Packable {
+    func pack(to packer: inout Packer)
+    init(from unpacker: inout Unpacker) throws
+}
+
 /// Writes values as the core reads them (`bind.Pack`): the fields of a struct one after the other, whole numbers in as few bytes as they
 /// need, and before a text or a list how long it is.
 public struct Packer {
     public private(set) var bytes: [UInt8] = []
+
+    public init() {}
+
+    public static func bytes(of value: some Packable) -> [UInt8] {
+        var packer = Self()
+        value.pack(to: &packer)
+        return packer.bytes
+    }
+
+    /// Four letters for what it is and a version, before a state that is saved (snapshot.blood).
+    public mutating func put(header magic: String, version: UInt8) { bytes += Array(magic.utf8) + [version] }
+
+    public mutating func put(_ value: some Packable) { value.pack(to: &self) }
+    public mutating func put(_ value: (some Packable)?) { put(value) { $0.put($1) } }
+    public mutating func put(_ values: [some Packable]) { put(values) { $0.put($1) } }
+    public mutating func put(_ numbers: [Int]) { put(numbers) { $0.put($1) } }
+    public mutating func put(_ number: Double?) { put(number) { $0.put($1) } }
+    public mutating func put(_ value: Bool?) { put(value) { $0.put($1) } }
 
     /// A length, or which case of an enum it is.
     public mutating func put(count: Int) { put(raw: UInt64(count)) }
@@ -50,6 +74,28 @@ public struct Unpacker {
     init(_ bytes: UnsafeBufferPointer<UInt8>) { self.bytes = bytes }
 
     var isDone: Bool { at == bytes.count }
+
+    /// `read` has to take all of them.
+    public static func read<Value>(_ bytes: [UInt8], _ read: (inout Unpacker) throws -> Value) throws -> Value {
+        try bytes.withUnsafeBufferPointer {
+            var unpacker = Self($0)
+            let value = try read(&unpacker)
+            guard unpacker.isDone else { throw CoreError.unreadable }
+            return value
+        }
+    }
+
+    public mutating func expect(header magic: String, version: UInt8) throws {
+        guard Array(try take(5)) == Array(magic.utf8) + [version] else { throw CoreError.unreadable }
+    }
+
+    public mutating func value<Value: Packable>() throws -> Value { try Value(from: &self) }
+    public mutating func value<Value: Packable>() throws -> Value? { try optional { try $0.value() } }
+    public mutating func values<Value: Packable>() throws -> [Value] { try list { try $0.value() } }
+    public mutating func numbers() throws -> [Int] { try list { try $0.number() } }
+    public mutating func optionalNumber() throws -> Int? { try optional { try $0.number() } }
+    public mutating func optionalDouble() throws -> Double? { try optional { try $0.double() } }
+    public mutating func optionalBool() throws -> Bool? { try optional { try $0.bool() } }
 
     private mutating func take(_ count: Int) throws -> UnsafeBufferPointer<UInt8> {
         guard count >= 0, count <= bytes.count - at else { throw CoreError.unreadable }

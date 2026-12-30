@@ -1,0 +1,788 @@
+namespace baruch_core.notes_flow
+
+// What `CallNotes` decides during a call: when to ask for notes, answers and hints, what a reply changes, and what is on screen. The port of
+// NotesFlow.swift, where each event and action is described: the types here have the same cases and fields in the same order, and so has what
+// is saved. Whatever changes here has to change there too.
+//
+// No line, question or name of the call is here, only their numbers. The one text that is kept is the start of an answer that isn't on screen yet, to
+// see whether it is only `[skip]`.
+
+@derive(Copy, Eq, Show, bind.Pack)
+pub struct Moment {
+    pub ms: i64
+    pub date: f64
+    pub notes_paused: bool = false
+    pub answers_paused: bool = false
+    pub hints_paused: bool = false
+}
+
+@derive(Copy, Eq, Show, bind.Pack)
+pub struct Settings {
+    pub interval: i64
+    pub hint_interval: i64
+    pub answers_within: Option<f64>
+    pub is_automatic: bool
+    pub keeps_ready: bool
+}
+
+@derive(Copy, Eq, Show, bind.Pack)
+pub enum Voice { User, Room, Them, Unsure }
+
+@derive(Copy, Eq, Show, bind.Pack)
+pub struct Heard {
+    pub line: i64
+    pub voice: Voice
+    pub time: f64
+    pub characters: i64
+    pub pieces: i64
+    pub words: i64
+    pub asks: bool
+    pub is_whole: bool
+}
+
+@derive(Copy, Eq, Show, bind.Pack)
+pub enum Problem { Paused, MayPass, Lasting }
+
+@derive(Eq, Show, bind.Pack)
+pub enum Event {
+    Start
+    Stop
+    Finish { retry_after: i64 }
+    LeaveFinal
+    Heard(Heard)
+    Ask { question: Option<i64> }
+    Update { by_itself: bool }
+    Quiet(bool)
+    Automatic(bool)
+    Interval(i64)
+    OtherLanguage
+    Slide(Option<i64>)
+    Renamed(i64)
+    Wrote { request: i64, text: str }
+    Replied { request: i64, text: str }
+    NotesCame { request: i64, memory: Option<bool> }
+    FinalCame { request: i64 }
+    Failed { request: i64, problem: Problem }
+    Tick
+}
+
+@derive(Copy, Eq, Show, bind.Pack)
+pub struct Span {
+    pub from: i64
+    pub count: i64
+}
+
+@derive(Eq, Show, bind.Pack)
+pub enum Question { Nothing, Given(i64), Heard(Vec<i64>) }
+
+@derive(Copy, Eq, Show, bind.Pack)
+pub enum State { Writing, Done, Failed }
+
+@derive(Copy, Eq, Show, bind.Pack)
+pub struct Shown {
+    pub answer: i64
+    pub request: i64
+    pub state: State
+    pub asked_at: f64
+    pub first_word_after: Option<f64>
+    pub finished_after: Option<f64>
+}
+
+@derive(Eq, Show, bind.Pack)
+pub enum Action {
+    AskNotes { request: i64, by_hand: bool, context: Span, new: Vec<Span>, slide: Option<i64>, seconds: i64 }
+    AskAnswer { request: i64, answer: i64, detected: bool, question: Question, recent: Span }
+    AskHints { request: i64, answer: i64, recent: Span }
+    AskFinal { request: i64, seconds: i64 }
+    Cancel { request: i64 }
+    GetReady { answers: bool, hints: bool }
+    Add { answer: i64, question: Option<i64> }
+    Show(Shown)
+    Remove { answer: i64 }
+    StepBack { answer: i64 }
+    SetHints { answer: i64, request: i64 }
+    Current { answer: Option<i64> }
+    Skipped { answer: i64, request: i64 }
+    TakeNotes { request: i64, renamed: Vec<i64> }
+    NotesFailed { request: i64 }
+    UpdateEnded
+    FinalDone { request: i64 }
+    FinalFailed { request: i64 }
+    NothingSaid
+    Over
+}
+
+@derive(Copy, Eq, Show, bind.Pack)
+pub enum Hints { Nothing, Followed, Updating }
+
+@derive(Copy, bind.Pack)
+priv struct Line {
+    line: i64
+    time: f64
+    characters: i64
+    words: i64
+    in_notes: bool
+    in_memory: bool
+}
+
+@derive(Copy, bind.Pack)
+priv struct OnScreen {
+    answer: i64
+    state: State
+    being_answered: Option<f64>
+    replied_at: Option<f64>
+}
+
+@derive(bind.Pack)
+priv struct AnswerRun {
+    request: i64
+    answer: i64
+    detected: bool
+    replaces: bool
+    asked_at: f64
+    first_word_after: Option<f64>
+    has_begun: bool
+    text: str
+}
+
+@derive(bind.Pack)
+priv struct Detected {
+    answer: i64
+    heard: Vec<i64>
+    last_time: f64
+    last_pieces: i64
+    is_whole: bool
+    asked_at: f64
+    began: i64
+    is_hidden: bool
+    was_skipped: bool
+    user_spoke: bool
+}
+
+/// Whether the line starts so soon that it belongs to the same stretch of talk. Lines only carry their start time, so this allows for saying the
+/// previous one at a slow two words a second.
+priv fn Detected.runs_into(d: Detected, line: Heard) -> bool { line.time - d.last_time < d.last_pieces.to_f64() / 2.0 + 2.0 }
+
+@derive(Copy, Eq, bind.Pack)
+priv enum HintsRun { Nothing, Waiting { until: i64 }, Asking { request: i64, asked: f64 } }
+
+@derive(Copy, bind.Pack)
+priv struct Followed {
+    answer: i64
+    detected: bool
+    new_pieces: i64
+    updated: i64
+    failures: i64
+    run: HintsRun
+}
+
+@derive(bind.Pack)
+priv struct NotesRun {
+    request: i64
+    by_itself: bool
+    lines: Vec<i64>
+    leaves_some: bool
+    slide: Option<i64>
+    renamed: Vec<i64>
+}
+
+@derive(Copy, Eq, bind.Pack)
+priv enum Timer { Off, Due(i64), Running }
+
+@derive(Copy, Eq, bind.Pack)
+priv enum FinalRun { Nothing, Asking { request: i64, is_retry: bool }, Waiting { until: i64 } }
+
+@derive(bind.Pack)
+pub struct Flow {
+    priv settings: Settings
+    priv is_quiet: bool
+    priv is_over: bool
+    priv has_memory: bool
+    priv next_id: i64
+    priv lines: Vec<Line>
+    priv updates_skipped: i64
+    priv slide: Option<i64>
+    priv slide_is_in_notes: bool
+    priv timer: Timer
+    priv notes_run: Option<NotesRun>
+    priv answers: Vec<OnScreen>
+    priv current: Option<i64>
+    priv answer_runs: Vec<AnswerRun>
+    priv latest: Option<Detected>
+    priv followed: Option<Followed>
+    priv final_run: FinalRun
+    priv retry_after: i64
+}
+
+pub fn Flow.new(settings: Settings) -> Flow {
+    Flow {
+        settings, is_quiet: false, is_over: false, has_memory: false, next_id: 1, lines: [], updates_skipped: 0, slide: .None, slide_is_in_notes: true,
+        timer: .Off, notes_run: .None, answers: [], current: .None, answer_runs: [], latest: .None, followed: .None, final_run: .Nothing, retry_after: 0,
+    }
+}
+
+/// In characters: around 12 minutes of talk.
+priv const RECENT: i64 = 12000
+priv const SKIP: str = "[skip]"
+priv const DONE: str = "[done]"
+
+pub fn Flow.hints(f: Flow) -> Hints {
+    let .Some(followed) = f.followed else { return .Nothing }
+    if followed.run == .Nothing { .Followed } else { .Updating }
+}
+
+/// When to send the next `Tick`, if nothing else happens before.
+pub fn Flow.wake_at(f: Flow) -> Option<i64> {
+    let first: Option<i64> = .None
+    if f.timer is .Due(at) { first = .Some(at) }
+    if f.followed is .Some(followed) && followed.run is .Waiting { until } { first = .Some(std.num.min(first ?? until, until)) }
+    if f.final_run is .Waiting { until } { first = .Some(std.num.min(first ?? until, until)) }
+    first
+}
+
+pub fn Flow.step(mut f: Flow, event: Event, now: Moment) -> Vec<Action> {
+    let out: Vec<Action> = []
+    // First what the time brings. But nothing is asked for only to be called off.
+    let calls_off = match event { .Stop | .Finish { .. } | .LeaveFinal => true, .Quiet(is_on) => is_on, _ => false }
+    if !calls_off { f.pass(now, mut out) }
+    match event {
+        .Start => if !f.is_over {
+            f.timer = .Due(now.ms + f.settings.interval)
+            f.get_ready(mut out)
+        },
+        .Stop => f.stop(mut out),
+        .Finish { retry_after } => {
+            if f.final_run != .Nothing { return out }  // Never two at a time.
+            f.stop(mut out)
+            f.retry_after = retry_after
+            if f.lines.is_empty() { out.push(.NothingSaid) } else { f.ask_final(false, mut out) }
+        }
+        .LeaveFinal => {
+            if f.final_run is .Asking { request, .. } { out.push(.Cancel { request }) }
+            f.final_run = .Nothing
+        }
+        .Heard(line) => if !f.is_over { f.heard(line, now, mut out) },
+        .Ask { question } => if !f.is_over { f.ask_by_hand(question, now, mut out) },
+        .Update { by_itself } => { let _ = f.update(by_itself, now, mut out) }
+        .Quiet(is_on) => {
+            if is_on == f.is_quiet { return out }
+            f.is_quiet = is_on
+            if is_on {
+                f.quiet_down(now, mut out)
+            } else if f.timer != .Off {
+                f.timer = .Due(now.ms + f.settings.interval)
+                f.get_ready(mut out)
+                let _ = f.update(true, now, mut out)
+            }
+        }
+        .Automatic(is_on) => f.settings.is_automatic = is_on,
+        .Interval(interval) => {
+            f.settings.interval = interval
+            if f.timer != .Off { f.timer = .Due(now.ms + interval) }
+        }
+        .OtherLanguage => if f.timer != .Off { f.get_ready(mut out) },
+        .Slide(new) => if !f.is_over && new != f.slide {
+            f.slide = new
+            f.slide_is_in_notes = new is .None
+        },
+        .Renamed(renaming) => if std.mem.replace(mut f.notes_run, .None) is .Some(run) {
+            run.renamed.push(renaming)
+            f.notes_run = .Some(move run)
+        },
+        .Wrote { request, text } => f.wrote(request, text, now, mut out),
+        .Replied { request, text } => f.replied(request, text, now, mut out),
+        .NotesCame { request, memory } => f.notes_came(request, memory, now, mut out),
+        .FinalCame { request } => if f.final_run is .Asking { request: asked, .. } && asked == request {
+            f.final_run = .Nothing
+            out.push(.FinalDone { request })
+        },
+        .Failed { request, problem } => f.failed(request, problem, now, mut out),
+        .Tick => {}
+    }
+    out
+}
+
+priv fn Flow.new_id(mut f: Flow) -> i64 {
+    let id = f.next_id
+    f.next_id += 1
+    id
+}
+
+/// What is due by now.
+priv fn Flow.pass(mut f: Flow, now: Moment, mut out: Vec<Action>) {
+    if f.timer is .Due(at) && now.ms >= at {
+        f.timer = .Due(now.ms + f.settings.interval)
+        if f.is_worth_updating() && f.update(true, now, mut out) { f.timer = .Running }
+    }
+    if f.followed is .Some(followed) && followed.run is .Waiting { until } && now.ms >= until { f.ask_hints(now, mut out) }
+    if f.final_run is .Waiting { until } && now.ms >= until { f.ask_final(true, mut out) }
+}
+
+priv fn Flow.get_ready(f: Flow, mut out: Vec<Action>) {
+    if f.settings.keeps_ready && !f.is_over { out.push(.GetReady { answers: f.settings.is_automatic, hints: f.followed is .Some(_) }) }
+}
+
+priv fn Flow.stop(mut f: Flow, mut out: Vec<Action>) {
+    f.is_over = true
+    f.timer = .Off
+    if std.mem.replace(mut f.notes_run, .None) is .Some(run) {
+        out.push(.Cancel { request: run.request })
+        out.push(.UpdateEnded)
+    }
+    for answer in [run.answer for run in f.answer_runs] { f.discard(answer, mut out) }
+    f.stop_following(mut out)
+    out.push(.Over)
+}
+
+/// Calls off what nobody asked for. An answer that is being written on screen is finished: half of one helps nobody.
+priv fn Flow.quiet_down(mut f: Flow, now: Moment, mut out: Vec<Action>) {
+    let by_itself: Option<i64> = if f.notes_run is .Some(run) && run.by_itself { .Some(run.request) } else { .None }
+    if by_itself is .Some(request) {
+        out.push(.Cancel { request })
+        f.end_update(now, mut out)
+    }
+    // One that was asked for is on screen from the start.
+    for answer in [run.answer for run in f.answer_runs] {
+        if !(f.on_screen(answer) is .Some(i) && f.answers[i].state == .Writing) { f.discard(answer, mut out) }
+    }
+    f.latest = .None
+    if f.followed is .Some(followed) && followed.detected { f.stop_following(mut out) }
+}
+
+// MARK: What is said
+
+priv fn Flow.heard(mut f: Flow, line: Heard, now: Moment, mut out: Vec<Action>) {
+    // Lines may arrive slightly out of order.
+    f.lines.push(Line { line: line.line, time: line.time, characters: line.characters, words: line.words, in_notes: false, in_memory: false })
+    let place = f.lines.len() - 1
+    while place > 0 && !(f.lines[place - 1].time <= line.time) {
+        f.lines.swap(place - 1, place)
+        place -= 1
+    }
+    match line.voice {
+        .User => f.heard_user(line, now, mut out),
+        .Them => {
+            f.step_back(line, now, mut out)
+            if f.settings.is_automatic { f.heard_them(line, now, mut out) }
+        }
+        .Room | .Unsure => {}  // That isn't the user replying, and may not be a question for them.
+    }
+    if f.followed is .Some(followed) {
+        f.followed = .Some(Followed { new_pieces: followed.new_pieces + line.pieces, ..followed })
+        f.follow_talk(now, mut out)
+    }
+}
+
+priv fn Flow.heard_them(mut f: Flow, line: Heard, now: Moment, mut out: Vec<Action>) {
+    if f.settings.answers_within is .Some(limit) && now.date - line.time > limit { return }
+    if now.answers_paused { return }
+    let goes_on = false
+    let is_new = true
+    if f.latest is .Some(latest) {
+        goes_on = !latest.user_spoke && latest.runs_into(line) && now.ms - latest.began < 15000
+            && (if latest.was_skipped { !line.asks && !latest.is_whole } else { line.asks || !latest.is_whole })
+        is_new = !(latest.is_hidden && now.ms - latest.began < 3000)
+    }
+    if goes_on {
+        // The question goes on, so answer all of it. An answer already on screen stays until the new one is whole.
+        if std.mem.replace(mut f.latest, .None) is .Some(latest) {
+            latest.heard.push(line.line)
+            latest.last_time = line.time
+            latest.last_pieces = line.pieces
+            latest.is_whole = line.is_whole
+            latest.asked_at = now.date
+            f.latest = .Some(move latest)
+        }
+        f.run_latest(mut out)
+    } else if line.asks {
+        // An earlier question that is still hidden keeps running: it may be for the user, and this one for someone else.
+        let answer = f.new_id()
+        f.latest = .Some(Detected {
+            answer, heard: [line.line], last_time: line.time, last_pieces: line.pieces, is_whole: line.is_whole, asked_at: now.date, began: now.ms,
+            is_hidden: true, was_skipped: false, user_spoke: false,
+        })
+        f.run_latest(mut out)
+    } else if !is_new {
+        // Someone else on the call may have just answered it. The limit keeps steady talk from delaying it forever.
+        f.run_latest(mut out)
+    }
+}
+
+priv fn Flow.heard_user(mut f: Flow, line: Heard, now: Moment, mut out: Vec<Action>) {
+    // Shorter lines are mostly "hmm" and "good question".
+    if line.pieces > 3 {
+        for i in 0..f.answers.len() {
+            if f.answers[i].replied_at is .None && f.answers[i].being_answered is .None { f.answers[i].being_answered = .Some(now.date) }
+        }
+    }
+    let is_hidden = false
+    if std.mem.replace(mut f.latest, .None) is .Some(latest) {
+        latest.user_spoke = true
+        is_hidden = latest.is_hidden
+        f.latest = .Some(move latest)
+    }
+    // The user may have answered already, so let Claude look again.
+    if is_hidden { f.run_latest(mut out) }
+}
+
+/// Once the user has replied and the other side talks again, the answer has served its purpose. While the user is still replying they are reading
+/// it, so it must not fold then. Hints still being followed stay too.
+priv fn Flow.step_back(mut f: Flow, line: Heard, now: Moment, mut out: Vec<Action>) {
+    if line.pieces <= 3 { return }
+    let kept: Option<i64> = if f.followed is .Some(followed) { .Some(followed.answer) } else { .None }
+    for i in 0..f.answers.len() {
+        let answer = f.answers[i].answer
+        if f.answers[i].replied_at is .None && f.answers[i].being_answered is .Some(_) && kept != .Some(answer) {
+            f.answers[i].replied_at = .Some(now.date)
+            out.push(.StepBack { answer })
+        }
+    }
+}
+
+// MARK: Notes
+
+/// A few words don't need a request of their own: the next update has them, and answers get them anyway. After two such waits they do, so that
+/// the last thing said before a silence still gets into the notes.
+priv fn Flow.is_worth_updating(mut f: Flow) -> bool {
+    let words = 0i64
+    for line in f.lines { if !line.in_notes { words += line.words } }
+    if words <= 0 || words >= 40 || f.updates_skipped >= 2 { return true }
+    f.updates_skipped += 1
+    false
+}
+
+/// False if nothing is asked: nobody spoke, one is running, or it comes by itself in a quiet call or during a pause.
+priv fn Flow.update(mut f: Flow, by_itself: bool, now: Moment, mut out: Vec<Action>) -> bool {
+    if f.is_over || f.notes_run is .Some(_) || (by_itself && (f.is_quiet || now.notes_paused)) { return false }
+    f.updates_skipped = 0
+    // What piles up while updates fail goes in pieces, oldest first, so no request grows without limit and nothing is left out.
+    let left = [i for i in 0..f.lines.len() if !f.lines[i].in_notes]
+    if left.is_empty() { return false }
+    let start = left[0]
+    let count = 0u64
+    let characters = 0i64
+    let lines: Vec<i64> = []
+    let new: Vec<Span> = []
+    for i in left {
+        let next = characters + f.lines[i].characters
+        if next > RECENT && count > 0 { break }
+        characters = next
+        count += 1
+        lines.push(f.lines[i].line)
+        let place = i.to_i64()
+        let last = new.len()
+        if last > 0 && new[last - 1].from + new[last - 1].count == place { new[last - 1].count += 1 } else { new.push(Span { from: place, count: 1 }) }
+    }
+    // A few lines already covered, so "yes, let's do that" makes sense. And what the memory missed, if a reply came without it.
+    let missed = if f.has_memory { std.num.min(start, f.start_since_memory()) } else { start }
+    let context = f.latest_lines(std.num.min(missed, if start > 4 { start - 4 } else { 0 }), start, RECENT)
+    let sent: Option<i64> = if f.slide_is_in_notes { .None } else { f.slide }
+    let request = f.new_id()
+    f.notes_run = .Some(NotesRun { request, by_itself, lines, leaves_some: count < left.len(), slide: sent, renamed: [] })
+    // After a pause there is more to read than the usual minute's talk.
+    out.push(.AskNotes { request, by_hand: !by_itself, context, new, slide: sent, seconds: std.num.min(180, 60 + characters / 500) })
+    true
+}
+
+priv fn Flow.end_update(mut f: Flow, now: Moment, mut out: Vec<Action>) {
+    f.notes_run = .None
+    out.push(.UpdateEnded)
+    if f.timer == .Running { f.timer = .Due(now.ms + f.settings.interval) }
+}
+
+priv fn Flow.notes_came(mut f: Flow, request: i64, memory: Option<bool>, now: Moment, mut out: Vec<Action>) {
+    if !(f.notes_run is .Some(asked) && asked.request == request) { return }
+    let .Some(run) = std.mem.replace(mut f.notes_run, .None) else { return }
+    for i in 0..f.lines.len() { if !f.lines[i].in_notes && run.lines.contains(f.lines[i].line) { f.lines[i].in_notes = true } }
+    if memory is .Some(has_any) {
+        f.has_memory = has_any
+        for i in 0..f.lines.len() { f.lines[i].in_memory = f.lines[i].in_notes }
+    }
+    if run.slide == f.slide { f.slide_is_in_notes = true }
+    out.push(.TakeNotes { request, renamed: run.renamed.clone() })
+    // Only after a piece that worked: one that a pause held back leaves no error.
+    if !(run.leaves_some && f.update(run.by_itself, now, mut out)) { f.end_update(now, mut out) }
+}
+
+// MARK: Final notes
+
+priv fn Flow.ask_final(mut f: Flow, is_retry: bool, mut out: Vec<Action>) {
+    let request = f.new_id()
+    f.final_run = .Asking { request, is_retry }
+    let characters = 0i64
+    for line in f.lines { characters += line.characters }
+    // Four minutes is plenty for half an hour of talk, and little for three hours of it.
+    out.push(.AskFinal { request, seconds: std.num.min(600, 240 + characters / 500) })
+}
+
+// MARK: Answers
+
+priv fn Flow.on_screen(f: Flow, answer: i64) -> Option<u64> {
+    for i in 0..f.answers.len() { if f.answers[i].answer == answer { return .Some(i) } }
+    .None
+}
+/// Takes it out, because its reply came or it failed.
+priv fn Flow.take_run(mut f: Flow, request: i64) -> Option<AnswerRun> {
+    let .Some(place) = f.run_of(request) else { return .None }
+    try { Option.Some(f.answer_runs.remove(place)?) } catch { std.NotFound { .. } => .None }
+}
+priv fn Flow.run_of(f: Flow, request: i64) -> Option<u64> {
+    for i in 0..f.answer_runs.len() { if f.answer_runs[i].request == request { return .Some(i) } }
+    .None
+}
+
+priv fn Flow.ask_by_hand(mut f: Flow, question: Option<i64>, now: Moment, mut out: Vec<Action>) {
+    // Otherwise the same question could get two answers.
+    let hidden: Option<i64> = if f.latest is .Some(latest) && latest.is_hidden { .Some(latest.answer) } else { .None }
+    if question is .None && hidden is .Some(answer) { f.discard(answer, mut out) }
+    let answer = f.new_id()
+    f.answers.push(OnScreen { answer, state: .Writing, being_answered: .None, replied_at: .None })
+    out.push(.Add { answer, question })
+    f.set_current(.Some(answer), mut out)
+    f.ask(answer, match question { .Some(number) => .Given(number), .None => .Nothing }, now.date, false, mut out)
+}
+
+/// Asks about the latest detected question, replacing any earlier try.
+priv fn Flow.run_latest(mut f: Flow, mut out: Vec<Action>) {
+    let .Some(latest) = std.mem.replace(mut f.latest, .None) else { return }
+    latest.is_hidden = true
+    latest.was_skipped = false
+    let answer = latest.answer
+    let heard = latest.heard.clone()
+    let asked_at = latest.asked_at
+    f.latest = .Some(move latest)
+    f.cancel_run(answer, mut out)
+    if f.followed is .Some(followed) && followed.answer == answer { f.stop_following(mut out) }
+    f.ask(answer, .Heard(heard), asked_at, true, mut out)
+}
+
+priv fn Flow.ask(mut f: Flow, answer: i64, move question: Question, asked_at: f64, detected: bool, mut out: Vec<Action>) {
+    let request = f.new_id()
+    let replaces = detected && f.on_screen(answer) is .Some(_)
+    f.answer_runs.push(AnswerRun { request, answer, detected, replaces, asked_at, first_word_after: .None, has_begun: false, text: "" })
+    out.push(.AskAnswer { request, answer, detected, question, recent: f.recent_lines() })
+}
+
+priv fn Flow.cancel_run(mut f: Flow, answer: i64, mut out: Vec<Action>) {
+    for run in f.answer_runs { if run.answer == answer { out.push(.Cancel { request: run.request }) } }
+    f.answer_runs.retain { run => run.answer != answer }
+}
+
+priv fn Flow.wrote(mut f: Flow, request: i64, text: str, now: Moment, mut out: Vec<Action>) {
+    let .Some(place) = f.run_of(request) else { return }
+    if !f.answer_runs[place].has_begun {
+        f.answer_runs[place].has_begun = true
+        f.get_ready(mut out)
+    }
+    if f.answer_runs[place].detected {
+        f.answer_runs[place].text.push(text)
+        if !may_show(f.answer_runs[place].text) { return }
+    }
+    if f.answer_runs[place].first_word_after is .None { f.answer_runs[place].first_word_after = .Some(now.date - f.answer_runs[place].asked_at) }
+    if !f.answer_runs[place].replaces {
+        let run = f.answer_runs[place]
+        let shown = Shown { answer: run.answer, request, state: .Writing, asked_at: run.asked_at, first_word_after: run.first_word_after, finished_after: .None }
+        f.show(shown, mut out)
+    }
+}
+
+/// Whether what there is of a detected answer is more than `[skip]`. A lone first letter or bullet would sit there if a longer question restarts the
+/// answer.
+pub fn may_show(text: str) -> bool {
+    let bytes = baruch_core.text.bytes(text)
+    if baruch_core.text.has_prefix(SKIP, bytes) || baruch_core.text.contains(bytes, SKIP) { return false }
+    let words = 0i64
+    for (start, end) in baruch_core.text.pieces(bytes, .White) {
+        if baruch_core.text.pieces(bytes[start..end], .Mark).len() > 0 { words += 1 }
+        if words == 2 { return true }
+    }
+    false
+}
+
+priv fn Flow.show(mut f: Flow, shown: Shown, mut out: Vec<Action>) {
+    out.push(.Show(shown))
+    if f.on_screen(shown.answer) is .Some(place) {
+        f.answers[place].state = shown.state
+    } else {
+        f.answers.push(OnScreen { answer: shown.answer, state: shown.state, being_answered: .None, replied_at: .None })
+        f.set_current(.Some(shown.answer), mut out)
+    }
+    f.no_longer_hidden(shown.answer)
+}
+
+priv fn Flow.no_longer_hidden(mut f: Flow, answer: i64) {
+    if std.mem.replace(mut f.latest, .None) is .Some(latest) {
+        if latest.answer == answer { latest.is_hidden = false }
+        f.latest = .Some(move latest)
+    }
+}
+
+priv fn Flow.replied(mut f: Flow, request: i64, text: str, now: Moment, mut out: Vec<Action>) {
+    if f.followed is .Some(followed) && followed.run is .Asking { request: asked_for, asked } && asked_for == request { return f.hints_came(request, text, asked, now, mut out) }
+    let .Some(run) = f.take_run(request) else { return }
+    if !run.has_begun { f.get_ready(mut out) }
+    let bytes = baruch_core.text.bytes(text)
+    // Claude sometimes explains itself before the skip.
+    if text.is_empty() || (run.detected && baruch_core.text.contains(bytes, SKIP)) {
+        // A finished answer to the first part of the question is still worth keeping.
+        f.remove_unfinished(run.answer, mut out)
+        out.push(.Skipped { answer: run.answer, request })
+        if std.mem.replace(mut f.latest, .None) is .Some(latest) {
+            if latest.answer == run.answer { latest.was_skipped = true }
+            f.latest = .Some(move latest)
+        }
+    } else {
+        f.show(Shown { answer: run.answer, request, state: .Done, asked_at: run.asked_at, first_word_after: run.first_word_after, finished_after: .Some(now.date - run.asked_at) }, mut out)
+        if baruch_core.replies.hints(text).len() > 0 && !(run.detected && f.is_quiet) { f.follow(run.answer, run.detected, now, mut out) }
+    }
+    f.no_longer_hidden(run.answer)
+}
+
+priv fn Flow.failed(mut f: Flow, request: i64, problem: Problem, now: Moment, mut out: Vec<Action>) {
+    if f.notes_run is .Some(run) && run.request == request {
+        if problem != .Paused { out.push(.NotesFailed { request }) }
+        f.end_update(now, mut out)
+        return
+    }
+    if f.final_run is .Asking { request: asked, is_retry } && asked == request {
+        if problem != .Lasting && !is_retry {
+            f.final_run = .Waiting { until: now.ms + f.retry_after }
+        } else {
+            f.final_run = .Nothing
+            out.push(.FinalFailed { request })
+        }
+        return
+    }
+    if f.followed is .Some(followed) && followed.run is .Asking { request: asked, .. } && asked == request {
+        // The hints on screen still help, so this fails quietly, and gives up if it keeps failing.
+        let failures = if problem == .Paused { followed.failures } else { followed.failures + 1 }
+        f.followed = if failures >= 3 { Option.None } else { Option.Some(Followed { run: .Nothing, updated: now.ms, failures, ..followed }) }
+        f.follow_talk(now, mut out)
+        return
+    }
+    let .Some(run) = f.take_run(request) else { return }
+    if problem == .Paused {
+        f.remove_unfinished(run.answer, mut out)
+    } else if !(f.on_screen(run.answer) is .Some(i) && f.answers[i].state == .Done) {
+        f.show(Shown { answer: run.answer, request, state: .Failed, asked_at: run.asked_at, first_word_after: run.first_word_after, finished_after: .None }, mut out)
+    }
+    f.no_longer_hidden(run.answer)
+}
+
+/// Stops an unfinished answer and removes it.
+priv fn Flow.discard(mut f: Flow, answer: i64, mut out: Vec<Action>) {
+    f.cancel_run(answer, mut out)
+    if f.on_screen(answer) is .Some(i) && f.answers[i].state == .Writing { f.remove_unfinished(answer, mut out) }
+    if f.latest is .Some(latest) && latest.answer == answer { f.latest = .None }
+}
+
+/// One that is done stays.
+priv fn Flow.remove_unfinished(mut f: Flow, answer: i64, mut out: Vec<Action>) {
+    let .Some(place) = f.on_screen(answer) else { return }
+    if f.answers[place].state == .Done { return }
+    f.answers.retain { shown => shown.answer != answer }
+    out.push(.Remove { answer })
+    if f.current is .Some(current) && f.on_screen(current) is .Some(_) { return }
+    let next: Option<i64> = if f.followed is .Some(followed) { .Some(followed.answer) } else if f.answers.is_empty() { .None } else { .Some(f.answers[f.answers.len() - 1].answer) }
+    f.set_current(next, mut out)
+}
+
+priv fn Flow.set_current(mut f: Flow, answer: Option<i64>, mut out: Vec<Action>) {
+    if answer == f.current { return }
+    f.current = answer
+    out.push(.Current { answer })
+}
+
+// MARK: Hints that follow the talk
+
+priv fn Flow.follow(mut f: Flow, answer: i64, detected: bool, now: Moment, mut out: Vec<Action>) {
+    f.stop_following(mut out)
+    if f.is_over { return }
+    f.followed = .Some(Followed { answer, detected, new_pieces: 0, updated: now.ms, failures: 0, run: .Nothing })
+    f.get_ready(mut out)
+}
+
+priv fn Flow.stop_following(mut f: Flow, mut out: Vec<Action>) {
+    if f.followed is .Some(followed) && followed.run is .Asking { request, .. } { out.push(.Cancel { request }) }
+    f.followed = .None
+}
+
+/// Updates the hints once enough was said, one update at a time.
+priv fn Flow.follow_talk(mut f: Flow, now: Moment, mut out: Vec<Action>) {
+    let .Some(followed) = f.followed else { return }
+    if followed.new_pieces < 6 || followed.run != .Nothing || now.hints_paused { return }
+    let until = followed.updated + f.settings.hint_interval
+    f.followed = .Some(Followed { run: .Waiting { until }, ..followed })
+    if now.ms >= until { f.ask_hints(now, mut out) }
+}
+
+priv fn Flow.ask_hints(mut f: Flow, now: Moment, mut out: Vec<Action>) {
+    let .Some(followed) = f.followed else { return }
+    let answer = followed.answer
+    if f.on_screen(answer) is .None { return f.stop_following(mut out) }
+    let request = f.new_id()
+    f.followed = .Some(Followed { new_pieces: 0, run: .Asking { request, asked: now.date }, ..followed })
+    out.push(.AskHints { request, answer, recent: f.recent_lines() })
+}
+
+priv fn Flow.hints_came(mut f: Flow, request: i64, text: str, asked: f64, now: Moment, mut out: Vec<Action>) {
+    f.get_ready(mut out)
+    let .Some(followed) = f.followed else { return }
+    let answer = followed.answer
+    f.followed = .Some(Followed { run: .Nothing, updated: now.ms, failures: 0, ..followed })
+    if baruch_core.text.has_prefix(baruch_core.text.bytes(text), DONE) {
+        f.followed = .None
+        return
+    }
+    if baruch_core.replies.hints(text).len() > 0 && f.on_screen(answer) is .Some(_) {
+        out.push(.SetHints { answer, request })
+        // Back from a side question, once the user had replied to it and gone on talking.
+        if f.current is .Some(current) && f.on_screen(current) is .Some(i) {
+            let shown = f.answers[i]
+            let replied = if shown.replied_at is .Some(at) { Option.Some(at) } else { shown.being_answered }
+            if replied is .Some(at) && at <= asked { f.set_current(.Some(answer), mut out) }
+        }
+    }
+    f.follow_talk(now, mut out)
+}
+
+// MARK: Lines to send
+
+/// What an answer gets beside the memory: everything said since, and around two minutes before it for context. Without a memory, the last 12
+/// minutes.
+priv fn Flow.recent_lines(f: Flow) -> Span {
+    let end = f.lines.len()
+    if !f.has_memory { return f.latest_lines(0, end, RECENT) }
+    let start = f.start_since_memory()
+    let context = f.latest_lines(0, start, 2000)
+    // More than that is only there when updates have failed for long, or after a long time without Proactive mode.
+    f.latest_lines(start - context.count.to_u64(), end, 2 * RECENT)
+}
+
+priv fn Flow.start_since_memory(f: Flow) -> u64 {
+    for i in 0..f.lines.len() { if !f.lines[i].in_memory { return i } }
+    f.lines.len()
+}
+
+/// The newest of these lines that fit in `most` characters, and at least one.
+priv fn Flow.latest_lines(f: Flow, start: u64, end: u64, most: i64) -> Span {
+    let from = end
+    let characters = 0i64
+    while from > start {
+        characters += f.lines[from - 1].characters
+        if characters > most && from < end { break }
+        from -= 1
+    }
+    Span { from: from.to_i64(), count: (end - from).to_i64() }
+}
+
+// MARK: What is saved
+
+priv const MAGIC: [u8; 4] = [0x42, 0x4e, 0x46, 0x4c]
+priv const VERSION: u8 = 1
+
+/// The whole state. Keep the last one: after a trap, `Flow.load` goes on from it, as if the event that trapped had never come. NotesFlowState.swift writes
+/// and reads the same bytes, so that Swift can go on from it as well.
+pub fn Flow.save(f: Flow) -> Vec<u8> { baruch_core.snapshot.save(MAGIC, VERSION, f) }
+
+pub fn Flow.load(bytes: [u8]) -> Option<Flow> { baruch_core.snapshot.load<Flow>(MAGIC, VERSION, bytes) }

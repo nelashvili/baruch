@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 @testable import BaruchNotes
 
@@ -189,5 +190,82 @@ struct PauseTests {
         let error = ClaudeError.usageLimit(resetsAt: nil, .init(message: "Weekly pace exceeded\nmore"))
         #expect(error.message(for: .claude).contains("Weekly pace exceeded") && !error.message(for: .claude).contains("more"))
         #expect(ClaudeError.usageLimit(resetsAt: Date() + 7200, .init(kind: .weekly)).message(for: .claude).hasPrefix("Your Claude weekly limit is reached. It resets"))
+    }
+}
+
+/// What stands around the counting.
+@MainActor
+struct PausingAssistantTests {
+    private func ask(_ assistant: PausingAssistant, _ job: RequestJob = .answer, isByHand: Bool = false) -> Task<(any Error)?, Never> {
+        Task.detached {
+            var request = AssistantRequest(instructions: "", prompt: "", job: job)
+            request.isByHand = isByHand
+            do {
+                _ = try await assistant.run(request)
+                return nil
+            } catch { return error }
+        }
+    }
+
+    /// Hundreds that end at once, from as many threads as there are: each has to be counted, and once.
+    @Test func requestsThatEndTogetherAreAllCounted() async throws {
+        for _ in 0..<20 {
+            let ai = HeldAssistant(), changes = Mutex(0)
+            let assistant = PausingAssistant(ai) { changes.withLock { $0 += 1 } }
+            let runs = (0..<3).map { _ in ask(assistant) }
+            #expect(await eventually { ai.asked().count == 3 })
+            let asked = ai.asked()
+            DispatchQueue.concurrentPerform(iterations: 3) { asked[$0].fail(ClaudeError.timedOut) }
+            for run in runs { #expect(await run.value as? ClaudeError == .timedOut) }
+            #expect(assistant.pause?.error == .timedOut && changes.withLock { $0 } == 1)  // Two of them would have been no reason.
+        }
+    }
+
+    @Test func aChangeIsToldOnlyWhenThereIsOne() async throws {
+        let ai = HeldAssistant(), changes = Mutex(0)
+        let assistant = PausingAssistant(ai) { changes.withLock { $0 += 1 } }
+        func finish(isByHand: Bool = false, _ end: (HeldAssistant.Asked) -> Void) async throws {
+            let count = ai.asked().count, run = ask(assistant, isByHand: isByHand)
+            end(try await ai.next(.answer, count + 1))
+            _ = await run.value
+        }
+        try await finish { $0.reply("Yes") }
+        for _ in 0..<2 { try await finish { $0.fail(ClaudeError.timedOut) } }
+        try await finish { $0.fail(CancellationError()) }
+        #expect(assistant.pause == nil && changes.withLock { $0 } == 0)
+        try await finish { $0.fail(ClaudeError.timedOut) }
+        #expect(assistant.pause != nil && changes.withLock { $0 } == 1)
+        #expect(await ask(assistant).value is AssistantPaused && ai.asked().count == 5)  // It wasn't sent, and changes nothing.
+        try await finish(isByHand: true) { $0.fail(ClaudeError.timedOut) }
+        #expect(changes.withLock { $0 } == 1)
+        try await finish(isByHand: true) { $0.reply("Yes") }
+        #expect(assistant.pause == nil && changes.withLock { $0 } == 2)
+    }
+
+    /// Whoever waits for a reply stops listening right then, so the end has to be noted before.
+    @Test func theEndIsNotedBeforeTheReplyIsPassedOn() async throws {
+        let ai = HeldAssistant()
+        let assistant = PausingAssistant(ai)
+        for _ in 0..<3 {
+            let count = ai.asked().count, run = ask(assistant)
+            try await ai.next(.answer, count + 1).fail(ClaudeError.timedOut)
+            _ = await run.value
+        }
+        #expect(assistant.pause != nil)
+        var request = AssistantRequest(instructions: "", prompt: "", job: .answer)
+        request.isByHand = true
+        let parts = assistant.stream(request)
+        try await ai.next(.answer, 4).reply("Yes")
+        for try await part in parts { if case .reply = part { #expect(assistant.pause == nil) } }
+    }
+
+    @Test func endingTheStreamCancelsTheRequestBelow() async throws {
+        let ai = HeldAssistant()
+        let assistant = PausingAssistant(ai)
+        let run = ask(assistant)
+        let asked = try await ai.next(.answer)
+        run.cancel()
+        #expect(await eventually { asked.wasCancelled })
+        #expect(await run.value is CancellationError && assistant.pause == nil)
     }
 }

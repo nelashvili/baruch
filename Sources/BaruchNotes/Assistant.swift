@@ -8,7 +8,13 @@ public protocol Assistant: Sendable {
     func stream(_ request: AssistantRequest) -> AsyncThrowingStream<AssistantPart, any Error>
     /// Gets ready for a request with these instructions, if that makes it answer sooner. Nothing is sent.
     func prepare(_ request: AssistantRequest)
-    /// Lets go of what `prepare` started.
+    /// The same for one request only, which is about to come.
+    func prepareOnce(_ request: AssistantRequest)
+    /// Requests like these aren't about to come any more, so nothing has to be ready for them.
+    func letGo(of job: RequestJob)
+    /// What isn't asked for now, during an `AssistantPause`. It replaces what was said before.
+    func leaveAlone(_ jobs: Set<RequestJob>)
+    /// Lets go of what `prepare` started, for good: the call is over.
     func stopWaiting()
     /// What it can look up during a call. A kind belongs here only once a test with the real program showed that its run can
     /// use nothing else: see `AssistantRequest.Tools`.
@@ -24,6 +30,9 @@ public protocol Assistant: Sendable {
 }
 
 extension Assistant {
+    public func prepareOnce(_ request: AssistantRequest) {}
+    public func letGo(of job: RequestJob) {}
+    public func leaveAlone(_ jobs: Set<RequestJob>) {}
     public var lookups: Set<LookupKind> { [] }
     public var translatesLines: Bool { false }
     public func modelName(for request: AssistantRequest) -> String? { nil }
@@ -44,6 +53,9 @@ public enum RequestJob: String, Sendable, Codable, CaseIterable, Hashable {
     /// A lookup for something that was said, and the side agent for what the call is about.
     case lookup, topic
     case other
+
+    /// What a program can be kept ready for.
+    static let live: Set<Self> = [.answer, .hints, .lookupChoice, .translation]
 }
 
 public struct AssistantRequest: Sendable {

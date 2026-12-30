@@ -1,0 +1,33 @@
+namespace baruch_core.briefing
+
+// The steps of a briefing before a call: first the list of tools, then one run with them. All of the state comes in with each call, because it is
+// so small. `Briefing` in Swift makes the requests, and a failure of either ends it.
+
+@derive(Copy, Eq, Show, bind.Pack)
+pub enum Stage {
+    /// Only one of these can look things up.
+    Asked { can_look_up: bool }
+    /// The tools are known. Without that list there is no run: tools that change things could then only be refused by pattern, and a rule in the
+    /// user's own settings might allow one that no pattern matches.
+    Listed
+}
+
+/// Times are in milliseconds.
+@derive(Copy, Eq, Show, bind.Pack)
+pub struct Briefing {
+    /// For all of it.
+    pub limit: i64
+    pub passed: i64
+    pub stage: Stage
+}
+
+@derive(Copy, Eq, Show, bind.Pack)
+pub enum Next { Refuse, List { within: i64 }, Run { within: i64 } }
+
+pub fn Briefing.next(b: Briefing) -> Next {
+    match b.stage {
+        .Asked { can_look_up } => if can_look_up { .List { within: b.limit / 3 } } else { .Refuse },
+        // Less would be over before it finds anything.
+        .Listed => .Run { within: std.num.max(b.limit - b.passed, 20000) },
+    }
+}

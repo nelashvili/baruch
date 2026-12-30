@@ -39,19 +39,41 @@ public struct Briefing: Sendable {
 
     /// Never sends or changes anything. Throws if `claude` fails or takes longer than the time limit.
     public func write(using assistant: any Assistant, now: Date = Date()) async throws -> Result {
-        guard assistant.canLookUp else { throw ClaudeError.failed(String(localized: "Briefings require Claude Code.")) }
         let started = ContinuousClock.now
+        guard case .list(let within) = next(canLookUp: assistant.canLookUp, after: .zero) else { throw ClaudeError.failed(String(localized: "Briefings require Claude Code.")) }
         // No list, no briefing: tools that change things could then only be refused by pattern, and a rule in the user's
         // own settings might allow one that no pattern matches.
-        let lookUp = try await assistant.lookUpTools(timeout: timeLimit / 3)
+        let lookUp = try await assistant.lookUpTools(timeout: within)
         try Task.checkCancellation()
-        let left = timeLimit - (ContinuousClock.now - started)
+        guard case .run(let within) = next(after: ContinuousClock.now - started) else { throw CancellationError() }
         let reply = try await assistant.run(AssistantRequest(
             instructions: Prompts.briefingInstructions(language),
             prompt: Prompts.briefingPrompt(now: now, userName: userName, participants: participants, meetingApp: meetingApp,
                                            meetingTitle: meetingTitle, background: background),
-            timeout: max(left, .seconds(20)), tools: .accounts(lookUp), job: .briefing))
+            timeout: within, tools: .accounts(lookUp), job: .briefing))
         return Result(text: Self.text(in: reply.text), toolsUsed: reply.toolsUsed, deniedTools: reply.deniedTools, allowedTools: lookUp.mcpTools, usage: reply.usage)
+    }
+
+    private enum Next { case refuse, list(within: Duration), run(within: Duration) }
+
+    /// What to do now: list the tools, or once that is done, with `canLookUp` nil, the run.
+    private func next(canLookUp: Bool? = nil, after passed: Duration) -> Next {
+        CoreFunction.briefingNext.ask {
+            $0.put(Int(timeLimit / .milliseconds(1)))
+            $0.put(Int(passed / .milliseconds(1)))
+            $0.put(count: canLookUp == nil ? 1 : 0)
+            if let canLookUp { $0.put(canLookUp) }
+        } read: {
+            switch try $0.count() {
+            case 0: .refuse
+            case 1: .list(within: .milliseconds(try $0.number()))
+            case 2: .run(within: .milliseconds(try $0.number()))
+            default: throw CoreError.unreadable
+            }
+        } orSwift: {
+            guard let canLookUp else { return .run(within: max(timeLimit - passed, .seconds(20))) }
+            return canLookUp ? .list(within: timeLimit / 3) : .refuse
+        }
     }
 
     /// Nil if nothing useful was found.

@@ -31,12 +31,7 @@ What was checked, for each: the code and the tests as they were on 29 December 2
 
 **Tests:** `CallNotesTests`, `CallMemoryTests`, `SlowCallTests`, `theNotesBeingWrittenGetTheNameToo`, `briefingGoesAfterTheBackground`, `answersUseTheBriefingOnceItIsAdded`.
 
-**Gaps**
-- A new name for a speaker while the final notes are being written. For the notes it is tested.
-- `cancel` in the middle of an update, and that a late reply then changes nothing.
-- The 15 s and 3 s windows at their edges. They use the real clock, so the tests can only come near them.
-- That three failures end the hints.
-- That no `instructions` ever hold words of the call, over all jobs in one test.
+**Since then** it runs on a state machine: `NotesFlow.swift`, and the same in `notes_flow.blood`. Events and the time go in, what to do comes out, and every request has its own number. `CallNotes` keeps the texts, runs the requests and the timer, and shows the result. Whole calls are recorded in `notes-flow.jsonl`. After each event the state is saved in memory, so that a failure of the core loses nothing (`KeptNotesFlow`, `FlowTrapTests`). The gaps that were listed here have tests: `FinalNotesTests`, `NotesFlowTests`, `WholeCallTests`, `aReplyThatComesAfterTheCallChangesNothing` and `threeFailuresInARowEndTheHints`.
 
 ## CallLookups
 
@@ -59,10 +54,9 @@ What was checked, for each: the code and the tests as they were on 29 December 2
 - One held back by a pause doesn't count and isn't a failure. A failed choice does count, or it could fail all call long.
 - The transcripts of earlier calls are files only while the run that reads them goes on, also after a crash or quitting. A call deleted meanwhile isn't used.
 
-**Tests:** `LookupTests`, `LookupLockTests`, `MatterTests`, `CallFileTests`, `SlowCallTests`. For the first three rules: `theWebGetsOnlyTheQueryAndTheAccountsOnlyWhatItTakesToFindIt`, `aNameTheAccountsDontConfirmIsNotSearchedFor`, `theTextOfAFileNeverReachesTheOtherRuns`, `whatIsInAFileStaysOutOfTheSideAgent`, `whatWasFoundStaysOutOfTheNextCheck`, `briefingStaysOutOfLookupAndMatterPrompts`.
+**Tests:** `LookupTests`, `LookupLockTests`, `MatterTests`, `CallFileTests`, `SlowCallTests`. For the first three rules: `WholeCallTests`, which puts a different secret in each source and checks every request of a call, `theWebGetsOnlyTheQueryAndTheAccountsOnlyWhatItTakesToFindIt`, `aNameTheAccountsDontConfirmIsNotSearchedFor`, `theTextOfAFileNeverReachesTheOtherRuns`, `whatIsInAFileStaysOutOfTheSideAgent`, `whatWasFoundStaysOutOfTheNextCheck`, `briefingStaysOutOfLookupAndMatterPrompts`.
 
 **Gaps**
-- One test that puts a different secret in each source (briefing, accounts, file, earlier call, web) and goes through every request of a whole call, to see which reached which. Today each path has its own test, so a new path would have none. **Write this one first.**
 - The 20 s after which a waiting line is too old, and the 10 s and 25 s for the lists of tools.
 - `lookUpNow` while one runs by itself: that the first request is really cancelled. That the new one starts is tested.
 
@@ -101,7 +95,7 @@ When to pause is `RequestPauses`, which takes the time as input and is recorded 
 - `onChange` comes from any thread, and only when the pause changed.
 - Ending the stream cancels the request below it.
 
-**Tests:** `PauseTests` (the rules), `SlowCallTests`, `theFinalNotesAreTriedDuringAPause`, `translationWaitsWithEverythingElse`, `lookupsHeldBackByAPauseDontCount`. **Gaps:** two requests that end at the same time from two threads, and that `onChange` doesn't come without a change.
+**Tests:** `PauseTests` (the rules), `SlowCallTests`, `theFinalNotesAreTriedDuringAPause`, `translationWaitsWithEverythingElse`, `lookupsHeldBackByAPauseDontCount`. Two requests that end at the same time, and that `onChange` doesn't come without a change: `PausingAssistantTests`.
 
 ## Smaller ones
 
