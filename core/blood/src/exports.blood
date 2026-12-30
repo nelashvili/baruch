@@ -3,7 +3,7 @@ namespace baruch_core.c
 // What C and Swift call. State is behind handles; any thread may use one, but one call at a time. A call that finds its
 // handle freed, busy or of another kind returns -1. A trap returns 0: check `baruch_core_last_trap_code()`.
 
-/// A handle to a new question detector, with its patterns compiled, or 0.
+/// A handle to a new question detector, or 0. This compiles all patterns, about 2 ms, so call it before a call starts.
 @export("baruch_questions_new")
 pub fn questions_new() -> u64 {
     let detector = baruch_core.questions.Detector.new() catch { regex.Refused { .. } => return 0 }

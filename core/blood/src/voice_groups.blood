@@ -7,7 +7,8 @@ namespace baruch_core.voices
 /// clips say too little about the voice, so they get none, and the caller decides.
 ///
 /// The port of Sources/BaruchVoices/VoiceGroups.swift, which explains the settings. Sums are added up in the same
-/// order as there, so the results are the same to the last bit.
+/// order as there, so the results are the same to the last bit. One thing differs: a clip whose embedding is shorter than that of the voice
+/// it would join gets no voice, where Swift would crash.
 @derive(Copy)
 pub struct Settings {
     pub join_at: f32 = 0.5
@@ -62,6 +63,8 @@ pub fn Groups.add(mut g: Groups, embedding: [f32], seconds: f64) -> Option<i64> 
     let is_full = g.voices.len().to_i64() >= s.most
     let id = 0i64
     if best is .Some(i) && (best_score >= (if is_long { s.join_long_at } else { s.join_at }) || (is_full && is_long)) {
+        // An embedding shorter than the voice, from another model. Swift would crash here.
+        if unit.len() < g.voices[i].sum.len() { return .None }
         for k in 0..g.voices[i].sum.len() { g.voices[i].sum[k] += unit[k] * weight }
         g.voices[i].seconds += seconds
         id = g.voices[i].id
@@ -108,6 +111,8 @@ priv fn Groups.first_alike(g: Groups) -> Option<(u64, u64)> {
     let count = g.voices.len()
     for a in 0..count {
         for b in a + 1..count {
+            // Nor can a shorter one be added to a longer.
+            if g.voices[b].sum.len() < g.voices[a].sum.len() { continue }
             if cosine(normalized(g.voices[a].sum), normalized(g.voices[b].sum)) >= g.settings.merge_at {
                 return .Some((a, b))
             }

@@ -31,10 +31,10 @@ struct Times: Encodable {
 
 struct Run: Encodable { let load: Double, micros: [String: Times] }
 
-/// What a line of a call can be; the rest of the recorded texts are there to break things.
+/// What a line of a call can be: up to 400 characters.
 func usualLines(in folder: URL) throws -> [QuestionCase] {
     try lines(folder.appending(path: "question-detector.jsonl"), as: QuestionCase.self)
-        .filter { (10...400).contains($0.text.utf8.count) && ["english", "hebrew"].contains($0.language) }
+        .filter { $0.text.count <= 400 }
 }
 
 /// Two hours of clips.
@@ -56,7 +56,7 @@ extension BloodQuestions {
 func bench(with folder: URL) throws {
     let questions = try lines(folder.appending(path: "question-detector.jsonl"), as: QuestionCase.self)
     let usual = try usualLines(in: folder)
-    let long = questions.filter { $0.text.utf8.count > 400 }
+    let long = questions.filter { $0.text.count > 400 }
     let detector = try BloodQuestions()
     var loads = [0.0, 0, 0]
     getloadavg(&loads, 3)

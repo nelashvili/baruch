@@ -20,7 +20,7 @@ public func checked<Result>(_ call: () -> Result) throws(CoreTrap) -> Result {
     return result
 }
 
-/// `QuestionDetector`, in Blood. Making one compiles its patterns, so keep it. Any thread may use it.
+/// `QuestionDetector`, in Blood. Making one compiles its patterns, so do that before a call and keep it. Any thread may use it.
 public final class BloodQuestions: Sendable {
     private let handle: Mutex<UInt64>
 

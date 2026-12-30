@@ -20,10 +20,10 @@ func checkTrap() throws -> Bool {
     expect(baruch_core_last_trap_code() == 0, "the trap code is 0 again")
     let detector = try BloodQuestions()
     expect(try detector.question(in: "What does it cost?", isHebrew: false) == "What does it cost?", "another part works")
-    // A real one: a clip of another length joins a full set, which is out of bounds in Swift too.
+    // Swift itself would crash on this: a clip of another length joins a full set.
     let full = try BloodVoices(most: 1)
     _ = try full.add([1, 0, 0], seconds: 5)
-    do { _ = try full.add([1, 0], seconds: 5); expect(false, "an index out of bounds is reported") } catch { expect(true, "an index out of bounds is reported: \(error)") }
+    expect(try full.add([1, 0], seconds: 5) == nil, "a clip with a shorter embedding gets no voice, without a trap")
     let start = residentBytes()
     for _ in 0..<10_000 {
         let broken = try BloodVoices()
