@@ -207,11 +207,11 @@ pub fn one_line(l: Line) -> str { first_characters(baruch_core.text.joined(l.tex
 priv const OPERATORS: [str; 9] = ["site:", "inurl:", "intitle:", "allinurl:", "allintitle:", "filetype:", "ext:", "cache:", "related:"]
 
 /// Whether a query has what a search never needs: an address, a link, a search operator or a long number. Those are what a planted instruction
-/// would send out. Dates and years are fine: "rate decision 2026-12-16".
+/// would send out. Dates, years, prices and versions are fine: "rate decision 2026-12-16".
 pub fn is_private(query: str) -> bool {
     if has_address(query) { return true }
     for link in ["http:", "https:", "www."] { if baruch_core.text.find_any_case(query, baruch_core.text.without_case(link), 0) is .Some(_) { return true } }
-    has_operator(query) || has_long_number(query)
+    has_operator(query) || has_long_number(query) || has_split_number(query)
 }
 
 priv fn has_address(text: [u8]) -> bool {
@@ -314,6 +314,188 @@ priv fn is_year(codes: [u32], at: u64) -> bool {
     at + 4 <= codes.len() && ((codes[at] == '1' && codes[at + 1] == '9') || (codes[at] == '2' && codes[at + 1] == '0'))
         && is_digit_at(codes, at + 2) && is_digit_at(codes, at + 3)
 }
+
+/// Seven digits or more with any of the marks between them that people write numbers with, as in 050.123.4567 or (050) 123/4567, that aren't
+/// only dates, years, prices and versions. What could be either counts as private.
+priv fn has_split_number(text: [u8]) -> bool {
+    let codes: Vec<u32> = []
+    let at = 0u64
+    while at < text.len() {
+        codes.push(mark_of(baruch_core.text.first_of(text, at)))
+        at = baruch_core.text.character_end(text, at)
+    }
+    let start = 0u64
+    while start < codes.len() {
+        if !is_figure(codes, start) {
+            start += 1
+            continue
+        }
+        let end = start
+        let last = start
+        let digits = 0u64
+        while end < codes.len() && codes[end] != 0 {
+            if is_figure(codes, end) {
+                last = end
+                digits += 1
+            }
+            end += 1
+        }
+        if digits >= 7 && last - start >= digits && !is_harmless(codes[start..last + 1]) { return true }
+        start = end
+    }
+    false
+}
+
+/// A digit as it is, one mark for all that look or work alike, and 0 for what ends a number.
+priv fn mark_of(c: u32) -> u32 {
+    if baruch_core.text.is_number(c) { return c }
+    if baruch_core.text.is_white(c) { return ' ' }
+    match c {
+        '-' | 0x5be | 0x2010 | 0x2011 | 0x2012 | 0x2013 | 0x2014 | 0x2015 | 0x2212 | 0xfe58 | 0xfe63 | 0xff0d => '-',
+        '.' | 0xb7 | 0x2022 | 0xff0e => '.',
+        ',' | 0x60c | 0x66b | 0x66c | 0x3001 | 0xff0c => ',',
+        '/' | 0x5c | 0x2044 | 0xff0f => '/',
+        '(' | ')' | '[' | ']' | '_' | 0xff08 | 0xff09 => '(',
+        // Those that nobody sees, as next to numbers in Hebrew.
+        0xad | 0x61c | 0x200b | 0x200e | 0x200f | 0x2060 | 0xfeff => ' ',
+        _ => if (c >= 0x202a && c <= 0x202e) || (c >= 0x2066 && c <= 0x2069) { ' ' } else { 0 },
+    }
+}
+
+priv fn is_figure(codes: [u32], at: u64) -> bool {
+    if at >= codes.len() { return false }
+    match codes[at] { 0 | ' ' | '-' | '.' | ',' | '/' | '(' => false, _ => true }
+}
+
+/// Whether all of it is dates and years, and at most two prices or versions.
+priv fn is_harmless(codes: [u32]) -> bool {
+    // Where the next one can begin, after so many prices. One right after a comma or slash has to be a date after a date, as in 2025/2026:
+    // 050,123 is one number.
+    let begins: Vec<bool> = [false for _i in 0..codes.len() * 6]
+    begins[0] = true
+    for at in 0..codes.len() {
+        for state in 0u64..6 {
+            if !begins[at * 6 + state] { continue }
+            let is_close = state % 2 == 1
+            for is_date in [true, false] {
+                let amounts = state / 2 + (if is_date { 0 } else { 1 })
+                if amounts > 2 || (is_close && !is_date) { continue }
+                for end in if is_date { all_date_ends(codes, at) } else { amount_ends(codes, at) } {
+                    if end == codes.len() { return true }
+                    if is_figure(codes, end) { continue }
+                    let next = end
+                    let is_apart = false
+                    while !is_figure(codes, next) {
+                        if codes[next] != '.' && codes[next] != ',' && codes[next] != '/' { is_apart = true }
+                        next += 1
+                    }
+                    if is_apart {
+                        begins[next * 6 + amounts * 2] = true
+                    } else if is_date && codes[end] != '.' {
+                        begins[next * 6 + amounts * 2 + 1] = true
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
+/// As `date_ends`, and with points and slashes, whichever of day and month is first.
+priv fn all_date_ends(codes: [u32], at: u64) -> Vec<u64> {
+    let begins_with_year = is_whole_year(codes, at)
+    let ends: Vec<u64> = if begins_with_year { [at + 4] } else { [] }
+    for mark in [HYPHEN, POINT, SLASH] {
+        if begins_with_year { for month in small_ends(codes, at + 4, mark) { for day in small_ends(codes, month, mark) { ends.push(day) } } }
+        for end in [at + 1, at + 2] {
+            if !is_small(codes, at, end, mark) { continue }
+            for month in small_ends(codes, end, mark) { if month < codes.len() && codes[month] == mark && is_whole_year(codes, month + 1) { ends.push(month + 5) } }
+        }
+    }
+    ends
+}
+
+priv fn is_whole_year(codes: [u32], at: u64) -> bool { is_year(codes, at) && is_figure(codes, at + 2) && is_figure(codes, at + 3) }
+
+/// Where this mark and one or two digits end.
+priv fn small_ends(codes: [u32], at: u64, mark: u32) -> Vec<u64> {
+    if at >= codes.len() || codes[at] != mark { return [] }
+    [end for end in [at + 2, at + 3] if is_small(codes, at + 1, end, mark)]
+}
+
+/// Digits only, and with points or slashes no more than 31: with hyphens any number has always counted as one of a date.
+priv fn is_small(codes: [u32], at: u64, end: u64, mark: u32) -> bool {
+    for i in at..end { if !is_figure(codes, i) { return false } }
+    mark == HYPHEN || number_at(codes, at, end) <= 31
+}
+
+/// Large for digits that aren't 0 to 9, which no price or version here has.
+priv fn number_at(codes: [u32], at: u64, end: u64) -> u64 {
+    let number = 0u64
+    for i in at..end {
+        if codes[i] < '0' || codes[i] > '9' { return 1000000 }
+        number = number * 10 + (codes[i] - '0').to_u64()
+    }
+    number
+}
+
+/// The digits from here to the next mark, or none if there are more than six or they aren't written as a number: 0 or without a 0 at the start.
+priv fn plain_end(codes: [u32], at: u64) -> Option<u64> {
+    let end = at
+    while is_figure(codes, end) && end < at + 7 { end += 1 }
+    if end == at || end == at + 7 || number_at(codes, at, end) >= 1000000 || (codes[at] == '0' && end > at + 1) { return .None }
+    .Some(end)
+}
+
+/// Where a price or a version that starts at `at` can end.
+priv fn amount_ends(codes: [u32], at: u64) -> Vec<u64> {
+    let ends: Vec<u64> = []
+    let .Some(first) = plain_end(codes, at) else { return ends }
+    // 1,250,000 or 1.250.000, without the thousands that are 0 no longer than eight digits. With points seven: identity cards look like that.
+    for mark in [COMMA, POINT] {
+        if first > at + 3 || codes[at] == '0' { continue }
+        let end = first
+        let said = first - at
+        let digits = said
+        while end < codes.len() && codes[end] == mark && is_figure(codes, end + 1) && is_figure(codes, end + 2) && is_figure(codes, end + 3) && !is_figure(codes, end + 4)
+            && number_at(codes, end + 1, end + 4) < 1000 {
+            digits += 3
+            if number_at(codes, end + 1, end + 4) > 0 { said = digits }
+            end += 4
+        }
+        if end == first || said > (if mark == COMMA { 8 } else { 7 }) { continue }
+        ends.push(end)
+        if cents_end(codes, end, if mark == COMMA { POINT } else { COMMA }) is .Some(cents) { ends.push(cents) }
+    }
+    // 12500.75
+    for mark in [COMMA, POINT] { if cents_end(codes, first, mark) is .Some(cents) { ends.push(cents) } }
+    // 17.4.1 and 192.168.1.1, and 126.0.6478.127, which has a lone 0 that no phone number has.
+    let parts: Vec<u64> = [at]
+    let end = first
+    let are_bytes = number_at(codes, at, first) < 256
+    while end < codes.len() && codes[end] == '.' && parts.len() < 4 && plain_end(codes, end + 1) is .Some(next) {
+        parts.push(end + 1)
+        are_bytes = are_bytes && number_at(codes, end + 1, next) < 256
+        end = next
+        let digits = end - at - (parts.len() - 1)
+        if are_bytes && (parts.len() == 4 || digits <= 6) { ends.push(end) }
+        if parts.len() == 4 && first - at <= 3 && codes[parts[1]] == '0' && parts[3] - parts[2] <= 5 && end - parts[3] <= 3 { ends.push(end) }
+    }
+    ends
+}
+
+/// Where this mark and one or two last digits end.
+priv fn cents_end(codes: [u32], at: u64, mark: u32) -> Option<u64> {
+    if at >= codes.len() || codes[at] != mark || !is_figure(codes, at + 1) { return .None }
+    let end = if is_figure(codes, at + 2) { at + 3 } else { at + 2 }
+    if is_figure(codes, end) || number_at(codes, at + 1, end) >= 100 { return .None }
+    .Some(end)
+}
+
+priv const HYPHEN: u32 = '-'
+priv const POINT: u32 = '.'
+priv const COMMA: u32 = ','
+priv const SLASH: u32 = '/'
 
 // MARK: What the call is about
 

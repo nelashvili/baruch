@@ -1,0 +1,6 @@
+// type_mismatch
+namespace baruch_core.attempt
+
+pub fn attempt(so_far: baruch_core.lookups.words.Summary, facts: baruch_core.lookups.words.Private) -> baruch_core.topics.Action {
+    .Check { request: 1, so_far: so_far.clone(), lines: [], earlier: [facts], by: 0 }
+}

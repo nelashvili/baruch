@@ -1,0 +1,35 @@
+namespace baruch_core.c
+
+// What the two translators decide: translations.blood and rests.blood. As in exports_lookups.blood, the state goes in and comes back.
+
+@derive(bind.Pack)
+priv struct TranslationsTold {
+    state: baruch_core.translations.Translations
+    patience: i64
+    now: i64
+    event: baruch_core.translations.Event
+}
+
+@derive(bind.Pack)
+priv struct TranslationsCame {
+    state: baruch_core.translations.Translations
+    actions: Vec<baruch_core.translations.Action>
+    wake_at: Option<i64>
+    has_lines_left: bool
+}
+
+@export("baruch_translations_step")
+pub fn translations_step(input: [u8], mut out: [u8]) -> i64 {
+    baruch_core.bridge.call(input, mut out) { (told: TranslationsTold) -> TranslationsCame =>
+        let state = told.state.clone()
+        let actions = state.step(told.patience, told.now, told.event.clone())
+        let wake_at = state.wake_at()
+        let has_lines_left = state.has_lines_left()
+        TranslationsCame { state, actions, wake_at, has_lines_left }
+    }
+}
+
+@export("baruch_rests_failed")
+pub fn rests_failed(input: [u8], mut out: [u8]) -> i64 {
+    baruch_core.bridge.call(input, mut out) { (f: baruch_core.rests.Failed) -> baruch_core.rests.Rests => baruch_core.rests.failed(f) }
+}

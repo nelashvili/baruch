@@ -106,14 +106,14 @@ struct LookupDecision: Decodable, Equatable {
     }
 
     /// A search never needs an address, a link, a search operator or a long number, and those are what a planted instruction would send out.
-    /// Dates and years are fine: "rate decision 2026-12-16".
+    /// Dates, years, prices and versions are fine: "rate decision 2026-12-16".
     static func isPrivate(_ query: String) -> Bool {
         CoreFunction.isPrivate.ask { $0.put(query) } read: { try $0.bool() } orSwift: { LookupInSwift.isPrivate(query) }
     }
 }
 
 /// What a small model without tools makes of the talk since the last time, about the call as a whole.
-public struct MatterDecision: Decodable, Equatable {
+public struct MatterDecision: Decodable, Equatable, Sendable {
     /// The call so far, for its next turn: it never sees the same lines twice.
     let summary: String
     /// Nil if nothing from before would help, or not yet.
@@ -122,7 +122,7 @@ public struct MatterDecision: Decodable, Equatable {
     let why: String
 
     /// How much the topic is to this call. Only one that comes up in passing isn't looked into.
-    public enum Importance: String, Sendable {
+    public enum Importance: String, Sendable, CaseIterable {
         /// What the call is mainly about.
         case main
         /// The user has to decide, answer or present something in it.
@@ -143,7 +143,7 @@ public struct MatterDecision: Decodable, Equatable {
         /// The other side by its public name, for a web search. Empty for none.
         var web = ""
         /// The card with what the accounts had. Then only the web is still to be searched.
-        var card: Lookup.ID?
+        var card: Int?
         /// For the next checks, which must not ask for it again. They also write the web queries, so nothing that was found is in it.
         var remembered: String { web.isEmpty ? query : "\(query) (looked up on the web: \(web))" }
 
@@ -182,6 +182,39 @@ public struct MatterDecision: Decodable, Equatable {
         let topic = Topic(query: LookupDecision.line(try values.decode(String.self, forKey: .query)), importance: importance, why: why,
                           wantsCV: (try? values.decode(Bool.self, forKey: .cv)) ?? false, web: LookupDecision.isPrivate(web) ? "" : web)
         self.topic = topic.query.isEmpty && topic.web.isEmpty && !topic.wantsCV ? nil : topic
+    }
+}
+
+/// Which facts are on which card, each only once. Of all that decides about lookups only this sees what was found, and it makes no query.
+enum LookupCards {
+    /// Those that aren't known yet, on screen or from the briefing. A question may have brought some of them up in the meantime.
+    static func fresh(_ facts: [Lookup.Fact], known: [Lookup.Fact], most: Int) -> [Lookup.Fact] {
+        CoreFunction.freshFacts.ask {
+            $0.put(facts) { $0.put($1) }
+            $0.put(known) { $0.put($1) }
+            $0.put(count: most)
+        } read: { try $0.list { try $0.choice(of: facts) } } orSwift: { LookupInSwift.fresh(facts, known: known, most: most) }
+    }
+
+    /// What answers a question belongs on its own card, so it leaves those about the call. One that has nothing left is gone.
+    static func withoutAnswered(_ cards: [Lookup], by found: [Lookup.Fact]) -> [Lookup] {
+        let about = cards.filter(\.isAboutCall).map(\.facts)
+        guard !about.isEmpty else { return cards }
+        var left = CoreFunction.factsLeft.ask {
+            $0.put(about) { $0.put($1) { $0.put($1) } }
+            $0.put(found) { $0.put($1) }
+        } read: {
+            var places = about.makeIterator()
+            let left = try $0.list { try $0.list { [card = places.next() ?? []] in try $0.choice(of: card) } }
+            guard left.count == about.count else { throw CoreError.unreadable }
+            return left
+        } orSwift: { about.map { $0.filter { fact in !found.contains { LookupInSwift.isCovered(fact, by: $0) } } } }[...]
+        return cards.compactMap { card in
+            guard card.isAboutCall else { return card }
+            var card = card
+            card.facts = left.removeFirst()
+            return card.facts.isEmpty ? nil : card
+        }
     }
 }
 

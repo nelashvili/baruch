@@ -1,0 +1,4 @@
+// type_mismatch
+namespace baruch_core.attempt
+
+pub fn attempt(facts: baruch_core.lookups.words.Private) -> baruch_core.lookups.words.Summary { baruch_core.lookups.words.Summary.written(facts) }

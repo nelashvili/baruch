@@ -35,6 +35,8 @@ What was checked, for each: the code and the tests as they were on 29 December 2
 
 ## CallLookups
 
+When to ask, for what and where is decided in `lookups.blood`, what the call is about in `topics.blood` and which fact is on which card in `cards.blood`. `LookupFlow` and `TopicFlow` have the same in Swift, which answers when the core fails. The state is with the Swift side and goes to the core with each event, so a trap loses nothing. `CallLookups` keeps the texts, writes the prompts, and sends the requests. What they bring never goes to the two flows, only which request had something, and for the web whether the name is right.
+
 **In:** each finished line, what the talk was (`conversation`, the last 4,000), where it may look (`allowed`, and `files`), earlier calls, `lookUpNow`. **Out:** `shown`, `ended`, the usage, and for tests a trace.
 
 **One lookup.** A line with a cue, or one that touches on a file (at most every 20 s), waits 1 s. Then a small model without tools decides where to look and for what (at most 10 s), and one run looks there. All of it has 25 s, the accounts' list of tools at most 10 s of that. One at a time; of the lines that come meanwhile the latest counts, unless it is 20 s old. At most 12 by themselves in a call, 3 facts each. What was looked up already isn't again, except by hand.
@@ -51,16 +53,16 @@ What was checked, for each: the code and the tests as they were on 29 December 2
 - A query that looks private (`isPrivate`) is not sent to the web.
 - What was turned off meanwhile is not used, also when the reply is already on its way.
 - A fact from a file goes when the file goes. What was found stays after `stop`.
+- A request that doesn't end is given up 5 s after its time. An assistant ends its own, which also tells whether to leave the AI alone. What comes later is dropped.
+- Asked for once more, a fact comes back in place of the card it was on.
 - One held back by a pause doesn't count and isn't a failure. A failed choice does count, or it could fail all call long.
 - The transcripts of earlier calls are files only while the run that reads them goes on, also after a crash or quitting. A call deleted meanwhile isn't used.
 
-**Tests:** `LookupTests`, `LookupLockTests`, `MatterTests`, `CallFileTests`, `SlowCallTests`. For the first three rules: `WholeCallTests`, which puts a different secret in each source and checks every request of a call, `theWebGetsOnlyTheQueryAndTheAccountsOnlyWhatItTakesToFindIt`, `aNameTheAccountsDontConfirmIsNotSearchedFor`, `theTextOfAFileNeverReachesTheOtherRuns`, `whatIsInAFileStaysOutOfTheSideAgent`, `whatWasFoundStaysOutOfTheNextCheck`, `briefingStaysOutOfLookupAndMatterPrompts`.
-
-**Gaps**
-- The 20 s after which a waiting line is too old, and the 10 s and 25 s for the lists of tools.
-- `lookUpNow` while one runs by itself: that the first request is really cancelled. That the new one starts is tested.
+**Tests:** `RecordedLookupFlows` (whole calls, step by step, also with a core that traps at each reply, and for each request what it may know), `FlowsInBothLanguages`, `lookups_tests.blood`, `topics_tests.blood`, `LookupTests`, `LookupTimeTests` (with the time in the test's hands), `LookupLockTests`, `MatterTests`, `CallFileTests`, `SlowCallTests`. For the first three rules: `WholeCallTests`, which puts a different secret in each source and checks every request of a call, `theWebGetsOnlyTheQueryAndTheAccountsOnlyWhatItTakesToFindIt`, `aNameTheAccountsDontConfirmIsNotSearchedFor`, `theTextOfAFileNeverReachesTheOtherRuns`, `whatIsInAFileStaysOutOfTheSideAgent`, `whatWasFoundStaysOutOfTheNextCheck`, `briefingStaysOutOfLookupAndMatterPrompts`.
 
 ## LineTranslator
+
+What comes next, and when to ask about a language, is decided in `translations.blood`, with `TranslationQueue` as the same in Swift. As for the lookups, the state is with the Swift side. Lines, questions and languages are numbers there, and `LineTranslator` keeps the texts and sends the requests.
 
 **In:** finished lines with their language, lines from before, the questions on screen, lines that are gone, `downloaded`. **Out:** `lines`, `questions`, whether a language is missing or can't be translated.
 
@@ -72,7 +74,7 @@ What was checked, for each: the code and the tests as they were on 29 December 2
 
 **Must hold:** of answers about a language that overlap, the one asked for last counts. A line that is gone gets no translation. A text that never comes back doesn't hold up the rest.
 
-**Tests:** `LineTranslatorTests`. **Gap:** that `finish` returns at once while only a download is missing.
+**Tests:** `RecordedTranslations` (whole calls, step by step, also with a core that traps at whatever comes during a translation), `TranslationsInBothLanguages`, `translations_tests.blood`, `LineTranslatorTests`.
 
 ## CallTranslator
 
@@ -81,9 +83,11 @@ What was checked, for each: the code and the tests as they were on 29 December 2
 - 5 s for a line. After 2 failures in a row the AI rests 120 s (20 s on the phone); at a limit, or when it isn't there or signed in, at once and for 600 s.
 - A failure, a pause or a rest always leads to macOS. A pause isn't a failure.
 
+How long the AI rests is in `rests.blood`, with `TranslationRests` in Swift.
+
 **Must hold:** the line is tagged as text to translate and can't close its tag. Nothing is made ready for a call that is over. A reply that says more than the line isn't shown.
 
-**Tests:** `CallTranslatorTests`, `LineTranslationTests`. **Gap:** that the AI is asked again after the rest.
+**Tests:** `CallTranslatorTests`, `LineTranslationTests`.
 
 ## PausingAssistant
 
@@ -106,5 +110,5 @@ When to pause is `RequestPauses`, which takes the time as input and is recorded 
 
 ## For the redesign
 
-- Every timer above reads the real clock, and `lookupPrompt`, `matterPrompt` and `CallTally.values` ask for the time themselves. With the time as input, all of this can be recorded as `RequestPauses` is.
+- What is still in Swift reads the real clock, and `lookupPrompt`, `matterPrompt` and `CallTally.values` ask for the time themselves. With the time as input, all of this can be recorded as `RequestPauses` is.
 - What differs between Mac and phone is only the length of the translator's rest and who else can translate.

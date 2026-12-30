@@ -1,0 +1,397 @@
+namespace baruch_core.topics
+
+// What the call is about: when a small model is asked, which of its topics is looked into, in the user's accounts and then maybe on the web,
+// and which gets one more try. The rest of `CallLookups`. As in lookups.blood, the host keeps the state, sends the requests and keeps what
+// they bring. Nobody asked for any of it, so whatever goes wrong stays unseen.
+//
+// What was read in the accounts never comes here, only that there was something, and whether the name for the web is right.
+
+@derive(Copy, Eq, Show, bind.Pack)
+pub struct Settings {
+    /// So much new talk, and so long since the last one, until the next check.
+    pub words: u64 = 30
+    pub interval: i64 = 30000
+    /// For a topic, from its check on. It answers no question, so it may take its time to read.
+    pub limit: i64 = 75000
+    pub check_limit: i64 = 25000
+    /// On a busy Mac that alone can take ten seconds.
+    pub listing_limit: i64 = 25000
+    /// In characters. About eight minutes of talk, for when checks failed or waited for a long run.
+    pub longest_talk: u64 = 6000
+    /// Topics that are looked into in one call. It counts topics, not runs: the one more try, or the web or the CV wanted later, doesn't
+    /// count, since each comes at most once for a topic and without it what was paid for would stay half done.
+    pub most: u64 = 3
+    /// As in lookups.blood.
+    pub grace: i64 = 5000
+}
+
+/// As in lookups.blood.
+@derive(Copy, Eq, Show, bind.Pack)
+pub struct Moment {
+    pub at: i64
+    pub is_check_paused: bool = false
+    pub are_accounts_paused: bool = false
+}
+
+@derive(Copy, Eq, Show, bind.Pack)
+pub enum Importance { Main, Needed, Passing }
+
+/// All that a run in the accounts gets to know of the call. A small model wrote it, from the talk and its own summary.
+@derive(Eq, Show, bind.Pack)
+pub struct Topic {
+    /// The history to look for.
+    pub query: baruch_core.lookups.words.Query
+    /// None if the model didn't say. It did pick the topic, so that one is looked into: losing what the call is about is worse than one
+    /// lookup too many.
+    pub importance: Option<Importance>
+    /// In a few words. Only to be told.
+    pub why: str
+    /// The user has to present themselves.
+    pub wants_cv: bool
+    /// The other side by its public name, for a web search. Empty for none.
+    pub web: baruch_core.lookups.words.Query
+    /// The card with what the accounts had. Then only the web is still to be searched.
+    pub card: Option<u64>
+}
+
+@derive(Eq, Show, bind.Pack)
+pub enum Event {
+    /// Every finished line, whoever said it and however late.
+    Heard { line: u64, length: u64, words: u64 }
+    /// What the check made of the talk, and the topic if there is one.
+    Checked { request: u64, summary: baruch_core.lookups.words.Summary, topic: Option<Topic> }
+    Listed { request: u64 }
+    /// What the accounts had: whether there was anything new, and whether the name for the web is the right one. Nothing else of it.
+    Read { request: u64, has_facts: bool, is_right_for_web: bool }
+    Searched { request: u64, has_facts: bool }
+    Failed { request: u64, problem: baruch_core.lookups.Problem }
+    Allowed { accounts: bool, web: bool }
+    Quiet { is_on: bool }
+    Tick
+    Stop
+}
+
+/// `by` is when the request has to be done. `began` is when the topic's check was asked for.
+@derive(Eq, Show, bind.Pack)
+pub enum Action {
+    Check { request: u64, so_far: baruch_core.lookups.words.Summary, lines: Vec<u64>, earlier: Vec<baruch_core.lookups.words.Query>, by: i64 }
+    /// What came of a check. Only to be told.
+    Raised { topic: Option<Topic>, began: i64 }
+    /// There were enough topics already. Only to be told.
+    Dropped { query: baruch_core.lookups.words.Query }
+    ListTools { request: u64, by: i64 }
+    ReadAccounts { request: u64, topic: Topic, tools: baruch_core.lookups.words.ToolList, by: i64 }
+    SearchWeb { request: u64, query: baruch_core.lookups.words.WebQuery, by: i64 }
+    Cancel { request: u64 }
+    /// What the accounts had goes on a card of its own.
+    Ended { card: u64, query: baruch_core.lookups.words.Query, facts: Option<baruch_core.lookups.words.Private>, began: i64 }
+    /// What the web had goes on the same card.
+    Added { card: u64, facts: Option<baruch_core.lookups.words.Private>, began: i64 }
+    WentWrong { card: u64, query: baruch_core.lookups.words.Query, problem: baruch_core.lookups.Problem, is_web: bool, began: i64 }
+}
+
+@derive(Copy, Eq, Show, bind.Pack)
+priv struct Unread {
+    line: u64
+    length: u64
+    words: u64
+}
+
+@derive(Eq, Show, bind.Pack)
+priv struct Run {
+    began: i64
+    request: u64
+    by: i64
+    stage: Stage
+}
+
+@derive(Eq, Show, bind.Pack)
+priv enum Stage {
+    /// With the last line it was sent.
+    Checking { last_line: u64 }
+    Listing { looking: Looking }
+    Reading { looking: Looking }
+    Searching { looking: Looking }
+}
+
+/// The topic being looked into. `is_retry` if this is its one more try.
+@derive(Eq, Show, bind.Pack)
+priv struct Looking {
+    topic: Topic
+    is_retry: bool
+    card: u64
+}
+
+/// The whole state. It has the queries and the summary in it, so it stays in memory, but nothing that was found.
+@derive(Eq, Show, bind.Pack)
+pub struct Topics {
+    priv accounts: bool = false
+    priv web: bool = false
+    priv is_quiet: bool = false
+    priv is_over: bool = false
+    /// Said since the last check that worked, and what that one made of everything before.
+    priv unread: Vec<Unread> = []
+    priv so_far: baruch_core.lookups.words.Summary
+    priv last_check: Option<i64> = .None
+    /// Looked into already. A question about one of them is still worth its own lookup.
+    priv topics: Vec<Topic> = []
+    /// Those that went wrong or were called off. Each gets one more try, at a later check that has nothing new.
+    priv failed: Vec<Topic> = []
+    priv run: Option<Run> = .None
+    priv next_id: u64 = 1
+}
+
+pub fn Topics.new() -> Topics { Topics { so_far: baruch_core.lookups.words.Summary.written("") } }
+
+pub fn Topics.step(mut t: Topics, settings: Settings, now: Moment, move event: Event) -> Vec<Action> {
+    let out: Vec<Action> = []
+    if t.is_over { return out }
+    if t.run is .Some(run) && now.at - settings.grace >= run.by {
+        out.push(.Cancel { request: run.request })
+        t.failed_with(.TimedOut, mut out)
+    }
+    match move event {
+        .Heard { line, length, words } => if !t.is_quiet { t.heard(settings, now, Unread { line, length, words }, mut out) },
+        .Checked { request, summary, topic } => t.checked(settings, now, request, move summary, move topic, mut out),
+        .Listed { request } => t.listed(settings, now, request, mut out),
+        .Read { request, has_facts, is_right_for_web } => t.read(settings, now, request, has_facts, is_right_for_web, mut out),
+        .Searched { request, has_facts } => t.searched(request, has_facts, mut out),
+        .Failed { request, problem } => if t.run is .Some(run) && run.request == request { t.failed_with(problem, mut out) },
+        .Allowed { accounts, web } => t.allow(settings, now, accounts, web, mut out),
+        .Quiet { is_on } => {
+            // After it, it goes by what is said from then on. A topic that was called off comes back at a later check: it is still what the
+            // call is about.
+            if is_on && !t.is_quiet {
+                t.unread.clear()
+                t.call_off(mut out)
+            }
+            t.is_quiet = is_on
+        }
+        .Tick => {}
+        .Stop => {
+            t.call_off(mut out)
+            t.is_over = true
+        }
+    }
+    out
+}
+
+/// When to send the next `Tick`, if nothing else happens before.
+pub fn Topics.wake_at(t: Topics, settings: Settings) -> Option<i64> {
+    if t.run is .Some(run) { .Some(run.by + settings.grace) } else { .None }
+}
+
+priv fn Topics.new_id(mut t: Topics) -> u64 {
+    let id = t.next_id
+    t.next_id += 1
+    id
+}
+
+priv fn Topics.heard(mut t: Topics, settings: Settings, now: Moment, line: Unread, mut out: Vec<Action>) {
+    if !t.accounts { return t.unread.clear() }
+    t.unread.push(line)
+    let length = 0u64
+    for l in t.unread { length += l.length }
+    let first = 0u64
+    while length > settings.longest_talk && first + 1 < t.unread.len() {
+        length -= t.unread[first].length
+        first += 1
+    }
+    if first > 0 { t.unread = t.unread.slice(first, t.unread.len()) }
+    // With no new topic left to look into, a check can only bring more of an earlier one, so it needn't be asked as often.
+    let interval = if t.topics.len() < settings.most { settings.interval } else { settings.interval * 4 }
+    if t.run is .Some(_) || now.is_check_paused { return }
+    if t.last_check is .Some(at) && now.at - at < interval { return }
+    let words = 0u64
+    for l in t.unread { words += l.words }
+    if words < settings.words { return }
+    t.last_check = .Some(now.at)
+    let request = t.new_id()
+    let by = now.at + settings.check_limit
+    out.push(.Check { request, so_far: t.so_far.clone(), lines: [l.line for l in t.unread], earlier: [topic.query.remembered(topic.web) for topic in t.topics], by })
+    t.run = .Some(Run { began: now.at, request, by, stage: .Checking { last_line: line.line } })
+}
+
+/// Ends the run under way, and gives what it was looking into.
+priv fn Topics.take_looking(mut t: Topics) -> Option<Looking> {
+    let .Some(run) = std.mem.replace(mut t.run, .None) else { return .None }
+    match move run.stage {
+        .Checking { .. } => .None,
+        .Listing { looking } | .Reading { looking } | .Searching { looking } => .Some(looking),
+    }
+}
+
+priv fn Topics.call_off(mut t: Topics, mut out: Vec<Action>) {
+    if t.run is .Some(run) { out.push(.Cancel { request: run.request }) }
+    if t.take_looking() is .Some(looking) { t.failed.push(looking.topic) }
+}
+
+/// The request under way brought nothing. After a check that failed the same lines come again with the next one.
+priv fn Topics.failed_with(mut t: Topics, problem: baruch_core.lookups.Problem, mut out: Vec<Action>) {
+    let .Some(run) = t.run else { return }
+    let began = run.began
+    let is_web = run.stage is .Searching { .. }
+    if t.take_looking() is .Some(looking) { t.went_wrong(looking, problem, is_web, began, mut out) }
+}
+
+priv fn Topics.went_wrong(mut t: Topics, move looking: Looking, problem: baruch_core.lookups.Problem, is_web: bool, began: i64, mut out: Vec<Action>) {
+    // One held back by a pause wasn't tried.
+    if problem != .Paused { out.push(.WentWrong { card: looking.card, query: looking.topic.query.clone(), problem, is_web, began }) }
+    if problem == .Paused || !looking.is_retry { t.failed.push(looking.topic) }
+}
+
+priv fn Topics.place_of(topics: Vec<Topic>, query: baruch_core.lookups.words.Query) -> Option<u64> {
+    for back in 1..=topics.len() { if topics[topics.len() - back].query.is_same(query) { return .Some(topics.len() - back) } }
+    .None
+}
+
+/// It may have been turned off since the question was sent.
+priv fn Topics.allowed_part(t: Topics, move topic: Topic) -> Topic {
+    if t.web { topic } else { Topic { web: baruch_core.lookups.words.Query.chosen(""), ..topic } }
+}
+
+priv fn Topic.plain(t: Topic) -> baruch_core.replies.Topic {
+    baruch_core.replies.Topic { query: t.query.text(), wants_cv: t.wants_cv, web: t.web.text() }
+}
+
+/// What of it is still to be looked up. The web or the CV may turn out to be wanted only after the rest was found.
+priv fn Topics.unseen(t: Topics, move topic: Topic) -> Option<Topic> {
+    let left = baruch_core.replies.unseen(baruch_core.replies.Topics { topic: topic.plain(), earlier: [it.plain() for it in t.topics] })
+    let .Some(rest) = left else { return .None }
+    .Some(Topic { query: baruch_core.lookups.words.Query.chosen(rest.query), wants_cv: rest.wants_cv, web: baruch_core.lookups.words.Query.chosen(rest.web), ..topic })
+}
+
+priv fn Topics.checked(mut t: Topics, settings: Settings, now: Moment, request: u64, move summary: baruch_core.lookups.words.Summary, move raised: Option<Topic>, mut out: Vec<Action>) {
+    let .Some(run) = t.run else { return }
+    if run.request != request { return }
+    let .Checking { last_line } = run.stage else { return }
+    let began = run.began
+    let last = last_line
+    t.run = .None
+    t.so_far = summary
+    for i in 0..t.unread.len() {
+        if t.unread[i].line == last {
+            t.unread = t.unread.slice(i + 1, t.unread.len())
+            break
+        }
+    }
+    let topic: Option<Topic> = if raised is .Some(new) { t.unseen(t.allowed_part(new.clone())) } else { .None }
+    // One that only lacks the web waits for it.
+    let retry: Option<u64> = .None
+    for i in 0..t.failed.len() { if retry is .None && (t.failed[i].card is .None || t.web) { retry = .Some(i) } }
+    // Not among the topics, so it may be raised again once the talk turns to it.
+    if topic is .Some(new) {
+        let is_passing = new.importance == .Some(.Passing)
+        if is_passing || (t.topics.len() >= settings.most && Topics.place_of(t.topics, new.query) is .None) {
+            out.push(.Raised { topic: .Some(new.clone()), began })
+            if !is_passing { out.push(.Dropped { query: new.query.clone() }) }
+            if retry is .None { return }
+            topic = .None
+        }
+    }
+    let is_retry = topic is .None && retry is .Some(_)
+    let place: Option<u64> = if is_retry { retry } else { .None }
+    if topic is .Some(new) { for i in 0..t.failed.len() { if place is .None && t.failed[i].query.is_same(new.query) { place = .Some(i) } } }
+    let had_web = false
+    if place is .Some(at) {
+        let failed = try { t.failed.remove(at)? } catch { std.NotFound { .. } => return }
+        had_web = !failed.web.is_empty()
+        // More is wanted of one that went wrong: one run brings both.
+        let whole = if topic is .Some(new) { new.clone() } else { failed.clone() }
+        if whole.web.is_empty() { whole.web = failed.web.clone() }
+        whole.wants_cv = whole.wants_cv || failed.wants_cv
+        topic = .Some(t.allowed_part(whole))
+    }
+    out.push(.Raised { topic: topic.clone(), began })
+    let .Some(wanted) = topic else { return }
+    if Topics.place_of(t.topics, wanted.query) is .Some(at) {
+        // Without the web this time, it may still be searched for when that is on again.
+        if !wanted.web.is_empty() || had_web { t.topics[at].web = wanted.web.clone() }
+        t.topics[at].wants_cv = t.topics[at].wants_cv || wanted.wants_cv
+    } else {
+        t.topics.push(wanted.clone())
+    }
+    t.look_into(settings, now, wanted.clone(), is_retry, began, mut out)
+}
+
+priv fn Topics.look_into(mut t: Topics, settings: Settings, now: Moment, move topic: Topic, is_retry: bool, began: i64, mut out: Vec<Action>) {
+    if topic.card is .Some(card) { return t.search_web(settings, now, Looking { topic, is_retry, card }, began, mut out) }
+    let looking = Looking { topic, is_retry, card: t.new_id() }
+    if now.are_accounts_paused { return t.went_wrong(looking, .Paused, false, began, mut out) }
+    let by = std.num.min(now.at + settings.listing_limit, began + settings.limit)
+    if by <= now.at { return t.went_wrong(looking, .TimedOut, false, began, mut out) }
+    // Listed anew each time, as for the other lookups.
+    let request = t.new_id()
+    out.push(.ListTools { request, by })
+    t.run = .Some(Run { began, request, by, stage: .Listing { looking } })
+}
+
+priv fn Topics.listed(mut t: Topics, settings: Settings, now: Moment, request: u64, mut out: Vec<Action>) {
+    let .Some(run) = t.run else { return }
+    if run.request != request || !(run.stage is .Listing { .. }) { return }
+    let began = run.began
+    let .Some(looking) = t.take_looking() else { return }
+    let by = began + settings.limit
+    if by <= now.at { return t.went_wrong(looking, .TimedOut, false, began, mut out) }
+    let next = t.new_id()
+    out.push(.ReadAccounts { request: next, topic: looking.topic.clone(), tools: baruch_core.lookups.words.ToolList.of(request), by })
+    t.run = .Some(Run { began, request: next, by, stage: .Reading { looking } })
+}
+
+priv fn Topics.read(mut t: Topics, settings: Settings, now: Moment, request: u64, has_facts: bool, is_right_for_web: bool, mut out: Vec<Action>) {
+    let .Some(run) = t.run else { return }
+    if run.request != request || !(run.stage is .Reading { .. }) { return }
+    let began = run.began
+    let .Some(looking) = t.take_looking() else { return }
+    // Before the web is searched, which can take as long again.
+    let facts: Option<baruch_core.lookups.words.Private> = if has_facts { .Some(baruch_core.lookups.words.Private.new(request, .Accounts)) } else { .None }
+    out.push(.Ended { card: looking.card, query: looking.topic.query.clone(), facts, began })
+    // Facts about another company of that name are worse than none.
+    if looking.topic.web.is_empty() || !is_right_for_web { return }
+    looking.topic.card = .Some(looking.card)
+    t.search_web(settings, now, looking, began, mut out)
+}
+
+/// Its query was written before, from the talk alone. One that fails is tried once more, without the accounts.
+priv fn Topics.search_web(mut t: Topics, settings: Settings, now: Moment, move looking: Looking, began: i64, mut out: Vec<Action>) {
+    if !t.web { return t.went_wrong(looking, .Paused, true, began, mut out) }
+    let by = began + settings.limit
+    if by <= now.at { return t.went_wrong(looking, .TimedOut, true, began, mut out) }
+    let .Some(query) = looking.topic.web.for_web() else { return }
+    let request = t.new_id()
+    out.push(.SearchWeb { request, query, by })
+    t.run = .Some(Run { began, request, by, stage: .Searching { looking } })
+}
+
+priv fn Topics.searched(mut t: Topics, request: u64, has_facts: bool, mut out: Vec<Action>) {
+    let .Some(run) = t.run else { return }
+    if run.request != request || !(run.stage is .Searching { .. }) { return }
+    let began = run.began
+    let .Some(looking) = t.take_looking() else { return }
+    out.push(.Added { card: looking.card, facts: if has_facts { .Some(baruch_core.lookups.words.Private.new(request, .Web)) } else { .None }, began })
+}
+
+priv fn Topics.allow(mut t: Topics, settings: Settings, now: Moment, accounts: bool, web: bool, mut out: Vec<Action>) {
+    let loses = (t.accounts && !accounts) || (t.web && !web)
+    t.accounts = accounts
+    t.web = web
+    if !loses { return }
+    if !accounts { return t.call_off(mut out) }
+    if web { return }
+    let .Some(run) = t.run else { return }
+    let needs_web = match run.stage {
+        .Checking { .. } => false,
+        .Listing { looking } | .Reading { looking } | .Searching { looking } => !looking.topic.web.is_empty(),
+    }
+    if !needs_web { return }
+    out.push(.Cancel { request: run.request })
+    let .Some(looking) = t.take_looking() else { return }
+    // What the accounts had is on screen. Only the web is left, and it waits until it is allowed again.
+    if looking.topic.card is .Some(_) { return t.failed.push(looking.topic) }
+    // Otherwise it goes on without the web, from the start.
+    let topic = looking.topic.clone()
+    t.failed.retain { other => other != topic }
+    topic.web = baruch_core.lookups.words.Query.chosen("")
+    if Topics.place_of(t.topics, topic.query) is .Some(at) { t.topics[at].web = baruch_core.lookups.words.Query.chosen("") }
+    t.look_into(settings, now, topic, false, now.at, mut out)
+}

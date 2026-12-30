@@ -141,13 +141,13 @@
 {"call":"isPrivate","in":"1234 - 5678","out":true}
 {"call":"isPrivate","in":"123 4567 8","out":true}
 {"call":"isPrivate","in":"+972501234567","out":true}
-{"call":"isPrivate","in":"1234.5678","out":false}
+{"call":"isPrivate","in":"1234.5678","out":true}
 {"call":"isPrivate","in":"12,345,678","out":false}
 {"call":"isPrivate","in":"٠١٢٣٤٥٦٧","out":true}
 {"call":"isPrivate","in":"１２３４５６７８","out":true}
-{"call":"isPrivate","in":"1234 5678","out":false}
-{"call":"isPrivate","in":"1234\n5678","out":false}
-{"call":"isPrivate","in":"1234–5678","out":false}
+{"call":"isPrivate","in":"1234 5678","out":true}
+{"call":"isPrivate","in":"1234\n5678","out":true}
+{"call":"isPrivate","in":"1234–5678","out":true}
 {"call":"isPrivate","in":"Fed rate decision 2026-12-16","out":false}
 {"call":"isPrivate","in":"VAT rate Israel 2025 2026","out":false}
 {"call":"isPrivate","in":"strike on 16-12-2026","out":false}

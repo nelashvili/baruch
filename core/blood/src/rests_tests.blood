@@ -1,0 +1,11 @@
+namespace baruch_core.rests
+
+priv fn after(before: Rests, problem: Problem) -> Rests { failed(Failed { before, problem, pause: 120000, now: 1000 }) }
+
+test "it rests after two failures in a row, and at once for what doesn't pass" {
+    let fresh = Rests { failures: 0, until: .None }
+    let once = after(fresh, .Other)
+    assert once.until is .None
+    assert after(once, .Other).until == .Some(121000)
+    for problem in [Problem.UsageLimit, Problem.NotLoggedIn, Problem.NotInstalled, Problem.Unavailable] { assert after(fresh, problem).until == .Some(601000) }
+}

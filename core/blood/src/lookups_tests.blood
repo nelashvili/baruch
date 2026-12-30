@@ -1,305 +1,237 @@
 namespace baruch_core.lookups
 
+// core/fixtures/lookup-flows.jsonl holds this to what the Swift did, together with the host, and FlowsInBothLanguages to today's Swift on made-up
+// events.
+
 priv fn query(text: str) -> baruch_core.lookups.words.Query { baruch_core.lookups.words.Query.chosen(text) }
 
-priv fn flow(settings: Settings) -> Lookups {
-    let l = Lookups.new(settings)
-    let _ = l.step(0, .Allowed { accounts: true, web: true })
-    l
-}
-priv fn early() -> Lookups { flow(Settings { lists_early: true }) }
+/// A flow with its settings.
+priv struct Flow { l: Lookups, settings: Settings }
 
-priv fn heard(line: u64) -> Event { .Heard { line, reason: .Words } }
-priv fn chosen(request: u64, kind: Option<Kind>, text: str) -> Event {
-    .Chosen { request, kind, query: query(text), last_line: 100 }
+priv fn flow() -> Flow {
+    let f = Flow { l: Lookups {}, settings: Settings {} }
+    let _ = f.step(0, .Allowed { accounts: true, web: true })
+    f
 }
+priv fn Flow.step(mut f: Flow, at: i64, move event: Event) -> Vec<Action> { f.l.step(f.settings, Moment { at }, event) }
+priv fn Flow.is_busy(f: Flow) -> bool { f.l.run is .Some(_) }
+priv fn Flow.wake_at(f: Flow) -> Option<i64> { f.l.wake_at(f.settings) }
 
-/// The request in these actions that asks for a choice, a listing or a search. 0 if there is none.
-priv fn choice_in(actions: Vec<Action>) -> u64 {
-    for a in actions { if a is .Choose { request, .. } { return request } }
-    0
-}
-priv fn listing_in(actions: Vec<Action>) -> u64 {
-    for a in actions { if a is .ListTools { request, .. } { return request } }
-    0
-}
-priv fn search_in(actions: Vec<Action>) -> u64 {
+priv fn heard(line: u64) -> Event { .Heard { line, reason: .Some(.Words), is_late: false } }
+priv fn chosen(request: u64, kind: Option<Kind>, text: str) -> Event { .Chosen { request, kind, query: query(text), last_line: .Some(100) } }
+priv fn other() -> Problem { .Other }
+
+/// The last request in these actions. 0 if there is none.
+priv fn request_in(actions: Vec<Action>) -> u64 {
+    let last = 0u64
     for a in actions {
         match a {
-            .SearchFiles { request, .. } | .SearchAccounts { request, .. } | .SearchWeb { request, .. } => return request,
+            .Choose { request, .. } | .ListTools { request, .. } | .SearchFiles { request, .. } | .SearchAccounts { request, .. } | .SearchWeb { request, .. } => last = request,
             _ => {}
         }
     }
-    0
+    last
 }
 
 /// Goes from a line to the choice.
-priv fn candidate(mut l: Lookups, now: i64, line: u64) -> Vec<Action> {
-    let _ = l.step(now, heard(line))
-    l.step(now + 1000, .Tick)
+priv fn candidate(mut f: Flow, at: i64, line: u64) -> Vec<Action> {
+    let _ = f.step(at, heard(line))
+    f.step(at + 1000, .Tick)
 }
 
-/// One whole lookup by itself. Begins at `now` and is over 3 seconds later.
-priv fn look_up(mut l: Lookups, now: i64, kind: Kind, text: str, facts: Option<u64>) -> Vec<Action> {
-    let choice = choice_in(candidate(mut l, now, 1))
-    let next = l.step(now + 2000, chosen(choice, .Some(kind), text))
-    let listing = listing_in(next)
-    if listing > 0 { next = l.step(now + 2500, .Listed { request: listing, tools: 7 }) }
-    let search = search_in(next)
+/// One whole lookup by itself. Begins at `at` and is over 3 seconds later.
+priv fn look_up(mut f: Flow, at: i64, kind: Kind, text: str, has_facts: bool) -> Vec<Action> {
+    let next = f.step(at + 2000, chosen(request_in(candidate(mut f, at, 1)), .Some(kind), text))
+    if kind == .Accounts && request_in(next) > 0 { next = f.step(at + 2500, .Listed { request: request_in(next) }) }
+    let search = request_in(next)
     if search == 0 { return next }
-    l.step(now + 3000, .Found { request: search, facts })
+    f.step(at + 3000, .Found { request: search, has_facts })
+}
+
+priv fn has_ended(actions: Vec<Action>) -> bool {
+    for a in actions { if a is .Ended { .. } { return true } }
+    false
 }
 
 test "a line leads to a choice, the tools, a search and its facts" {
-    let l = flow(Settings {})
-    assert l.step(0, heard(5)) == [Action.GetChoiceReady]
-    assert l.wake_at() == .Some(1000)
-    assert l.step(999, .Tick).len() == 0
-    assert l.step(1000, .Tick) == [Action.Choose { request: 2, earlier: [], cued: .Some(5), dealt_with: .None, is_by_hand: false, by: 11000 }]
+    let f = flow()
+    assert f.step(0, heard(5)) == [Action.Noticed { line: 5 }, Action.Began { lookup: 1, is_by_hand: false }]
+    assert f.wake_at() == .Some(1000)
+    assert f.step(999, .Tick).is_empty()
+    assert f.step(1000, .Tick) == [Action.Choose { request: 2, earlier: [], cued: .Some(5), dealt_with: .None, is_by_hand: false, by: 11000 }]
     // Not before the accounts are chosen.
-    assert l.step(3000, chosen(2, .Some(.Accounts), "renewal date")) == [Action.ListTools { request: 3, by: 13000 }]
-    let tools = baruch_core.lookups.words.ToolList.new(7, false)
-    assert l.step(5000, .Listed { request: 3, tools: 7 })
-        == [Action.SearchAccounts { request: 4, query: query("renewal date"), tools, is_by_hand: false, by: 26000 }]
-    let facts = baruch_core.lookups.words.Private.new(9, .Accounts)
-    assert l.step(9000, .Found { request: 4, facts: .Some(9) })
-        == [Action.Ended { lookup: 1, is_by_hand: false, kind: .Some(.Accounts), query: .Some(query("renewal date")), result: .Found { facts } }]
-    assert !l.is_busy() && l.wake_at() == .None && l.automatic_count() == 1
+    assert f.step(3000, chosen(2, .Some(.Accounts), "renewal date"))
+        == [Action.Decided { kind: .Some(.Accounts), query: query("renewal date") }, Action.ListTools { request: 3, by: 13000 }]
+    let tools = baruch_core.lookups.words.ToolList.of(3)
+    assert f.step(5000, .Listed { request: 3 }) == [Action.SearchAccounts { request: 4, query: query("renewal date"), tools, is_by_hand: false, by: 26000 }]
+    let facts = baruch_core.lookups.words.Private.new(4, .Accounts)
+    assert f.step(9000, .Found { request: 4, has_facts: true })
+        == [Action.Ended { lookup: 1, kind: .Some(.Accounts), query: query("renewal date"), result: .Found { facts } }]
+    assert !f.is_busy() && f.wake_at() == .None && f.l.count == 1
 }
 
-test "early, the tools are listed during the choice" {
-    let l = early()
-    let asked = candidate(mut l, 0, 5)
-    assert asked.len() == 2 && listing_in(asked) == 3
-    // Listed first, chosen later.
-    assert l.step(2000, .Listed { request: 3, tools: 7 }).len() == 0
-    assert search_in(l.step(2500, chosen(2, .Some(.Accounts), "renewal date"))) == 4
-    // The other way round, and each time anew.
-    let _ = l.step(4000, .Found { request: 4, facts: .None })
-    let again = candidate(mut l, 10000, 6)
-    assert l.step(11500, chosen(choice_in(again), .Some(.Accounts), "budget")).len() == 0
-    assert search_in(l.step(12500, .Listed { request: listing_in(again), tools: 8 })) > 0
+test "a late line, or one that calls for nothing, starts nothing" {
+    let f = flow()
+    assert f.step(0, .Heard { line: 1, reason: .Some(.Words), is_late: true }).is_empty()
+    assert f.step(0, .Heard { line: 2, reason: .None, is_late: false }).is_empty()
+    assert !f.is_busy()
 }
 
-test "early, a listing that isn't needed is called off" {
-    for kind in [Option.Some(Kind.Web), Option.None] {
-        let l = early()
-        let asked = candidate(mut l, 0, 5)
-        let next = l.step(2000, chosen(choice_in(asked), kind, "euro rate"))
-        assert next.contains(.Cancel { request: listing_in(asked) })
-        assert l.step(2100, .Listed { request: listing_in(asked), tools: 7 }).len() == 0
-    }
-}
-
-test "early, nothing is listed when the accounts are off or left alone" {
-    let off = early()
-    let _ = off.step(0, .Allowed { accounts: false, web: true })
-    assert listing_in(candidate(mut off, 0, 5)) == 0
-    let paused = early()
-    let _ = paused.step(0, .Paused { choice: false, accounts: true })
-    let asked = candidate(mut paused, 0, 5)
-    assert listing_in(asked) == 0
-    // It wasn't tried, so it doesn't count.
-    assert paused.step(2000, chosen(choice_in(asked), .Some(.Accounts), "budget")).len() == 0
-    assert paused.automatic_count() == 0 && !paused.is_busy()
-}
-
-test "early, a listing that fails matters only for the accounts" {
-    let l = early()
-    let asked = candidate(mut l, 0, 5)
-    let problem = Problem.Other { code: 4 }
-    assert l.step(1500, .Failed { request: listing_in(asked), problem }).len() == 0
-    assert search_in(l.step(2000, chosen(choice_in(asked), .Some(.Web), "euro rate"))) > 0
-
-    let other = early()
-    let first = candidate(mut other, 0, 5)
-    let _ = other.step(1500, .Failed { request: listing_in(first), problem })
-    let ended = other.step(2000, chosen(choice_in(first), .Some(.Accounts), "budget"))
-    assert ended == [Action.Ended { lookup: 1, is_by_hand: false, kind: .Some(.Accounts), query: .Some(query("budget")), result: .Failed { problem } }]
-}
-
-test "early, turning the accounts off calls off the listing and leaves the choice" {
-    let l = early()
-    let asked = candidate(mut l, 0, 5)
-    assert l.step(1500, .Allowed { accounts: false, web: true }) == [Action.Cancel { request: listing_in(asked) }]
-    // It can only choose what is left.
-    let ended = l.step(2000, chosen(choice_in(asked), .Some(.Accounts), "budget"))
-    assert ended == [Action.Ended { lookup: 1, is_by_hand: false, kind: .None, query: .None, result: .Nothing }]
-}
-
-test "tools listed with another lock are never used" {
-    let l = early()
-    let _ = l.step(0, .Lock { is_lifted: true })
-    let asked = candidate(mut l, 0, 5)
-    let _ = l.step(1500, .Listed { request: listing_in(asked), tools: 7 })
-    let _ = l.step(1600, .Lock { is_lifted: false })
-    let next = l.step(2000, chosen(choice_in(asked), .Some(.Accounts), "budget"))
-    assert search_in(next) == 0 && listing_in(next) > listing_in(asked)
-    // A late reply of the first listing isn't taken for the second.
-    assert l.step(2100, .Listed { request: listing_in(asked), tools: 7 }).len() == 0
-    let found = l.step(2500, .Listed { request: listing_in(next), tools: 8 })
-    assert found[0] is .SearchAccounts { tools, .. } && tools.key() == 8 && !tools.is_lifted()
-}
-
-test "a search without the lock ends when the user puts it back" {
-    let l = flow(Settings {})
-    let _ = l.step(0, .Lock { is_lifted: true })
-    let asked = candidate(mut l, 0, 5)
-    let next = l.step(2000, chosen(choice_in(asked), .Some(.Accounts), "budget"))
-    let search = search_in(l.step(2500, .Listed { request: listing_in(next), tools: 7 }))
-    assert l.step(3000, .Lock { is_lifted: false }) == [Action.Cancel { request: search }]
-    assert l.step(3100, .Found { request: search, facts: .Some(9) }).len() == 0
-}
-
-test "the whole takes 25 seconds at most" {
-    for lists_early in [false, true] {
-        let l = flow(Settings { lists_early })
-        let asked = candidate(mut l, 0, 5)
-        let next = l.step(10000, chosen(choice_in(asked), .Some(.Accounts), "budget"))
-        let listing = if lists_early { listing_in(asked) } else { listing_in(next) }
-        let search = search_in(l.step(10500, .Listed { request: listing, tools: 7 }))
-        assert l.wake_at() == .Some(26000)
-        assert l.step(25999, .Tick).len() == 0
-        let late = l.step(26000, .Found { request: search, facts: .Some(9) })
-        assert late[0] == .Cancel { request: search }
-        assert late[1] is .Ended { result, .. } && result == .Failed { problem: .TimedOut }
-        assert late.len() == 2 && !l.is_busy()
-    }
-}
-
-test "the choice and the listing have ten seconds each" {
-    let l = flow(Settings {})
-    let asked = candidate(mut l, 0, 5)
-    assert l.wake_at() == .Some(11000)
-    let ended = l.step(11000, .Tick)
-    assert ended[0] == .Cancel { request: choice_in(asked) }
-    assert ended[1] is .Ended { kind, .. } && kind is .None
+test "a request that doesn't end is given up a little after its time" {
+    let f = flow()
+    let choice = request_in(candidate(mut f, 0, 5))
+    assert f.wake_at() == .Some(16000)
+    assert f.step(15999, .Tick).is_empty()
+    let ended = f.step(16000, .Tick)
+    assert ended == [Action.Cancel { request: choice }, Action.Ended { lookup: 1, kind: .None, query: query(""), result: .Failed { problem: .TimedOut } }]
     // It counts, or it could fail all call long.
-    assert l.automatic_count() == 1
+    assert f.l.count == 1 && !f.is_busy()
+    assert f.step(16100, chosen(choice, .Some(.Web), "euro rate")).is_empty()
+}
 
-    let next = candidate(mut l, 20000, 6)
-    let listing = listing_in(l.step(23000, chosen(choice_in(next), .Some(.Accounts), "budget")))
-    assert l.wake_at() == .Some(33000)
-    assert l.step(33000, .Tick)[0] == .Cancel { request: listing }
-    assert !l.is_busy() && l.automatic_count() == 2
+test "with no time at all nothing is sent" {
+    let f = flow()
+    f.settings = Settings { limit: 0, ..f.settings }
+    let actions = f.step(0, .Ask)
+    assert request_in(actions) == 0 && has_ended(actions)
 }
 
 test "late replies to what was called off are dropped" {
-    let l = flow(Settings {})
-    let first = choice_in(candidate(mut l, 0, 5))
-    let by_hand = l.step(1500, .Ask)
-    assert by_hand[0] == .Cancel { request: first } && by_hand[1] is .Looking { .. }
-    assert l.step(1600, chosen(first, .Some(.Web), "euro rate")).len() == 0
-    assert l.step(1700, .Failed { request: first, problem: .TimedOut }).len() == 0
+    let f = flow()
+    let first = request_in(candidate(mut f, 0, 5))
+    let by_hand = f.step(1500, .Ask)
+    assert by_hand[0] == .Cancel { request: first } && by_hand[1] is .Began { .. }
+    assert f.step(1600, chosen(first, .Some(.Web), "euro rate")).is_empty()
+    assert f.step(1700, .Failed { request: first, problem: .TimedOut }).is_empty()
     // A second request changes nothing while one is on screen.
-    assert l.step(1800, .Ask).len() == 0
-    assert search_in(l.step(2000, chosen(choice_in(by_hand), .Some(.Web), "euro rate"))) > 0
+    assert f.step(1800, .Ask).is_empty()
+    assert request_in(f.step(2000, chosen(request_in(by_hand), .Some(.Web), "euro rate"))) > 0
+}
+
+test "it looks only where it may" {
+    let f = flow()
+    let _ = f.step(0, .Allowed { accounts: false, web: true })
+    let choice = request_in(candidate(mut f, 0, 5))
+    assert f.step(2000, chosen(choice, .Some(.Accounts), "budget"))
+        == [Action.Decided { kind: .None, query: query("budget") }, Action.Ended { lookup: 1, kind: .None, query: query(""), result: .Nothing }]
+    // Turned off in the middle of a listing or a search, and nothing later brings it back.
+    for is_listed in [false, true] {
+        let on = flow()
+        let last = request_in(on.step(2000, chosen(request_in(candidate(mut on, 0, 5)), .Some(.Accounts), "budget")))
+        let list = last
+        if is_listed { last = request_in(on.step(2500, .Listed { request: list })) }
+        assert on.step(3000, .Allowed { accounts: false, web: true }) == [Action.Cancel { request: last }]
+        let _ = on.step(3000, .Allowed { accounts: true, web: true })
+        assert on.step(3100, .Listed { request: list }).is_empty() && on.step(3100, .Found { request: last, has_facts: true }).is_empty()
+    }
+}
+
+test "no web search for what a search never needs" {
+    for text in ["", "Yossi 050-123-4567"] {
+        let f = flow()
+        let actions = f.step(2000, chosen(request_in(candidate(mut f, 0, 5)), .Some(.Web), text))
+        assert request_in(actions) == 0 && has_ended(actions)
+    }
 }
 
 test "a line heard during a lookup gets its own after it, unless the talk moved on" {
-    let l = flow(Settings {})
-    let asked = candidate(mut l, 0, 5)
-    assert l.step(1500, heard(6)).len() == 0
-    let next = l.step(3000, chosen(choice_in(asked), .None, ""))
-    assert next.len() == 2 && next[1] == .GetChoiceReady
-    let second = l.step(4000, .Tick)
-    assert second[0] is .Choose { cued, .. } && cued == .Some(6)
+    let f = flow()
+    let choice = request_in(candidate(mut f, 0, 5))
+    assert f.step(1500, heard(6)) == [Action.Noticed { line: 6 }]
+    assert f.step(3000, chosen(choice, .None, ""))[2] is .Began { .. }
+    assert f.step(4000, .Tick)[0] is .Choose { cued, .. } && cued == .Some(6)
 
-    let slow = flow(Settings {})
-    let first = candidate(mut slow, 0, 5)
+    let slow = flow()
+    let first = request_in(candidate(mut slow, 0, 5))
     let _ = slow.step(1500, heard(6))
-    let search = search_in(slow.step(3000, chosen(choice_in(first), .Some(.Web), "euro rate")))
-    assert slow.step(21500, .Found { request: search, facts: .None }).len() == 1
+    let search = request_in(slow.step(3000, chosen(first, .Some(.Web), "euro rate")))
+    assert slow.step(21500, .Found { request: search, has_facts: false }).len() == 1
     assert !slow.is_busy()
 }
 
 test "what was looked up isn't looked up again by itself, but comes back when asked for" {
-    let l = flow(Settings {})
-    let _ = look_up(mut l, 0, .Web, "the euro rate", .Some(9))
-    assert look_up(mut l, 10000, .Web, "Euro rate?", .Some(10)).len() == 0
-    assert l.automatic_count() == 1 && !l.is_busy()
-    let asked = l.step(20000, .Ask)
+    let f = flow()
+    let _ = look_up(mut f, 0, .Web, "the euro rate", true)
+    assert look_up(mut f, 10000, .Web, "Euro rate?", true)[1] is .Dropped { .. }
+    assert f.l.count == 1 && !f.is_busy()
+    let asked = f.step(20000, .Ask)
     assert asked[1] is .Choose { earlier, dealt_with, .. } && earlier.is_empty() && dealt_with == .Some(100)
-    let back = l.step(21000, chosen(choice_in(asked), .Some(.Web), "euro rate"))
-    assert back[0] is .ShowAgain { facts, .. } && facts.key() == 9
+    let back = f.step(21000, chosen(request_in(asked), .Some(.Web), "euro rate"))
+    assert back[1] is .ShowAgain { facts, .. } && facts.from() == .Web
     // Another place is another question.
-    assert look_up(mut l, 30000, .Accounts, "euro rate", .None).len() == 1
+    assert has_ended(look_up(mut f, 30000, .Accounts, "euro rate", false))
 }
 
 test "one that found nothing is tried again only when asked for" {
-    let l = flow(Settings {})
-    let _ = look_up(mut l, 0, .Web, "euro rate", .None)
-    assert look_up(mut l, 10000, .Web, "euro rate", .None).len() == 0
-    let asked = l.step(20000, .Ask)
-    assert search_in(l.step(21000, chosen(choice_in(asked), .Some(.Web), "euro rate"))) > 0
+    let f = flow()
+    let _ = look_up(mut f, 0, .Web, "euro rate", false)
+    assert !has_ended(look_up(mut f, 10000, .Web, "euro rate", false))
+    let asked = f.step(20000, .Ask)
+    assert request_in(f.step(21000, chosen(request_in(asked), .Some(.Web), "euro rate"))) > 0
 }
 
 test "twelve by themselves in a call, and as many as the user asks for" {
-    let l = flow(Settings {})
-    for i in 0..12 {
-        assert look_up(mut l, i.to_i64() * 10000, .Web, "rate number $i", .None).len() == 1
-    }
-    assert l.step(200000, heard(50)).len() == 0
-    assert choice_in(l.step(210000, .Ask)) > 0
-    assert l.automatic_count() == 12
+    let f = flow()
+    for i in 0..12 { assert has_ended(look_up(mut f, i.to_i64() * 10000, .Web, "rate number ${i}", false)) }
+    assert f.step(200000, heard(50)).is_empty()
+    assert request_in(f.step(210000, .Ask)) > 0
+    assert f.l.count == 12
 }
 
 test "a pause isn't a try" {
-    let l = flow(Settings {})
-    let _ = l.step(0, .Paused { choice: true, accounts: false })
-    assert l.step(0, heard(5)).len() == 0
-    let _ = l.step(0, .Paused { choice: false, accounts: false })
-    let asked = candidate(mut l, 1000, 6)
-    let search = search_in(l.step(3000, chosen(choice_in(asked), .Some(.Web), "euro rate")))
-    assert l.step(3100, .Failed { request: search, problem: .Paused }).len() == 0
-    assert l.automatic_count() == 0 && !l.is_busy()
+    let f = flow()
+    assert f.l.step(f.settings, Moment { at: 0, is_choice_paused: true }, heard(5)).is_empty()
+    let search = request_in(f.step(3000, chosen(request_in(candidate(mut f, 1000, 6)), .Some(.Web), "euro rate")))
+    assert f.step(3100, .Failed { request: search, problem: .Paused }).is_empty()
+    assert f.l.count == 0 && !f.is_busy()
+    let choice = request_in(candidate(mut f, 5000, 7))
+    let paused = f.l.step(f.settings, Moment { at: 7000, are_accounts_paused: true }, chosen(choice, .Some(.Accounts), "budget"))
+    assert request_in(paused) == 0 && !has_ended(paused) && f.l.count == 0
     // Nor does it keep the same from being looked up later.
-    assert look_up(mut l, 10000, .Web, "euro rate", .Some(9)).len() == 1
+    assert has_ended(look_up(mut f, 10000, .Web, "euro rate", true))
 }
 
 test "a line that only touches on a file counts every twenty seconds" {
-    let l = flow(Settings {})
-    let _ = l.step(0, .Files { has_any: true, lost_any: false })
-    let asked = l.step(0, .Heard { line: 1, reason: .File })
-    assert asked.len() == 1
-    let choice = choice_in(l.step(1000, .Tick))
-    let _ = l.step(2000, chosen(choice, .None, ""))
-    assert l.step(19999, .Heard { line: 2, reason: .File }).len() == 0
-    assert l.step(20000, .Heard { line: 3, reason: .File }).len() == 1
+    let f = flow()
+    let _ = f.step(0, .Files { has_any: true, lost_any: false })
+    let _ = f.step(0, .Heard { line: 1, reason: .Some(.File), is_late: false })
+    let _ = f.step(2000, chosen(request_in(f.step(1000, .Tick)), .None, ""))
+    assert f.step(19999, .Heard { line: 2, reason: .Some(.File), is_late: false }).is_empty()
+    assert !f.step(20000, .Heard { line: 3, reason: .Some(.File), is_late: false }).is_empty()
 }
 
 test "a file taken away takes its lookups along" {
-    let l = flow(Settings {})
-    let _ = l.step(0, .Files { has_any: true, lost_any: false })
-    let _ = look_up(mut l, 0, .Files, "notice period", .Some(9))
-    let _ = look_up(mut l, 10000, .Files, "penalty", .None)
-    let _ = l.step(20000, .FactsGone { facts: 9 })
-    let _ = l.step(20000, .Files { has_any: true, lost_any: true })
-    assert look_up(mut l, 30000, .Files, "notice period", .None).len() == 1
-    assert look_up(mut l, 40000, .Files, "penalty", .None).len() == 1
-    let choice = choice_in(candidate(mut l, 50000, 9))
-    let search = search_in(l.step(52000, chosen(choice, .Some(.Files), "deposit")))
-    assert l.step(52500, .Files { has_any: false, lost_any: true }) == [Action.Cancel { request: search }]
+    let f = flow()
+    let _ = f.step(0, .Files { has_any: true, lost_any: false })
+    let ended = look_up(mut f, 0, .Files, "notice period", true)
+    let brought = if ended[0] is .Ended { result: .Found { facts }, .. } { facts.key() } else { 0 }
+    let _ = look_up(mut f, 10000, .Files, "penalty", false)
+    let _ = f.step(20000, .Files { has_any: true, lost_any: true })
+    let _ = f.step(20000, .FactsGone { request: brought })
+    assert has_ended(look_up(mut f, 30000, .Files, "notice period", false))
+    assert has_ended(look_up(mut f, 40000, .Files, "deposit", false))
+    let search = request_in(f.step(52000, chosen(request_in(candidate(mut f, 50000, 9)), .Some(.Files), "rent")))
+    assert f.step(52500, .Files { has_any: false, lost_any: true }) == [Action.Cancel { request: search }]
 }
 
 test "quiet calls off what runs by itself and leaves what was asked for" {
-    let l = flow(Settings {})
-    let choice = choice_in(candidate(mut l, 0, 5))
-    assert l.step(1500, .Quiet { is_on: true }) == [Action.Cancel { request: choice }, Action.LetChoiceGo]
-    assert l.step(2000, heard(6)).len() == 0
-    let asked = l.step(3000, .Ask)
-    let _ = l.step(3000, .Quiet { is_on: false })
-    assert l.step(3000, .Quiet { is_on: true }) == [Action.LetChoiceGo]
-    assert search_in(l.step(4000, chosen(choice_in(asked), .Some(.Web), "euro rate"))) > 0
+    let f = flow()
+    let choice = request_in(candidate(mut f, 0, 5))
+    assert f.step(1500, .Quiet { is_on: true }) == [Action.Cancel { request: choice }]
+    assert f.step(2000, heard(6)).is_empty()
+    let asked = request_in(f.step(3000, .Ask))
+    let _ = f.step(3000, .Quiet { is_on: false })
+    assert f.step(3000, .Quiet { is_on: true }).is_empty()
+    assert request_in(f.step(4000, chosen(asked, .Some(.Web), "euro rate"))) > 0
 }
 
 test "the end of the call stops everything, for good" {
-    let l = early()
-    let asked = candidate(mut l, 0, 5)
-    assert l.step(1500, .Stop) == [Action.Cancel { request: listing_in(asked) }, Action.Cancel { request: choice_in(asked) }, Action.LetChoiceGo]
-    assert l.step(1600, heard(6)).len() == 0 && l.step(1600, .Ask).len() == 0
-    assert l.step(1700, chosen(choice_in(asked), .Some(.Web), "euro rate")).len() == 0
-    assert l.wake_at() == .None
+    let f = flow()
+    let choice = request_in(candidate(mut f, 0, 5))
+    assert f.step(1500, .Stop) == [Action.Cancel { request: choice }]
+    assert f.step(1600, heard(6)).is_empty() && f.step(1600, .Ask).is_empty()
+    assert f.step(1700, chosen(choice, .Some(.Web), "euro rate")).is_empty()
+    assert f.wake_at() == .None
 }
 
 test "how many lines to look something up for" {
@@ -319,149 +251,45 @@ test "the same query in other words, languages and spellings" {
     assert !query("the").is_same(query("the"))
     assert query("המחיר של החוזה").is_same(query("את המחיר החוזה"))
     assert query("caf\u{e9} lease").is_same(query("cafe\u{301} LEASE"))
-    assert !query("caf\u{e9} lease").is_same(query("cafe lease"))
 }
 
-/// What a host sends goes to both, and so must come out the same.
-test "goes on from what was saved, at any point" (seed: u64, mut t: std.Tape) {
-    let l = flow(Settings { lists_early: t.pick(2) == 1 })
+test "whatever comes, in any order: one request at a time, each with its own number, and an end to it" (seed: u64, mut t: std.Tape) {
+    let f = flow()
     let now = 0i64
     let last_id = 0u64
-    let live: Vec<u64> = []
-    for _step in 0..80 {
+    let live: Option<u64> = .None
+    for step in 0..80 {
         now += t.pick(4000).to_i64()
-        let request = if live.len() > 0 && t.pick(4) > 0 { live[t.pick(live.len())] } else { t.pick(40) }
+        let request = if live is .Some(id) && t.pick(4) > 0 { id } else { t.pick(40) }
         let places: [Option<Kind>; 4] = [.None, .Some(.Files), .Some(.Accounts), .Some(.Web)]
-        let event: Event = match t.pick(16) {
-            0 | 1 | 2 => heard(t.pick(90)),
+        let event: Event = match t.pick(14) {
+            0 | 1 | 2 => heard(step),
             3 => .Ask,
             4 | 5 | 6 => chosen(request, places[t.pick(4)], "number ${t.pick(9)}"),
-            7 | 8 => .Listed { request, tools: 7 },
-            9 => .Found { request, facts: if t.pick(2) == 0 { .None } else { .Some(9) } },
-            10 => .Failed { request, problem: if t.pick(2) == 0 { .Paused } else { .TimedOut } },
+            7 | 8 => .Listed { request },
+            9 => .Found { request, has_facts: t.pick(2) == 0 },
+            10 => .Failed { request, problem: if t.pick(2) == 0 { .Paused } else { other() } },
             11 => .Allowed { accounts: t.pick(4) > 0, web: t.pick(4) > 0 },
             12 => .Files { has_any: t.pick(2) == 0, lost_any: t.pick(2) == 0 },
-            13 => .Lock { is_lifted: t.pick(2) == 0 },
-            14 => .Paused { choice: t.pick(4) == 0, accounts: t.pick(4) == 0 },
             _ => .Tick,
         }
-        let .Some(again) = Lookups.load(l.save()) else { assert false; return }
-        let out = l.step(now, event.clone())
-        assert again.step(now, event) == out && again.save() == l.save()
-        let listings = 0u64
+        let out = f.l.step(f.settings, Moment { at: now, is_choice_paused: t.pick(4) == 0, are_accounts_paused: t.pick(4) == 0 }, event)
         for a in out {
             match a {
                 .Choose { request, by, .. } | .ListTools { request, by } | .SearchFiles { request, by, .. } | .SearchAccounts { request, by, .. } | .SearchWeb { request, by, .. } => {
-                    // No number is used twice, and nothing is asked for that has no time left.
                     assert request > last_id && by > now && by <= now + 25000
                     last_id = request
-                    live.push(request)
+                    live = .Some(request)
                 }
-                .Cancel { request } => live.retain { r => r != request },
-                _ => {}
-            }
-            if a is .ListTools { .. } { listings += 1 }
-            if a is .SearchAccounts { tools, .. } { assert tools.is_lifted() == l.is_lifted && l.accounts }
-        }
-        // What is over is forgotten, and nothing waits for ever.
-        if !l.is_busy() {
-            live.clear()
-            assert l.wake_at() == .None
-        } else {
-            assert l.wake_at() is .Some(at) && at > now
-        }
-        assert listings <= 1
-    }
-}
-
-test "damaged or older state isn't loaded" {
-    let l = early()
-    let _ = candidate(mut l, 0, 5)
-    let saved = l.save()
-    assert Lookups.load(saved[0..saved.len() - 1]) is .None
-    saved[4] = 0
-    assert Lookups.load(saved) is .None
-    assert Lookups.load(baruch_core.ready.Ready.new(baruch_core.ready.Limits {}).save()) is .None
-}
-
-// Made-up lookups, today's order against the others. Starting takes 0.5 seconds and a choice 1.6 (both measured, see ClaudeCLI.prepare and
-// CallLookups.decide). A listing takes 3 seconds and a search 6 (assumed; on a busy Mac a listing alone can take ten).
-
-priv const BOOT: i64 = 500
-priv const CHOICE: i64 = 1600
-priv const LISTING: i64 = 3000
-priv const SEARCH: i64 = 6000
-
-@derive(Eq, Show)
-priv struct Timing { took: i64 = 0, cold_choices: u64 = 0, listings: u64 = 0 }
-
-/// From the line to the end of its lookup, as a host would run it.
-priv fn simulate(kind: Option<Kind>, readies: bool, lists_early: bool) -> Timing {
-    let result = Timing {}
-    let l = flow(Settings { lists_early })
-    let r = baruch_core.ready.Ready.new(baruch_core.ready.Limits {})
-    let recipe = baruch_core.ready.Recipe { model: "haiku", tools: .Nothing, lock: .On, command: "choose" }
-    let booted: Map<u64, i64> = Map.new()
-    let replies: Vec<(i64, Event)> = []
-    let now = 0i64
-    let todo = l.step(0, heard(5))
-    while true {
-        for action in todo {
-            match action {
-                .GetChoiceReady => if readies {
-                    for a in r.step(now, .Need { job: .LookupChoice, recipe: recipe.clone() }) {
-                        if a is .Start { id, .. } {
-                            booted.insert(id, now + BOOT)
-                            let _ = r.step(now, .Started { id })
-                        }
-                    }
-                },
-                .Choose { request, .. } => {
-                    let wait = BOOT
-                    if r.step(now, .Take { job: .LookupChoice, recipe: recipe.clone() })[0] is .Use { id } {
-                        wait = std.num.max(0, (booted.lookup(id) ?? 0) - now)
-                    } else {
-                        result.cold_choices += 1
-                    }
-                    replies.push((now + wait + CHOICE, chosen(request, kind, "budget")))
-                }
-                .ListTools { request, .. } => {
-                    result.listings += 1
-                    replies.push((now + LISTING, .Listed { request, tools: 7 }))
-                }
-                .SearchAccounts { request, .. } | .SearchWeb { request, .. } => replies.push((now + SEARCH, .Found { request, facts: .Some(9) })),
-                .Ended { .. } => {
-                    result.took = now
-                    return result
+                .Cancel { request } => {
+                    assert live == .Some(request)
+                    live = .None
                 }
                 _ => {}
             }
+            if a is .SearchAccounts { .. } | .ListTools { .. } { assert f.l.accounts }
+            if a is .SearchWeb { .. } { assert f.l.web }
         }
-        let next = 0u64
-        for i in 1..replies.len() { if replies[i].0 < replies[next].0 { next = i } }
-        if replies.is_empty() || (l.wake_at() is .Some(at) && at < replies[next].0) {
-            now = l.wake_at() ?? now
-            todo = l.step(now, .Tick)
-        } else {
-            now = replies[next].0
-            let event = replies[next].1.clone()
-            let _ = replies.remove(next) catch { std.NotFound { .. } => return result }
-            todo = l.step(now, event)
-        }
+        if f.is_busy() { assert f.wake_at() is .Some(at) && at > now } else { live = .None }
     }
-    result
-}
-
-test "how long lookups take in each order" {
-    // Today.
-    assert simulate(.Some(.Accounts), false, false) == Timing { took: 12100, cold_choices: 1, listings: 1 }
-    assert simulate(.Some(.Web), false, false) == Timing { took: 9100, cold_choices: 1, listings: 0 }
-    assert simulate(.None, false, false) == Timing { took: 3100, cold_choices: 1, listings: 0 }
-    // With the choice ready.
-    assert simulate(.Some(.Accounts), true, false) == Timing { took: 11600, cold_choices: 0, listings: 1 }
-    assert simulate(.Some(.Web), true, false) == Timing { took: 8600, cold_choices: 0, listings: 0 }
-    // With the tools listed early as well. It starts the user's connectors for the other two too.
-    assert simulate(.Some(.Accounts), true, true) == Timing { took: 10000, cold_choices: 0, listings: 1 }
-    assert simulate(.Some(.Web), true, true) == Timing { took: 8600, cold_choices: 0, listings: 1 }
-    assert simulate(.None, true, true) == Timing { took: 2600, cold_choices: 0, listings: 1 }
 }

@@ -1,0 +1,46 @@
+namespace baruch_core.cards
+
+// Which facts are on which card: each only once, and what answers a question on the card of that question. These have the texts of what was
+// looked up, and nothing here makes a query.
+
+@derive(bind.Pack)
+pub struct Fresh {
+    pub facts: Vec<baruch_core.prompts.Fact>
+    /// On screen or in the briefing.
+    pub known: Vec<baruch_core.prompts.Fact>
+    pub most: u64
+}
+
+/// The places of those that aren't known yet. A question may have brought some of them up in the meantime.
+pub fn fresh(f: Fresh) -> Vec<u64> {
+    let places: Vec<u64> = []
+    for i in 0..f.facts.len() {
+        if places.len() == f.most { break }
+        if is_in(f.known, f.facts[i]) { continue }
+        let is_new = true
+        for place in places { if is_covered(f.facts[i], f.facts[place]) { is_new = false } }
+        if is_new { places.push(i) }
+    }
+    places
+}
+
+@derive(bind.Pack)
+pub struct Answered {
+    /// The facts of each card about the call.
+    pub cards: Vec<Vec<baruch_core.prompts.Fact>>
+    pub found: Vec<baruch_core.prompts.Fact>
+}
+
+/// The places of what stays on each card about the call, once a question found something.
+pub fn left(a: Answered) -> Vec<Vec<u64>> {
+    [[i for i in 0..card.len() if !is_in(a.found, card[i])] for card in a.cards]
+}
+
+priv fn is_in(facts: Vec<baruch_core.prompts.Fact>, fact: baruch_core.prompts.Fact) -> bool {
+    for other in facts { if is_covered(fact, other) { return true } }
+    false
+}
+
+priv fn is_covered(fact: baruch_core.prompts.Fact, other: baruch_core.prompts.Fact) -> bool {
+    baruch_core.replies.is_covered(baruch_core.replies.Pair { fact: fact.clone(), other: other.clone() })
+}

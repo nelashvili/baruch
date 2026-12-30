@@ -7,8 +7,3 @@ namespace baruch_core.c
 pub fn test_trap(handle: u64) -> i64 {
     std.hot.try_with_box_mut<baruch_core.voices.Groups, i64>(handle) { mut g => g.voices[1000000].id } ?? -1
 }
-
-@export("baruch_lookups_test_trap")
-pub fn lookups_test_trap(handle: u64) -> i64 {
-    std.hot.try_with_box_mut<LookupsBox, i64>(handle) { mut b => b.earlier[1000000].text().len().to_i64() } ?? -1
-}

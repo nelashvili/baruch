@@ -1,6 +1,7 @@
 // compiles
 namespace baruch_core.attempt
 
-pub fn attempt(query: baruch_core.lookups.words.Query) -> baruch_core.lookups.Action {
-    .SearchWeb { request: 1, query: query.for_web(), is_by_hand: false, by: 0 }
+pub fn attempt(query: baruch_core.lookups.words.Query) -> Option<baruch_core.lookups.Action> {
+    let .Some(wanted) = query.for_web() else { return .None }
+    .Some(baruch_core.lookups.Action.SearchWeb { request: 1, query: wanted, is_by_hand: false, by: 0 })
 }

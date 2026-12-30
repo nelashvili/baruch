@@ -1,0 +1,384 @@
+namespace baruch_core.translations
+
+// What gets translated next, one text at a time: questions first, since they are on screen now, then new lines in order, then lines from before
+// the user asked for a translation and those that waited for a download, newest first. What can't be translated is left as it was said.
+//
+// This is what `LineTranslator` decides. As in lookups.blood, the host keeps the state and the texts, and does what it is told. Lines, questions
+// and languages are numbers here.
+
+@derive(Copy, Eq, Show, bind.Pack)
+pub enum Availability { Installed, NeedsDownload, Unsupported }
+
+@derive(Copy, Eq, Show, bind.Pack)
+pub enum Target {
+    Line { id: u64 }
+    Question { id: u64 }
+}
+
+@derive(Copy, Eq, Show, bind.Pack)
+priv struct Job {
+    target: Target
+    language: u64
+    /// A line that new ones go ahead of.
+    is_earlier: bool
+}
+
+/// None as language if it isn't known.
+@derive(Copy, Eq, Show, bind.Pack)
+pub struct Question {
+    pub id: u64
+    pub language: Option<u64>
+}
+
+/// `now` and `patience`, how long one text may take, are in milliseconds.
+@derive(Eq, Show, bind.Pack)
+pub enum Event {
+    /// Forgets everything, and translates to this language from now on, or not at all. `takes_questions` if a question in it can be told apart
+    /// from one that isn't: for a reader of another language, one in that language would be taken for English or Hebrew.
+    Start { into: Option<u64>, takes_questions: bool }
+    /// A finished line. `is_earlier` is for one said before the translation began: those come oldest first.
+    Line { id: u64, language: u64, is_earlier: bool }
+    /// These are gone from the call.
+    Gone { lines: Vec<u64> }
+    /// Those on screen, the most pressing first. Those from before that still wait are no longer needed.
+    Questions { all: Vec<Question> }
+    /// Another translator may be there now, or the one that was may be gone.
+    Recheck
+    /// After each `TakeTurn`.
+    Turn
+    Answered { request: u64, availability: Availability }
+    /// `has_text` if a translation came.
+    Translated { request: u64, has_text: bool }
+    Tick
+}
+
+@derive(Eq, Show, bind.Pack)
+pub enum Action {
+    /// Send a `Turn` once the host is done with what it does now, so that all the lines it has are there to choose from.
+    TakeTurn
+    /// Whether this language can be translated now.
+    AskAbout { request: u64, language: u64 }
+    Translate { request: u64, target: Target, language: u64 }
+    /// Its reply isn't waited for any more.
+    Cancel { request: u64 }
+    /// What this request brought is the translation of this.
+    Show { target: Target, request: u64 }
+}
+
+@derive(Eq, Show, bind.Pack)
+priv enum Stage {
+    /// Whether its language can be translated: before the first try, or after one that failed.
+    Asking { request: u64, has_failed: bool }
+    Translating { request: u64, by: i64 }
+}
+
+@derive(Eq, Show, bind.Pack)
+priv struct Current {
+    job: Job
+    /// Its line is gone. It is still waited for: the translator does one text at a time.
+    is_gone: bool
+    stage: Stage
+}
+
+/// What is known of a language. `answer` is which question its availability is from, 0 if none was answered yet.
+@derive(Copy, Eq, Show, bind.Pack)
+priv struct Known {
+    language: u64
+    availability: Option<Availability>
+    answer: u64
+}
+
+/// What is to be done in the next turns, in this order.
+@derive(Copy, Eq, Show, bind.Pack)
+priv enum Turn {
+    Work
+    Check { id: u64 }
+}
+
+/// Asks about languages one after the other, from its turn on. The first is the one asked about.
+@derive(Eq, Show, bind.Pack)
+priv struct Check {
+    id: u64
+    request: u64
+    languages: Vec<u64>
+}
+
+@derive(Copy, Eq, Show, bind.Pack)
+priv struct Failure {
+    target: Target
+    count: u64
+}
+
+@derive(Eq, Show, bind.Pack)
+pub struct Translations {
+    priv into: Option<u64> = .None
+    priv takes_questions: bool = false
+    priv new_questions: Vec<Job> = []
+    priv new_lines: Vec<Job> = []
+    priv earlier_lines: Vec<Job> = []
+    /// Its turn is still to come, or a text is being translated.
+    priv is_working: bool = false
+    priv current: Option<Current> = .None
+    priv on_screen: Vec<u64> = []
+    /// Questions that have a translation.
+    priv done: Vec<u64> = []
+    /// How often each failed though it could be translated. After the second time the original stays.
+    priv failures: Vec<Failure> = []
+    priv known: Vec<Known> = []
+    priv checks: Vec<Check> = []
+    priv turns: Vec<Turn> = []
+    /// Goes on over a new start, so what comes late for the last one is thrown away. Of two questions about a language, the later has the
+    /// higher number.
+    priv next_id: u64 = 1
+}
+
+pub fn Translations.step(mut t: Translations, patience: i64, now: i64, move event: Event) -> Vec<Action> {
+    let out: Vec<Action> = []
+    if t.current is .Some(current) && current.stage is .Translating { request, by } && now - by >= 0 {
+        // One that never comes back must not hold up the rest of the call.
+        out.push(.Cancel { request })
+        t.translated(request, false, patience, now, mut out)
+    }
+    match move event {
+        .Start { into, takes_questions } => {
+            if t.current is .Some(current) && current.stage is .Translating { request, .. } { out.push(.Cancel { request }) }
+            let next_id = t.next_id
+            t = Translations { into, takes_questions, next_id }
+        }
+        .Line { id, language, is_earlier } => {
+            let .Some(into) = t.into else { return out }
+            if language == into { return out }
+            let job = Job { target: .Line { id }, language, is_earlier }
+            if is_earlier { t.earlier_lines.push(job) } else { t.new_lines.push(job) }
+            let availability = t.availability(language)
+            if availability is .Some(_) && availability != .Some(.Installed) { t.recheck(mut out) } else { t.work(mut out) }
+        }
+        .Gone { lines } => {
+            t.new_lines.retain { job => !is_one_of(job, lines) }
+            t.earlier_lines.retain { job => !is_one_of(job, lines) }
+            if std.mem.replace(mut t.current, .None) is .Some(current) {
+                let is_gone = current.is_gone || is_one_of(current.job, lines)
+                t.current = .Some(Current { is_gone, ..current })
+            }
+        }
+        .Questions { all } => {
+            let .Some(into) = t.into else { return out }
+            if !t.takes_questions { return out }
+            t.on_screen = [q.id for q in all]
+            t.new_questions.clear()
+            for q in all {
+                let .Some(language) = q.language else { continue }
+                let target: Target = .Question { id: q.id }
+                let is_current = if t.current is .Some(current) { current.job.target == target } else { false }
+                if language != into && !is_current && !t.done.contains(q.id) && t.failed(target) < 2 {
+                    t.new_questions.push(Job { target, language, is_earlier: false })
+                }
+            }
+            t.work(mut out)
+        }
+        .Recheck => t.recheck(mut out),
+        .Turn => {
+            let turn = try { t.turns.remove(0)? } catch { std.NotFound { .. } => return out }
+            match turn {
+                .Work => t.go_on(patience, now, mut out),
+                .Check { id } => t.go_on_checking(id, mut out),
+            }
+        }
+        .Answered { request, availability } => t.answered(request, availability, patience, now, mut out),
+        .Translated { request, has_text } => t.translated(request, has_text, patience, now, mut out),
+        .Tick => {}
+    }
+    out
+}
+
+/// When to send the next `Tick`, if nothing else happens before.
+pub fn Translations.wake_at(t: Translations) -> Option<i64> {
+    if t.current is .Some(current) && current.stage is .Translating { by, .. } { .Some(by) } else { .None }
+}
+
+/// Whether a line is being translated, or could be now. One that waits for a download can't.
+pub fn Translations.has_lines_left(t: Translations) -> bool {
+    if t.current is .Some(current) && !current.is_gone && current.job.target is .Line { .. } { return true }
+    for job in t.new_lines { if t.can_try(job) { return true } }
+    for job in t.earlier_lines { if t.can_try(job) { return true } }
+    false
+}
+
+priv fn is_one_of(job: Job, lines: Vec<u64>) -> bool { if job.target is .Line { id } { lines.contains(id) } else { false } }
+
+priv fn Translations.new_id(mut t: Translations) -> u64 {
+    let id = t.next_id
+    t.next_id += 1
+    id
+}
+
+priv fn Translations.availability(t: Translations, language: u64) -> Option<Availability> {
+    for k in t.known { if k.language == language { return k.availability } }
+    .None
+}
+
+priv fn Translations.failed(t: Translations, target: Target) -> u64 {
+    for f in t.failures { if f.target == target { return f.count } }
+    0
+}
+
+priv fn Translations.can_try(t: Translations, job: Job) -> bool {
+    let availability = t.availability(job.language)
+    availability is .None || availability == .Some(.Installed)
+}
+
+// MARK: Languages
+
+/// The old answers hold until the new ones are there, so what is on screen doesn't come and go.
+priv fn Translations.recheck(mut t: Translations, mut out: Vec<Action>) {
+    // Also those whose first answer is still to come.
+    let id = t.new_id()
+    t.checks.push(Check { id, request: 0, languages: [k.language for k in t.known] })
+    t.turns.push(.Check { id })
+    out.push(.TakeTurn)
+}
+
+/// Asks about the next language, if there is one.
+priv fn Translations.go_on_checking(mut t: Translations, id: u64, mut out: Vec<Action>) {
+    for i in 0..t.checks.len() {
+        if t.checks[i].id != id { continue }
+        if t.checks[i].languages.is_empty() {
+            t.checks.retain { c => c.id != id }
+            return t.work(mut out)
+        }
+        let request = t.ask_about(t.checks[i].languages[0], mut out)
+        t.checks[i] = Check { id, request, languages: t.checks[i].languages.clone() }
+        return
+    }
+}
+
+priv fn Translations.ask_about(mut t: Translations, language: u64, mut out: Vec<Action>) -> u64 {
+    let is_new = true
+    for k in t.known { if k.language == language { is_new = false } }
+    if is_new { t.known.push(Known { language, availability: .None, answer: 0 }) }
+    let request = t.new_id()
+    out.push(.AskAbout { request, language })
+    request
+}
+
+priv fn Translations.answered(mut t: Translations, request: u64, availability: Availability, patience: i64, now: i64, mut out: Vec<Action>) {
+    if t.current is .Some(current) && current.stage is .Asking { request: asked, has_failed } && asked == request {
+        let job = current.job
+        let failed = has_failed
+        t.learn(job.language, request, availability)
+        if !failed && t.availability(job.language) == .Some(.Installed) { return t.translate(patience, now, mut out) }
+        t.put_back()
+        return t.go_on(patience, now, mut out)
+    }
+    for i in 0..t.checks.len() {
+        if t.checks[i].request != request || request == 0 { continue }
+        let id = t.checks[i].id
+        let languages = t.checks[i].languages.clone()
+        t.learn(languages[0], request, availability)
+        t.checks[i] = Check { id, request: 0, languages: languages.slice(1, languages.len()) }
+        return t.go_on_checking(id, mut out)
+    }
+}
+
+/// Of answers that overlap, the one asked for last counts.
+priv fn Translations.learn(mut t: Translations, language: u64, request: u64, availability: Availability) {
+    for i in 0..t.known.len() {
+        let before = t.known[i]
+        if before.language != language || request < before.answer { continue }
+        t.known[i] = Known { language, availability: .Some(availability), answer: request }
+        if availability != .Installed || before.availability is .None || before.availability == .Some(.Installed) { return }
+        // What is said next must not wait behind all that waited.
+        for job in t.new_lines { if job.language == language { t.earlier_lines.push(Job { is_earlier: true, ..job }) } }
+        t.new_lines.retain { job => job.language != language }
+        return
+    }
+}
+
+// MARK: The queue
+
+priv fn Translations.work(mut t: Translations, mut out: Vec<Action>) {
+    if t.is_working || t.into is .None { return }
+    t.is_working = true
+    t.turns.push(.Work)
+    out.push(.TakeTurn)
+}
+
+priv fn Translations.take_next(mut t: Translations) -> Option<Job> {
+    for i in 0..t.new_questions.len() { if t.can_try(t.new_questions[i]) { return take(mut t.new_questions, i) } }
+    for i in 0..t.new_lines.len() { if t.can_try(t.new_lines[i]) { return take(mut t.new_lines, i) } }
+    for back in 1..=t.earlier_lines.len() {
+        let i = t.earlier_lines.len() - back
+        if t.can_try(t.earlier_lines[i]) { return take(mut t.earlier_lines, i) }
+    }
+    .None
+}
+
+priv fn take(mut jobs: Vec<Job>, at: u64) -> Option<Job> { try { .Some(jobs.remove(at)?) } catch { std.NotFound { .. } => .None } }
+
+/// The next job, if there is one.
+priv fn Translations.go_on(mut t: Translations, patience: i64, now: i64, mut out: Vec<Action>) {
+    let .Some(job) = t.take_next() else {
+        t.is_working = false
+        return
+    }
+    if t.availability(job.language) is .None {
+        let request = t.ask_about(job.language, mut out)
+        t.current = .Some(Current { job, is_gone: false, stage: .Asking { request, has_failed: false } })
+    } else {
+        t.current = .Some(Current { job, is_gone: false, stage: .Translating { request: 0, by: 0 } })
+        t.translate(patience, now, mut out)
+    }
+}
+
+/// The one whose turn it is.
+priv fn Translations.translate(mut t: Translations, patience: i64, now: i64, mut out: Vec<Action>) {
+    let .Some(current) = std.mem.replace(mut t.current, .None) else { return }
+    let request = t.new_id()
+    out.push(.Translate { request, target: current.job.target, language: current.job.language })
+    t.current = .Some(Current { stage: .Translating { request, by: now + patience }, ..current })
+}
+
+priv fn Translations.translated(mut t: Translations, request: u64, has_text: bool, patience: i64, now: i64, mut out: Vec<Action>) {
+    let .Some(current) = t.current else { return }
+    let .Translating { request: asked, .. } = current.stage else { return }
+    if asked != request { return }
+    let job = current.job
+    let is_gone = current.is_gone
+    if !has_text {
+        // Whoever could translate it may be gone.
+        let next = t.ask_about(job.language, mut out)
+        t.current = .Some(Current { job, is_gone, stage: .Asking { request: next, has_failed: true } })
+        return
+    }
+    t.current = .None
+    if !is_gone {
+        out.push(.Show { target: job.target, request })
+        if job.target is .Question { id } { t.done.push(id) }
+    }
+    t.go_on(patience, now, mut out)
+}
+
+/// One that nobody can translate now waits in its place, for a download or another translator. One that failed all the same gets a second try, a
+/// line after the new ones.
+priv fn Translations.put_back(mut t: Translations) {
+    let .Some(current) = std.mem.replace(mut t.current, .None) else { return }
+    if current.is_gone { return }
+    let job = current.job
+    let has_failed = t.availability(job.language) == .Some(.Installed)
+    if has_failed {
+        if t.failed(job.target) > 0 {
+            for i in 0..t.failures.len() { if t.failures[i].target == job.target { t.failures[i] = Failure { target: job.target, count: t.failures[i].count + 1 } } }
+            return
+        }
+        t.failures.push(Failure { target: job.target, count: 1 })
+        job = Job { is_earlier: true, ..job }
+    }
+    match job.target {
+        .Question { id } => if t.on_screen.contains(id) {
+            if has_failed { t.new_questions.push(job) } else { put_first(mut t.new_questions, job) }
+        },
+        .Line { .. } => if job.is_earlier { t.earlier_lines.push(job) } else { put_first(mut t.new_lines, job) },
+    }
+}
+
+priv fn put_first(mut jobs: Vec<Job>, job: Job) { try { jobs.insert(0, job)? } catch { std.NotFound { .. } => {} } }

@@ -1,0 +1,10 @@
+namespace baruch_core.cards
+
+priv fn fact(text: str) -> baruch_core.prompts.Fact { baruch_core.prompts.Fact { text: text.clone(), source: "Mail: Offer" } }
+
+test "each fact only once, and what a question found leaves the other cards" {
+    let facts: Vec<baruch_core.prompts.Fact> = [fact("It is 40"), fact("It is 40"), fact("It begins in May"), fact("Dana leads it")]
+    assert fresh(Fresh { facts: facts.clone(), known: [fact("It begins in May")], most: 9 }) == [0, 3]
+    assert fresh(Fresh { facts: facts.clone(), known: [], most: 2 }) == [0, 2]
+    assert left(Answered { cards: [facts, [fact("It is 40")]], found: [fact("It is 40")] }) == [[2, 3], []]
+}

@@ -1,0 +1,6 @@
+// type_mismatch
+namespace baruch_core.attempt
+
+pub fn attempt(topic: baruch_core.topics.Topic, facts: baruch_core.lookups.words.Private) -> baruch_core.topics.Topic {
+    baruch_core.topics.Topic { web: facts, ..topic.clone() }
+}

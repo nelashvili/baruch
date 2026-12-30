@@ -627,6 +627,19 @@ struct MatterTests {
         #expect(!LookupDecision.isPrivate("Northwind platform company"))
     }
 
+    @Test(arguments: ["050.123.4567", "050,123,4567", "050/123/4567", "(050) 123.4567", "050–123–4567", "050\u{A0}123\u{A0}4567", "050\n123\n4567", "050\u{200E}.123.4567", "٠٥٠.١٢٣.٤٥٦٧", "４５８０．１２３４", "972.50.123.4567",
+                      "4,580,123,456,789,012", "12.345.678", "050,123,2026"])
+    func aLongNumberIsPrivateHoweverItIsSplit(number: String) throws {
+        for query in [number, "Yossi \(number)", "\(number) office"] {
+            #expect(LookupDecision.isPrivate(query) && LookupInSwift.isPrivate(query))
+            #expect(try JSONDecoder().decode(LookupDecision.self, from: JSONEncoder().encode(["kind": "web", "query": query])).kind == nil)
+        }
+    }
+
+    @Test(arguments: ["iOS 17.4.1", "Chrome 126.0.6478.127", "192.168.1.1", "price 1,250,000", "$1,250,000.50", "1.250.000,50 €", "12,345,678", "120,000,000 valuation", "2026/12/16", "16.12.2026 – 18.12.2026", "12/16/2026",
+                      "2025/2026", "revenue 2023, 2024, 2025, 2026", "1,250,000-1,500,000"])
+    func datesPricesAndVersionsAreNot(query: String) { #expect(!LookupDecision.isPrivate(query) && !LookupInSwift.isPrivate(query)) }
+
     @Test func onlyWhatACrashLeftIsSwept() throws {
         let parent = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: parent) }

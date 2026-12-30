@@ -33,7 +33,8 @@ import Testing
     @Test func aLineSaidWhileTheOtherSideWasSilentGoesOnAtOnce() async throws {
         let (session, translator) = call(quietFor: 10)
         say("We can start on Monday.", from: 3, to: 1, in: session)
-        try await Task.sleep(for: .milliseconds(300))
+        // Far less than the whole wait, which `anyDoubtKeepsTheWholeWait` shows to be more than 2.5 seconds.
+        for _ in 0..<60 where await translator.asked.isEmpty { try await Task.sleep(for: .milliseconds(25)) }
         #expect(await translator.asked == (usesBlood && EchoCheck.isOn ? ["We can start on Monday."] : []))
         await session.stop()
     }
