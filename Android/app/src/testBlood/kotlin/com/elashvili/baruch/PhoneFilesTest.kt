@@ -134,6 +134,19 @@ class PhoneFilesTest {
         }
     }
 
+    @Test fun aCallCanBeOpenedAgain() = TestPhone(mapOf(name(examples.first { it.reads }.id) to examples.first { it.reads }.written)).use { phone ->
+        val id = examples.first { it.reads }.id
+        phone.load(); phone.rest(1000)
+        // After a while, and before anyone was told that it was closed.
+        for (wait in listOf(5000L, 0L, 50L, 5000L)) {
+            val before = phone.told.count { it.kind == "report" }
+            phone.perform("open", "id" to id); phone.rest(3000)
+            assertEquals("Told each time", before + 1, phone.told.count { it.kind == "report" })
+            assertEquals(id, phone.last("report").getJSONObject("call").getString("id"))
+            phone.perform("open"); phone.rest(wait)
+        }
+    }
+
     @Test fun openingItTriesAtOnceAndOtherCallsDoNotHideTheProblem() {
         val good = examples.last { it.reads }
         TestPhone(mapOf(name(good.id) to good.written, "calls/broken.json" to "{ no call")).use { phone ->
