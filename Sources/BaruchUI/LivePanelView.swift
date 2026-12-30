@@ -122,7 +122,7 @@ public struct LivePanelView: View {
                 tabs
                 ZStack {
                     page(.notes) { NotesTab(call: call) }
-                    page(.transcript) { TranscriptTab(lines: call.transcript, rename: actions.renameSpeaker) }
+                    page(.transcript) { TranscriptTab(lines: call.transcript, drafts: call.drafts, rename: actions.renameSpeaker) }
                     if call.translation.isShown {
                         page(.translation) {
                             VStack(spacing: 0) {
@@ -736,6 +736,7 @@ private struct LanguageDownload: View {
 
 private struct TranscriptTab: View {
     let lines: [TranscriptLine]
+    var drafts: [LiveDraftText] = []
     var isTranslated = false
     let rename: RenameSpeaker?
     /// Typing a name: the line it belongs to must not move away.
@@ -747,12 +748,12 @@ private struct TranscriptTab: View {
     private struct Metrics: Equatable { var offset, bottomGap: CGFloat }
 
     var body: some View {
-        if lines.isEmpty {
+        if lines.isEmpty, drafts.isEmpty {
             Text("What people say appears here.").font(.system(size: 13)).foregroundStyle(Theme.muted)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             ScrollView {
-                TranscriptList(lines: lines, isTranslated: isTranslated, rename: rename) { isNaming = $0 }.padding(.horizontal, 16).padding(.bottom, 16)
+                TranscriptList(lines: lines, drafts: drafts, isTranslated: isTranslated, rename: rename) { isNaming = $0 }.padding(.horizontal, 16).padding(.bottom, 16)
             }
             .scrollPosition($scroll)
             .defaultScrollAnchor(.bottom, for: .initialOffset)

@@ -173,6 +173,14 @@ import SwiftUI
                         shareSources: shareSources, sharingID: sharing, problems: problems)
     }
 
+    /// Hebrew that is still being spoken, by one side or both.
+    static func drafting(_ sides: [Side]) -> LiveCall {
+        edited(live(.hebrew, answers: [])) {
+            $0.transcript.removeAll { !$0.isFinal }
+            $0.drafts = sides.map { LiveDraftText(side: $0, time: now, text: $0 == .them ? "אז אם אני מבין נכון ה checkout החדש עולה לכולם כבר ביום" : "כן אבל רק אחרי ש") }
+        }
+    }
+
     /// The same talk around a table: everyone is on the microphone.
     static func room(_ reason: MicrophoneOnly) -> LiveCall {
         edited(live()) {

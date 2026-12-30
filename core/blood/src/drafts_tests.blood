@@ -76,6 +76,26 @@ test "text across a cut is hidden, unless its words have times" {
     assert d.shown() == .Draft("סיימתי אתמול")
 }
 
+test "words that both engines heard around a cut show once" {
+    let d = hebrew()
+    let all = [sure("בוקר ", 0.0, 0.9), sure("טוב ", 0.4, 0.9), sure("סיימתי ", 3.1, 0.9), sure("אתמול ", 3.6, 0.9)]
+    d.speech(0)
+    d.heard(0, true, all)
+    assert d.shown() == .Draft("בוקר טוב סיימתי אתמול")
+    d.speech(3 * SECOND)
+    assert d.shown() == .Draft("בוקר טוב")
+    say(mut d, 3 * SECOND, "סיימתי אתמול את")
+    assert d.shown() == .Draft("בוקר טוב סיימתי אתמול את")
+    // The old engine is done later than the new one began.
+    let late = hebrew()
+    say(mut late, 0, "בוקר טוב")
+    say(mut late, 3 * SECOND, "סיימתי אתמול")
+    late.heard(0, true, all)
+    assert late.shown() == .Draft("בוקר טוב סיימתי אתמול")
+    assert late.settle(3 * SECOND, true) == .Replaced
+    assert late.shown() == .Draft("סיימתי אתמול")
+}
+
 test "a clip without speech, or whose line is empty, removes its draft" {
     let d = hebrew()
     say(mut d, 0, "בוקר טוב")

@@ -10,3 +10,9 @@
 A local build has the same ID as the app in `/Applications`, so both use the same settings. To try one without touching those, give a copy its own ID and sign it again.
 
 To go back to Swift for what is ported, set `usesBlood` to false in `core/swift/Sources/BaruchBlood/BaruchBlood.swift`. The old Swift stays for one release.
+
+What is new with the core has switches of its own:
+
+- **The user's lines without the 3 second wait:** `EchoCheck.isOn` in `Sources/BaruchKit/EchoCheck.swift`.
+- **Recognition from the first 0.3 s of silence:** `EarlyStart.Switches` in `Sources/BaruchCore/EarlyStart.swift`, for Apple's engines and Whisper apart.
+- **The live Hebrew draft:** `HebrewDrafts.isOn` in `Sources/BaruchCore/HebrewDrafts.swift`. A draft is only for the screen: `DraftTests` checks that it gets nowhere else.

@@ -2,8 +2,9 @@ import CBaruchCore
 
 /// Whether a finished line of the user can be handed on, or may be the other side heard from the speakers. The rule is in
 /// echo.blood. Times are in seconds on one clock. Any thread may use it, one at a time.
-public final class BloodEchoes {
-    public enum Verdict: Equatable {
+/// Open for tests, which make it fail.
+open class BloodEchoes {
+    public enum Verdict: Equatable, Sendable {
         /// The other side was silent: hand it on at once.
         case noEcho
         /// It has waited long enough: compare the words a last time, then hand it on.
@@ -24,11 +25,11 @@ public final class BloodEchoes {
     deinit { _ = baruch_echo_free(handle) }
 
     /// For every bit of sound, also a silent one. `level` is its root mean square.
-    public func heard(isThem: Bool, _ time: ClosedRange<Double>, level: Float) throws {
+    open func heard(isThem: Bool, _ time: ClosedRange<Double>, level: Float) throws {
         guard try checked({ baruch_echo_heard(handle, isThem, time.lowerBound, time.upperBound, level) }) == 0 else { throw CoreError.noHandle }
     }
 
-    public func decide(spoken: ClosedRange<Double>?, finished: Double, now: Double, microphoneOnly: Bool) throws -> Verdict {
+    open func decide(spoken: ClosedRange<Double>?, finished: Double, now: Double, microphoneOnly: Bool) throws -> Verdict {
         var until = 0.0
         let kind = try checked {
             baruch_echo_decide(handle, spoken?.lowerBound ?? .nan, spoken?.upperBound ?? .nan, finished, now, microphoneOnly, &until)

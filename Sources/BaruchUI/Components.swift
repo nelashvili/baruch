@@ -282,6 +282,8 @@ struct SummaryText: View {
 
 struct TranscriptList: View {
     let lines: [TranscriptLine]
+    /// Each is shown where its line will be.
+    var drafts: [LiveDraftText] = []
     var size: CGFloat = 13
     /// Lines that have a translation show it, with what was said below it.
     var isTranslated = false
@@ -291,15 +293,88 @@ struct TranscriptList: View {
     var isNaming: @MainActor (Bool) -> Void = { _ in }
 
     var body: some View {
+        let rows = TranscriptEntry.all(lines, drafts)
         LazyVStack(alignment: .leading, spacing: 0) {
-            ForEach(Array(lines.enumerated()), id: \.element.id) { index, line in
+            ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
                 // Consecutive lines from one side read as a paragraph group under a single name.
                 // Without names there is only the time to tell them apart.
-                let first = index == 0 || lines[index - 1].label != line.label || line.label.isEmpty && lines[index - 1].time != line.time
-                TranscriptRow(line: line, translation: isTranslated && line.translation != line.text ? line.translation : nil, isFirst: first, size: size, names: { Set(lines.compactMap(\.changeableName)) }, rename: rename, isNaming: isNaming)
-                    .padding(.top, index == 0 ? 0 : first ? 14 : 4)
+                let line = row.line, before = index == 0 ? nil : rows[index - 1].line
+                let first = before.map { $0.label != line.label || line.label.isEmpty && $0.time != line.time } ?? true
+                Group {
+                    if row.isDraft { DraftRow(line: line, isFirst: first, size: size) } else {
+                        TranscriptRow(line: line, translation: isTranslated && line.translation != line.text ? line.translation : nil, isFirst: first, size: size, names: { Set(lines.compactMap(\.changeableName)) }, rename: rename, isNaming: isNaming)
+                    }
+                }
+                .padding(.top, index == 0 ? 0 : first ? 14 : 4)
             }
         }
+    }
+}
+
+/// What the list shows: a line, or a draft where its line will go.
+struct TranscriptEntry: Identifiable {
+    enum ID: Hashable { case line(UUID), draft(Side) }
+    let id: ID
+    let line: TranscriptLine
+    var isDraft: Bool { if case .draft = id { true } else { false } }
+
+    static func all(_ lines: [TranscriptLine], _ drafts: [LiveDraftText]) -> [TranscriptEntry] {
+        var rows = lines.map { TranscriptEntry(id: .line($0.id), line: $0) }
+        for draft in drafts {
+            // Where `CallSession` puts a finished line: after those that began before it.
+            rows.insert(.init(id: .draft(draft.side), line: draft.line), at: rows.lastIndex { $0.line.time <= draft.time }.map { $0 + 1 } ?? 0)
+        }
+        return rows
+    }
+}
+
+/// Words that are still being spoken. Nothing can be done with them but look.
+private struct DraftRow: View {
+    let line: TranscriptLine
+    let isFirst: Bool
+    let size: CGFloat
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            if isFirst {
+                HStack(spacing: 6) {
+                    if !line.label.isEmpty { SpeakerLabel(line: line) }
+                    LineTime(time: line.time)
+                }
+            }
+            Text(verbatim: line.text + "…")
+                .font(.slanted(size: size))
+                .foregroundStyle(Theme.muted)
+                .lineSpacing(2)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .directed(by: line.text)
+        .environment(\.blockLanguage, line.language)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Draft")
+        .accessibilityValue(Text(verbatim: line.text))
+    }
+}
+
+private extension Font {
+    /// The system's font has no italic Hebrew, so its letters are slanted.
+    static func slanted(size: CGFloat) -> Font {
+        var slant = CGAffineTransform(a: 1, b: 0, c: 0.2, d: 1, tx: 0, ty: 0)
+        return Font(CTFontCreateCopyWithAttributes(NSFont.systemFont(ofSize: size), size, &slant, nil))
+    }
+}
+
+private struct SpeakerLabel: View {
+    let line: TranscriptLine
+    var body: some View {
+        Text(line.label).font(.system(size: 11, weight: .semibold)).foregroundStyle(line.side == .me ? Theme.brandText : Theme.text)
+    }
+}
+
+private struct LineTime: View {
+    let time: Date
+    var body: some View {
+        Text(time, format: .dateTime.hour().minute()).font(.system(size: 11).monospacedDigit()).foregroundStyle(Theme.muted)
     }
 }
 
@@ -340,9 +415,7 @@ private struct TranscriptRow: View {
                                 .contextMenu { Button("Rename “\(changeable)”…") { naming = changeable } }
                         } else { name }
                     }
-                    Text(line.time, format: .dateTime.hour().minute())
-                        .font(.system(size: 11).monospacedDigit())
-                        .foregroundStyle(Theme.muted)
+                    LineTime(time: line.time)
                 }
                 .popover(isPresented: Binding { naming != nil } set: { if !$0 { naming = nil } }, arrowEdge: .top) {  // Over what was said before, not over these words.
                     if let naming { SpeakerNameField(was: naming, others: names().subtracting([naming]), rename: rename ?? { _, _ in }) { self.naming = nil } }
@@ -374,9 +447,7 @@ private struct TranscriptRow: View {
         .onDisappear { if naming != nil { isNaming(false) } }
     }
 
-    private var name: some View {
-        Text(line.label).font(.system(size: 11, weight: .semibold)).foregroundStyle(line.side == .me ? Theme.brandText : Theme.text)
-    }
+    private var name: some View { SpeakerLabel(line: line) }
 }
 
 /// The small field a speaker's name opens.

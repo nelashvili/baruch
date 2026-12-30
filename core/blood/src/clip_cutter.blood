@@ -8,7 +8,12 @@ namespace baruch_core.clips
 /// does, whose ClipCutter.kt follows the same rules.
 ///
 /// New here is the attempt. After `EARLY` of quiet the clip so far is handed out, so that its text can be worked on
-/// while the rest of the pause goes by. If speech goes on, the attempt is worthless and `WentOn` says so. It never moves a cut.
+/// while the rest of the pause goes by. If any sound comes, the attempt is worthless and `WentOn` says so. It never moves a cut.
+///
+/// **An attempt has to be the clip:** made as long as the clip with silence, it is the same sound in 16 bits, so the
+/// recognizers give the same text. In a pause with some noise they don't always: of 50 made-up Hebrew sentences Whisper
+/// wrote 3 otherwise, and Apple's English engine 11, which helps to tell the language. So there are no attempts in noise.
+/// A microphone always has some, while the other side of a call is often silent in pauses.
 pub const RATE: u64 = 16000
 /// 20 ms.
 pub const FRAME: u64 = 320
@@ -24,13 +29,17 @@ const HISTORY: u64 = 10
 const SILENCE: f32 = 0.00003
 /// Frames of quiet before an attempt: 0.3 s, as much as ends the longest clips. Less would often be a gap inside a word.
 const EARLY: u64 = 15
+/// How many frames before an attempt must be silent, not only quiet: 0.1 s. A word fades out before that.
+const SILENT: u64 = 5
+/// Silence is this much below the loudest sample of the clip. Brought to one loudness and written in 16 bits it is 0.
+const NOTHING_LEFT: f32 = 0.000016
 
 pub enum Event {
-    /// It may end here. `whole` is how long the clip will be, in samples, if nobody speaks again.
+    /// It may end here. `whole` is how long the clip will be, in samples, if it stays silent.
     MayEnd { start: u64, samples: Vec<f32>, whole: u64 }
-    /// Speech went on: drop the attempt.
+    /// There was sound again, or the call is over sooner: drop the attempt.
     WentOn
-    /// With `is_tried`, nothing but quiet came after the last attempt, so what was made of that stands.
+    /// With `is_tried`, nothing but silence came after the last attempt, so what was made of that stands.
     Clip { start: u64, samples: Vec<f32>, is_tried: bool }
 }
 
@@ -47,6 +56,8 @@ pub struct Cutter {
     quiet: u64
     pub has_speech: bool
     is_trying: bool
+    /// Up to this is silence while trying.
+    nothing: f32
     filter: HighPass
     recent: Vec<f32>
     seconds: Vec<Range>
@@ -60,7 +71,7 @@ const NOTHING: Range = Range { low: std.f32.INFINITY, high: 0.0 }
 
 pub fn Cutter.new() -> Cutter {
     Cutter {
-        samples: [], levels: [], start: 0, quiet: 0, has_speech: false, is_trying: false,
+        samples: [], levels: [], start: 0, quiet: 0, has_speech: false, is_trying: false, nothing: 0.0,
         filter: HighPass { x1: 0.0, x2: 0.0, y1: 0.0, y2: 0.0 },
         recent: [], seconds: [], current: NOTHING, counted: 0, events: std.VecDeque.new(),
     }
@@ -73,15 +84,30 @@ pub fn Cutter.add(mut c: Cutter, sound: [f32]) {
 
 /// Ends the sound. The clip still being built comes out if it has any speech.
 pub fn Cutter.finish(mut c: Cutter) {
+    // It is shorter than the attempt was made for.
+    c.give_up()
     if c.has_speech {
         let samples = c.samples.clone()
-        c.events.push_back(Event.Clip { start: c.start, samples: move samples, is_tried: c.is_trying })
+        c.events.push_back(Event.Clip { start: c.start, samples: move samples, is_tried: false })
     }
     c.start += c.samples.len()
     c.samples.clear()
     c.levels.clear()
     c.has_speech = false
+}
+
+priv fn Cutter.give_up(mut c: Cutter) {
+    if !c.is_trying { return }
     c.is_trying = false
+    c.events.push_back(Event.WentOn)
+}
+
+/// Whether the frames from `from` on have nothing louder than `most`. False if any sample is no number.
+priv fn Cutter.is_silent(c: Cutter, from: u64, most: f32) -> bool {
+    for i in from * FRAME..c.levels.len() * FRAME {
+        if !(std.f32.abs(c.samples[i]) <= most) { return false }
+    }
+    true
 }
 
 /// Whether to begin on an attempt at once: only when no clip waits, so it never comes before a real one. A request that
@@ -97,14 +123,12 @@ priv fn Cutter.scan_frame(mut c: Cutter) {
     if level > c.threshold() {
         c.has_speech = true
         c.quiet = 0
-        if c.is_trying {
-            c.is_trying = false
-            c.events.push_back(Event.WentOn)
-        }
+        c.give_up()
     } else {
         c.quiet += 1
     }
     let count = c.levels.len()
+    if c.is_trying && !c.is_silent(count - 1, c.nothing) { c.give_up() }
     if !c.has_speech {
         if count > LEAD_IN { c.drop(count - LEAD_IN) }
         return
@@ -112,6 +136,10 @@ priv fn Cutter.scan_frame(mut c: Cutter) {
     if c.quiet >= pause(count) { return c.cut(count) }
     if count >= LONGEST { return c.cut(c.quietest_frame()) }
     if c.quiet == EARLY {
+        let peak = 0.0f32
+        for i in 0..count * FRAME { peak = std.f32.max(peak, std.f32.abs(c.samples[i])) }
+        c.nothing = peak * NOTHING_LEFT
+        if !c.is_silent(count - SILENT, c.nothing) { return }
         c.is_trying = true
         let samples = c.samples[0..count * FRAME].to_vec()
         c.events.push_back(Event.MayEnd { start: c.start, samples: move samples, whole: whole(count, c.quiet) * FRAME })

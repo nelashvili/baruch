@@ -17,6 +17,7 @@ struct ClipCutter {
     private static let longest = rate * 15 / frame
     private static let searchBack = rate * 4 / frame   // where to look for a cut when nobody pauses
     private static let leadIn = rate * 4 / 10 / frame  // audio kept before speech starts
+    static let leadInSamples = leadIn * frame
     private static let second = rate / frame
     private static let history = 10                    // seconds of loudness to compare with
     private static let silence: Float = 0.000_03       // -90 dBFS, close to what 16-bit audio can hold
@@ -33,6 +34,9 @@ struct ClipCutter {
     private var seconds: [(low: Float, high: Float)] = []
     private var current: (low: Float, high: Float) = (.infinity, 0)
     private var counted = 0
+
+    /// `start` is where in the stream it begins to listen.
+    init(start: Int = 0) { self.start = start }
 
     mutating func add(_ new: [Float]) -> [Clip] {
         samples += new

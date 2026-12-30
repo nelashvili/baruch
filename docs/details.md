@@ -30,6 +30,8 @@ With Copilot, if your plan doesn't offer GPT-6 Luna, as on Copilot Free, `auto` 
 
 To test with a sample transcript, run `core/build.sh mac` once and then `swift run notes-demo transcript.txt --provider codex`, `--provider agy` or `--provider copilot`. Codex answers appear when complete; the others stream answers as they arrive.
 
+If you listen on speakers, your microphone hears the others too. So a line of yours goes to the notes, the answers and the translation only after 3 seconds, in which it can still turn out to be theirs. If nobody else made a sound around it, it goes there at once.
+
 ### When the AI can't answer
 
 Baruch goes on transcribing, and leaves the AI alone instead of failing over and over:
@@ -50,6 +52,10 @@ During a call, **Summary**, **Transcript** and **Translation** (⌘1, ⌘2, ⌘3
 With **Claude Code** as your provider, Claude Haiku translates: each line and question to translate goes to Anthropic during the call. In small tests on invented lines, judged by another Claude model, it got the meaning wrong far less often than macOS, but it still slips, mostly on idioms. At list prices that is about 6 or 7 cents for an hour of talk; with a Claude plan it counts toward your usage instead. To keep translation on your Mac, turn off **Translate with Claude** in **Settings** (⌘,).
 
 With other providers, with that setting off, and whenever Claude can't be reached, macOS translates, on your Mac and without the internet once it has the languages; if they are missing, the tab offers to download them. Idioms and jargon can come out wrong, so check the original before you rely on a detail. This was tried on macOS 27.2. Hebrew needs an engine that Apple added for apps in macOS 26.4; where macOS can't translate Hebrew, there is no Translation tab.
+
+While someone speaks Hebrew, the **Transcript** tab shows a draft in gray italics, ending with “…”. Apple's engine writes it at once, with more mistakes, and the finished line takes its place. A draft is only shown: it isn't saved, translated or given to the AI. The first sentence has none, because the language isn't known yet.
+
+A sentence is transcribed when its speaker pauses. If the pause is silent, that begins after 0.3 s and is thrown away if they go on; the text is the same, only up to half a second sooner. A microphone always hears some noise, so this is mostly for what the others say.
 
 Apple's built-in engine is the default. If your Mac has a Hebrew keyboard or Hebrew among its languages, Baruch asks at its first start whether you want a better Hebrew model. **Download Hebrew model** (1.6 GB) is all it takes: what runs the model comes with Baruch. If the connection drops, it goes on where it stopped, also after you quit Baruch and start the download again. Otherwise, or later, click **Improve Hebrew…** beside the language of a new call. It is there when you pick Hebrew, and with **Automatic** once a call had Hebrew in it.
 

@@ -1,13 +1,14 @@
 import CBaruchCore
 
 /// `ClipCutter`, in Blood, with a word in advance when a clip may be about to end. Any thread may use it, one at a time.
-public final class BloodClips {
-    public enum Event: Equatable {
-        /// The clip so far, which may end here. It will have `whole` samples if nobody speaks again.
+/// Open for tests, which make it fail.
+open class BloodClips {
+    public enum Event: Equatable, Sendable {
+        /// The clip so far, which may end here. It will have `whole` samples if it stays silent.
         case mayEnd(start: Int, samples: [Float], whole: Int)
-        /// Speech went on: drop what was made of the last `mayEnd`.
+        /// There was sound again, or the call is over: drop what was made of the last `mayEnd`.
         case wentOn
-        /// With `isTried`, only quiet came after the last `mayEnd`, so what was made of that stands.
+        /// With `isTried`, only silence came after the last `mayEnd`, so what was made of that stands.
         case clip(start: Int, samples: [Float], isTried: Bool)
     }
 
@@ -23,13 +24,13 @@ public final class BloodClips {
     deinit { _ = baruch_clips_free(handle) }
 
     /// 16 kHz mono.
-    public func add(_ sound: [Float]) throws -> [Event] {
+    open func add(_ sound: [Float]) throws -> [Event] {
         try events(sound.withUnsafeBufferPointer { sound in try checked { baruch_clips_add(handle, sound.baseAddress, sound.count) } })
     }
 
-    public func finish() throws -> [Event] { try events(checked { baruch_clips_finish(handle) }) }
+    open func finish() throws -> [Event] { try events(checked { baruch_clips_finish(handle) }) }
 
-    public func hasSpeech() throws -> Bool { try checked { baruch_clips_has_speech(handle) } == 1 }
+    open func hasSpeech() throws -> Bool { try checked { baruch_clips_has_speech(handle) } == 1 }
 
     /// Whether to begin on a `mayEnd` at once.
     public static func mayTry(waiting: Int, usesWhisper: Bool, otherSpeaks: Bool) throws -> Bool {

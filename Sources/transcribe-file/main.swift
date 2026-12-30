@@ -6,9 +6,12 @@ import BaruchCore
 // Feeds the file at real-time speed, like a live call, and prints timings to stderr.
 // --two-sides transcribes it twice at once, like a call in which both sides talk all the time.
 // --expects-english or --expects-hebrew goes with automatic: what the user picked for the notes.
+// --late begins on a clip only when it has ended, to compare texts and times with the early start.
 // --fast feeds it as quickly as the engine takes it.
 let isFast = CommandLine.arguments.contains("--fast")
 let hasTwoSides = CommandLine.arguments.contains("--two-sides")
+var begins = EarlyStart.Switches()
+if CommandLine.arguments.contains("--late") { (begins.apple, begins.whisper) = (false, false) }
 let expected = CallLanguage.allCases.first { CommandLine.arguments.contains("--expects-\($0.rawValue)") }
 let args = CommandLine.arguments.filter { !$0.hasPrefix("--") }
 guard args.count == 3 || args.count == 4, let choice = LanguageChoice(rawValue: args[1]) else {
@@ -24,13 +27,15 @@ let began = ContinuousClock.now
 let engine = if args.count == 4 {
     try await TranscriptionEngine(language: choice.fixed ?? .english, whisperModel: URL(fileURLWithPath: args[3]))
 } else {
-    try await TranscriptionEngine(choice: choice, expected: expected) { log("language: \($0.label)") }
+    try await TranscriptionEngine(choice: choice, expected: expected, begins: begins) { log("language: \($0.label)") }
 }
-let transcriber = try await engine.makeTranscriber { update in
+let transcriber = try await engine.makeTranscriber { change in
+    log("draft " + (change.draft?.text ?? "-") + (change.isLineNext ? " (its line is next)" : ""))
+} onUpdate: { update in
     log((update.isFinal ? "FINAL " : "  ... ") + update.text)
     if update.isFinal { print(update.text) }
 }
-let other = hasTwoSides ? try await engine.makeTranscriber { _ in } : nil
+let other = hasTwoSides ? try await engine.makeTranscriber(onUpdate: { _ in }) : nil
 log("ready, engine: \(engine.name)")
 let audioBegan = ContinuousClock.now
 let chunk = AVAudioFrameCount(file.processingFormat.sampleRate / 10)

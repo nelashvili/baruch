@@ -36,10 +36,8 @@ private func hear(_ sound: MadeUpSound, _ samples: [Float]) throws -> Heard {
             case .clip(let start, let samples, let isTried):
                 heard.isRight = heard.isRight && isTried == (trying != nil)
                 if let trying {
-                    // Only the end of the call may come sooner than promised.
-                    let isLast = samples.count % 320 != 0 || samples.count < trying.whole
                     heard.isRight = heard.isRight && trying.start == start && isSame(trying.samples, Array(samples.prefix(trying.samples.count)))
-                        && (samples.count == trying.whole || isLast && isOver)
+                        && samples.count == trying.whole && isSameSound(samples, trying.samples)
                     heard.stood += 1
                     heard.gained += samples.count - trying.samples.count
                 }
@@ -50,17 +48,21 @@ private func hear(_ sound: MadeUpSound, _ samples: [Float]) throws -> Heard {
         heard.isRight = heard.isRight && clips.count == originals.count && zip(clips, originals).allSatisfy { $0.start == $1.start && isSame($0.samples, $1.samples) }
         heard.clips += clips
     }
-    var isOver = false
     try sound.eachChunk(of: samples) {
         compare(try blood.add($0), swift.add($0))
         heard.isRight = try heard.isRight && blood.hasSpeech() == swift.hasSpeech
     }
-    isOver = true
     compare(try blood.finish(), swift.finish().map { [$0] } ?? [])
     return heard
 }
 
 private func isSame(_ a: [Float], _ b: [Float]) -> Bool { a.count == b.count && zip(a, b).allSatisfy { $0.bitPattern == $1.bitPattern } }
+
+/// Whether a clip is its attempt and then silence, once both have one loudness and 16 bits, as the recognizers get them.
+private func isSameSound(_ clip: [Float], _ attempt: [Float]) -> Bool {
+    let peak = clip.reduce(0) { max($0, abs($1)) }
+    return clip.dropFirst(attempt.count).allSatisfy { ($0 * 0.9 / peak * 32_768).rounded() == 0 }
+}
 
 private func report(_ name: String, _ all: [Heard], _ wrong: Int) {
     let tries = all.reduce(0) { $0 + $1.tries }, stood = all.reduce(0) { $0 + $1.stood }, gained = all.reduce(0) { $0 + $1.gained }

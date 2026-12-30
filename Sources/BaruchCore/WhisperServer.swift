@@ -36,6 +36,10 @@ final class WhisperServer: @unchecked Sendable {
 
     static func start(language: String, model: URL) async throws -> WhisperServer {
         guard let binary = HebrewModel.serverBinary else { throw TranscriberError(.whisperMissing, String(localized: "Whisper is not installed.")) }
+        return try await start(binary: binary, language: language, model: model)
+    }
+
+    static func start(binary: String, language: String, model: URL) async throws -> WhisperServer {
         let server = try WhisperServer(binary: binary, model: model, language: language, port: freePort())
         do { try await server.waitUntilReady() } catch { server.stop(); throw error }
         return server

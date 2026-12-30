@@ -37,6 +37,29 @@ import SwiftUI
         try await settle()
         expect("transcript holds still when scrolled up (\(before) to \(transcript.offset))", try transcript.pixels(top: 100, height: 400) == reading && transcript.gap > 4)
 
+        // A Hebrew draft grows, and then its line takes its place.
+        let draft = try await Panel(tab: .transcript) { call in
+            call = Samples.drafting([])
+            for i in 0..<20 { call.transcript.append(line("שורה קודמת \(i), כדי שיהיה מה לגלול.")) }
+        }
+        let words = "אז אם אני מבין נכון ה checkout החדש עולה לכולם כבר ביום שני אחרי הצהריים"
+        draft.box.call.drafts = [LiveDraftText(side: .them, time: Date(), text: String(words.prefix(20)))]
+        try await settle()
+        draft.box.call.drafts[0].text = words
+        try await settle()
+        expect("transcript follows a draft", draft.gap < 4)
+        let above = try draft.pixels(top: 300, height: 300), place = draft.offset
+        let spoken = draft.box.call.drafts[0]
+        draft.box.call.drafts = []
+        draft.box.call.transcript.append(TranscriptLine(side: .them, time: spoken.time, text: words + "."))
+        try await settle()
+        expect("a line takes the place of its draft without a jump (\(place) to \(draft.offset))", try draft.pixels(top: 300, height: 300) == above && draft.gap < 4)
+        try await draft.scroll(to: 40)
+        let old = try draft.pixels(top: 100, height: 400)
+        draft.box.call.drafts = [LiveDraftText(side: .me, time: Date(), text: words)]
+        try await settle()
+        expect("transcript holds still under a draft when scrolled up", try draft.pixels(top: 100, height: 400) == old)
+
         let notes = try await Panel(tab: .notes) {
             $0.answers = []
             $0.notes.followUps = []
