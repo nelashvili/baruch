@@ -11,6 +11,10 @@ namespace baruch_core.drafts
 /// that the draft's engine should begin anew at each cut, since what it may still change has one time for all its words.
 /// Text that began before a cut and went on after it is not shown at all, rather than next to its final line. Where nobody
 /// paused, the cut is in sound that the old engine heard too: words from there on are the new engine's, or they'd show twice.
+///
+/// **English comes out of the Hebrew engine as Hebrew nonsense.** So Apple's English engine hears the same sound, and the two
+/// are compared by how much they wrote: of speech in the other language, each finds only bits. Until the English one has listened
+/// long enough, nothing is shown, and a draft goes as soon as it finds too much. core/bench/hebrew-draft.md has the numbers.
 @derive(Copy)
 pub struct Settings {
     /// The average below which words are taken for another language, where the engine says how sure it is. In made-up speech
@@ -22,6 +26,10 @@ pub struct Settings {
     pub hebrew: f64 = 0.5
     /// One word alone is wrong too often. The English preview has the same limit.
     pub words: u64 = 2
+    /// The English engine may find at most this part of the Hebrew letters. Letters it is unsure of count for less.
+    pub english: f64 = 0.8
+    /// So many seconds of the clip it must have listened to. It writes once a second, the second time after two.
+    pub listened: f64 = 2.2
 }
 
 pub struct Piece {
@@ -51,15 +59,37 @@ pub enum Settled {
     Removed
 }
 
-/// What one engine heard, from where it began to listen.
+@derive(Copy, Eq, Show)
+pub enum Engine { Hebrew, English }
+
+/// One clip, from where its two engines began to listen.
 priv struct Stretch {
     from: i64
-    /// There is speech in the clip being built. Words the engine finds elsewhere would never be settled.
+    /// There is speech in the clip being built. Words the engines find elsewhere would never be settled.
     has_speech: bool
+    hebrew: Words
+    english: Words
+    /// How far the English engine has listened, in seconds. Infinite once it is done.
+    listened: f64
+}
+
+/// What one engine heard.
+priv struct Words {
     done: Vec<Placed>
     /// Replaced with each update.
     open: Vec<Placed>
 }
+
+priv fn Words.none() -> Words { Words { done: [], open: [] } }
+priv fn Words.keep_from(mut w: Words, at: i64) {
+    w.done.retain { piece => piece.at >= at }
+    w.open.retain { piece => piece.at >= at }
+}
+priv fn Words.keep_before(mut w: Words, at: i64) {
+    w.done.retain { piece => piece.at < at }
+    w.open.retain { piece => piece.at < at }
+}
+priv fn Words.is_empty(w: Words) -> bool { w.done.len() + w.open.len() == 0 }
 
 priv struct Placed {
     at: i64
@@ -92,8 +122,8 @@ pub fn Drafts.speech(mut d: Drafts, from: i64) {
     if d.place(from) is .Some(i) { d.stretches[i].has_speech = true }
 }
 
-/// What the engine that began at `from` heard. Until `is_done`, the next update has the same words again, maybe changed.
-pub fn Drafts.heard(mut d: Drafts, from: i64, is_done: bool, pieces: [Piece]) {
+/// What an engine that began at `from` heard. Until `is_done`, its next update has the same words again, maybe changed.
+pub fn Drafts.heard(mut d: Drafts, engine: Engine, from: i64, is_done: bool, pieces: [Piece]) {
     let .Some(i) = d.place(from) else { return }
     let end = if i + 1 < d.stretches.len() { d.stretches[i + 1].from } else { std.i64.MAX }
     let placed: Vec<Placed> = []
@@ -103,12 +133,22 @@ pub fn Drafts.heard(mut d: Drafts, from: i64, is_done: bool, pieces: [Piece]) {
         if at < d.settled || at >= end { continue }
         placed.push(Placed { at, text: without_marks(piece.text), confidence: piece.confidence })
     }
-    if is_done {
-        d.stretches[i].done.append_move(move placed)
-        d.stretches[i].open = []
-    } else {
-        d.stretches[i].open = move placed
+    match engine {
+        .Hebrew => d.stretches[i].hebrew.add(is_done, move placed),
+        .English => d.stretches[i].english.add(is_done, move placed),
     }
+}
+
+priv fn Words.add(mut w: Words, is_done: bool, move new: Vec<Placed>) {
+    if is_done {
+        w.done.append_move(move new)
+        w.open = []
+    } else { w.open = move new }
+}
+
+/// The English engine that began at `from` has listened to so many seconds, and told what it heard there. Infinite when it is done.
+pub fn Drafts.listened(mut d: Drafts, from: i64, seconds: f64) {
+    if d.place(from) is .Some(i) && seconds > d.stretches[i].listened { d.stretches[i].listened = seconds }
 }
 
 /// A clip that ends at `through` is done. `has_line` says whether it gave one: in Hebrew or English, from Whisper or, when
@@ -118,18 +158,18 @@ pub fn Drafts.settle(mut d: Drafts, through: i64, has_line: bool) -> Settled {
     if d.is_hebrew && !d.is_over {
         for s in d.stretches {
             if d.settings.text_of(s) is .None { continue }
-            for piece in s.done { if piece.at < through { was_shown = true } }
-            for piece in s.open { if piece.at < through { was_shown = true } }
+            for piece in s.hebrew.done { if piece.at < through { was_shown = true } }
+            for piece in s.hebrew.open { if piece.at < through { was_shown = true } }
         }
     }
     if through > d.settled { d.settled = through }
     let settled = d.settled
     for s in mut d.stretches {
-        s.done.retain { piece => piece.at >= settled }
-        s.open.retain { piece => piece.at >= settled }
+        s.hebrew.keep_from(settled)
+        s.english.keep_from(settled)
         if s.from < settled { s.has_speech = false }
     }
-    d.stretches.retain { s => s.from >= settled || s.done.len() + s.open.len() > 0 }
+    d.stretches.retain { s => s.from >= settled || !s.hebrew.is_empty() }
     if !was_shown { .WasNotShown } else if has_line { .Replaced } else { .Removed }
 }
 
@@ -161,23 +201,23 @@ priv fn Drafts.place(mut d: Drafts, from: i64) -> Option<u64> {
         if d.stretches[i - 1].from == from { return .Some(i - 1) }
         i -= 1
     }
-    d.stretches.push(Stretch { from, has_speech: false, done: [], open: [] })
+    d.stretches.push(Stretch { from, has_speech: false, hebrew: Words.none(), english: Words.none(), listened: 0.0 })
     d.stretches.sort_by { (a: Stretch, b: Stretch) -> Ordering => a.from.cmp(b.from) }
     if i > 0 {
-        d.stretches[i - 1].done.retain { piece => piece.at < from }
-        d.stretches[i - 1].open.retain { piece => piece.at < from }
+        d.stretches[i - 1].hebrew.keep_before(from)
+        d.stretches[i - 1].english.keep_before(from)
     }
     .Some(i)
 }
 
 /// Its words, trimmed. None if they shouldn't be shown.
 priv fn Settings.text_of(settings: Settings, s: Stretch) -> Option<Vec<u8>> {
-    if !s.has_speech { return .None }
+    if !s.has_speech || !(s.listened >= settings.listened) { return .None }
     let text: Vec<u8> = []
     let sure = 0.0
     let weight = 0.0
     for part in 0..2 {
-        for piece in (if part == 0 { s.done.view_of() } else { s.open.view_of() }) {
+        for piece in (if part == 0 { s.hebrew.done.view_of() } else { s.hebrew.open.view_of() }) {
             text.append_copy(piece.text)
             let .Some(confidence) = piece.confidence else { continue }
             let letters = std.num.max(Letters.of(piece.text).all, 1).to_f64()
@@ -189,11 +229,24 @@ priv fn Settings.text_of(settings: Settings, s: Stretch) -> Option<Vec<u8>> {
     if letters.words < settings.words || letters.words == 0 { return .None }
     if letters.hebrew.to_f64() < settings.hebrew * (letters.hebrew + letters.latin).to_f64() { return .None }
     if weight > 0.0 && !(sure >= settings.confidence * weight) { return .None }
+    if !(s.english.amount(.English) <= settings.english * s.hebrew.amount(.Hebrew)) { return .None }
     let first = 0u64
     let last = text.len()
     while first < last && text[first] == 32 { first += 1 }
     while last > first && text[last - 1] == 32 { last -= 1 }
     .Some(text[first..last].to_vec())
+}
+
+/// The letters of its own language, each counted by how sure the engine is. While words may still change, it doesn't say.
+priv fn Words.amount(w: Words, engine: Engine) -> f64 {
+    let sum = 0.0
+    for part in 0..2 {
+        for piece in (if part == 0 { w.done.view_of() } else { w.open.view_of() }) {
+            let letters = Letters.of(piece.text)
+            sum += (if engine == .Hebrew { letters.hebrew } else { letters.latin }).to_f64() * (piece.confidence ?? 1.0)
+        }
+    }
+    sum
 }
 
 @derive(Copy)

@@ -20,11 +20,14 @@ func checkLive() throws -> Bool {
     let drafts = try BloodDrafts()
     try drafts.speaks(hebrew: true)
     try drafts.speech(from: 0)
-    try drafts.heard(from: 0, isDone: true, [.init(text: "בוקר ", start: 0, confidence: 0.38), .init(text: "טוב ", start: 0.4, confidence: 0.89)])
-    try drafts.heard(from: 0, isDone: false, [.init(text: "\u{200F}תודה", start: nil, confidence: nil)])
+    try drafts.heard(by: .hebrew, from: 0, isDone: true, [.init(text: "בוקר ", start: 0, confidence: 0.38), .init(text: "טוב ", start: 0.4, confidence: 0.89)])
+    try drafts.heard(by: .hebrew, from: 0, isDone: false, [.init(text: "\u{200F}תודה", start: nil, confidence: nil)])
+    expect(try drafts.shown() == nil, "a draft waits for the English engine")
+    try drafts.listened(from: 0, seconds: 2.3)
+    try drafts.heard(by: .english, from: 0, isDone: false, [.init(text: "Boker", start: 0, confidence: nil)])
     expect(try drafts.shown()?.text == "בוקר טוב תודה", "a draft shows")
     expect(try drafts.settle(through: 48_000, hasLine: true) == .replaced, "its line replaces it")
-    try drafts.heard(from: 0, isDone: false, [.init(text: "בוקר טוב תודה", start: 0, confidence: nil)])
+    try drafts.heard(by: .hebrew, from: 0, isDone: false, [.init(text: "בוקר טוב תודה", start: 0, confidence: nil)])
     expect(try drafts.shown() == nil, "and it doesn't come back")
 
     return isRight

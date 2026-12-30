@@ -59,7 +59,7 @@ With **Claude Code** as your provider, Claude Haiku translates: each line and qu
 
 With other providers, with that setting off, and whenever Claude can't be reached, macOS translates, on your Mac and without the internet once it has the languages; if they are missing, the tab offers to download them. Idioms and jargon can come out wrong, so check the original before you rely on a detail. This was tried on macOS 27.2. Hebrew needs an engine that Apple added for apps in macOS 26.4; where macOS can't translate Hebrew, there is no Translation tab.
 
-While someone speaks Hebrew, the **Transcript** tab shows a draft in gray italics, ending with “…”. Apple's engine writes it at once, with more mistakes, and the finished line takes its place. A draft is only shown: it isn't saved, translated or given to the AI. The first sentence has none, because the language isn't known yet.
+While someone speaks Hebrew, the **Transcript** tab shows a draft in gray italics, ending with “…”. Apple's engine writes it at once, with more mistakes, and the finished line takes its place. A draft is only shown: it isn't saved, translated or given to the AI. The first sentence has none, because the language isn't known yet. Apple's Hebrew engine turns English into Hebrew words, so its English engine listens along: a draft shows only once that has found little for about two seconds, and goes away if the talk turns out to be English. Some sentences with many English words get no draft.
 
 A sentence is transcribed when its speaker pauses. If the pause is silent, that begins after 0.3 s and is thrown away if they go on; the text is the same, only up to half a second sooner. A microphone always hears some noise, so this is mostly for what the others say.
 
