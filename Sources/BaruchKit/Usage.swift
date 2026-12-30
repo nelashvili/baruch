@@ -1,3 +1,4 @@
+import BaruchBlood
 import BaruchNotes
 import Foundation
 
@@ -23,7 +24,47 @@ public struct UsageValue: Equatable, Sendable {
 /// How many, roughly.
 enum UsageAmount: String, UsageName {
     case none = "0", few = "1_to_5", some = "6_to_20", many = "over_20"
-    init(_ count: Int) { self = switch count { case 0: .none; case ...5: .few; case ...20: .some; default: .many } }
+    init(_ count: Int) { self = .init(.amount(count)) }
+}
+
+/// A number that is told as one of a few steps, in the order of `Measure` in exports_usage.blood.
+enum UsageMeasure { case amount(Int), requests(Int), tokens(Int), length(TimeInterval) }
+
+extension UsageName {
+    /// The step it is in. They are in usage.blood.
+    init(_ measure: UsageMeasure) {
+        self = CoreFunction.usageStep.ask {
+            switch measure {
+            case .amount(let count): $0.put(count: 0); $0.put(count)
+            case .requests(let count): $0.put(count: 1); $0.put(count)
+            case .tokens(let count): $0.put(count: 2); $0.put(count)
+            case .length(let seconds): $0.put(count: 3); $0.put(seconds)
+            }
+        } read: {
+            _ = try $0.count()
+            return try $0.name(of: Self.self)
+        } orSwift: { Self.allCases[Self.allCases.index(Self.allCases.startIndex, offsetBy: UsageInSwift.step(measure))] }
+    }
+}
+
+extension Unpacker {
+    /// The core knows the names of a list only by their place, so no other text can come of it.
+    mutating func name<Name: UsageName>(of _: Name.Type) throws -> Name {
+        let place = try count(), all = Array(Name.allCases)
+        guard all.indices.contains(place) else { throw CoreError.unreadable }
+        return all[place]
+    }
+}
+
+extension Packer {
+    fileprivate mutating func put<Name: UsageName & Equatable>(_ name: Name) { put(count: Array(Name.allCases).firstIndex(of: name)!) }
+
+    fileprivate mutating func put(_ problem: Usage.Problem) {
+        put(problem.area)
+        put(problem.code)
+        put(problem.system)
+        put(problem.limit) { $0.put($1) }
+    }
 }
 
 public struct UsageEvent: Equatable, Sendable {
@@ -130,7 +171,12 @@ enum UsageSystem: String, UsageName {
     /// Of the call going on, or the next one.
     package static var provider: UsageValue?
     /// What went wrong in the current call, each told once: some failures come back every second.
-    private static var told: Set<[String]> = []
+    private static var told: [Problem] = []
+
+    /// What tells failures apart. `system` is the error number of a part of the system, and `limit` which limit was reached.
+    struct Problem {
+        var area: UsageArea, code: UsageCode, system: Int?, limit: UsageLimit.Kind?
+    }
     package static var problemCount: Int { told.count }
 
     package static func tell(_ name: UsageEvent.Name, _ values: [UsageEvent.Key: UsageValue] = [:]) { report(UsageEvent(name: name, values: values)) }
@@ -145,20 +191,28 @@ enum UsageSystem: String, UsageName {
         if let coded = error as? any UsageCoded { return problem(area, coded.usageCode, goesOn: goesOn) }
         let error = error as NSError
         guard let system = UsageSystem(domain: error.domain) else { return problem(area, .other, goesOn: goesOn) }
-        problem(area, .system, goesOn: goesOn, more: [.system: .name(system), .systemCode: .number(error.code)])
+        problem(area, .system, goesOn: goesOn, number: error.code, more: [.system: .name(system), .systemCode: .number(error.code)])
     }
 
     /// Which one and what gave it away, so that a failure taken for a limit can be told from a real one. Never the words or the time.
     /// The same limit is met by everything that asks, so it is told once for each call and not for each area.
     private static func usageLimit(_ area: UsageArea, _ limit: UsageLimit, knowsReset: Bool, goesOn: Bool) {
-        problem(area, .usageLimit, goesOn: goesOn, once: [UsageCode.usageLimit.rawValue, limit.kind.rawValue], more: [.limit: .name(limit.kind), .limitPhrase: .name(limit.phrase), .isLimitFlagged: .flag(limit.isFlagged), .knowsReset: .flag(knowsReset)])
+        problem(area, .usageLimit, goesOn: goesOn, limit: limit.kind, more: [.limit: .name(limit.kind), .limitPhrase: .name(limit.phrase), .isLimitFlagged: .flag(limit.isFlagged), .knowsReset: .flag(knowsReset)])
     }
 
-    package static func problem(_ area: UsageArea, _ code: UsageCode, goesOn: Bool = true, once: [String]? = nil, more: [UsageEvent.Key: UsageValue] = [:]) {
-        guard told.insert(once ?? [area.rawValue, code.rawValue, more[.systemCode].map { "\($0.kind)" } ?? ""]).inserted else { return }
+    package static func problem(_ area: UsageArea, _ code: UsageCode, goesOn: Bool = true) { problem(area, code, goesOn: goesOn, more: [:]) }
+
+    private static func problem(_ area: UsageArea, _ code: UsageCode, goesOn: Bool, number: Int? = nil, limit: UsageLimit.Kind? = nil, more: [UsageEvent.Key: UsageValue]) {
+        let new = Problem(area: area, code: code, system: number, limit: limit), before = told
+        let answer: Bool? = CoreFunction.usageProblem.ask {
+            $0.put(before) { $0.put($1) }
+            $0.put(new)
+        } read: { try $0.optional { try $0.bool() } } orSwift: { UsageInSwift.tells(new, after: before) }
+        guard let namesAI = answer else { return }
+        told.append(new)
         var values = more
         (values[.area], values[.code], values[.goesOn]) = (.name(area), .name(code), .flag(goesOn))
-        if [.account, .notes, .liveNotes, .answer, .lookup, .translation, .names, .briefing].contains(area) { values[.provider] = provider }
+        if namesAI { values[.provider] = provider }
         tell(.error, values)
     }
 }

@@ -152,3 +152,10 @@ extension CoreFunction {
     public static let chooseModel = CoreFunction("models", baruch_models_choose)
     public static let agyModels = CoreFunction("models", baruch_models_agy)
 }
+
+// What is told about how Baruch is used: exports_usage.blood.
+extension CoreFunction {
+    public static let usageStep = CoreFunction("usage", baruch_usage_step)
+    public static let usageCall = CoreFunction("usage", baruch_usage_call)
+    public static let usageProblem = CoreFunction("usage", baruch_usage_problem)
+}

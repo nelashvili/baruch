@@ -7,7 +7,7 @@ import Testing
 @MainActor
 struct RecordedUsage {
     @Test func recordedUsageStillHolds() async {
-        await #expect(processExitsWith: .success) { @MainActor in try await RecordedUsage.all().check("usage.jsonl", atLeast: 70) }
+        await #expect(processExitsWith: .success) { @MainActor in try await RecordedUsage.all().check("usage.jsonl", atLeast: 70, ported: ["amount", "requests", "tokens", "length", "problems", "call"]) }
     }
 
     /// In every text that must not come back.

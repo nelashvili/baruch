@@ -265,7 +265,7 @@ extension Packer {
         put(count: place)
     }
 
-    mutating func put(_ kind: LookupKind) {
+    package mutating func put(_ kind: LookupKind) {
         let place = switch kind {
         case .files: 0
         case .accounts: 1

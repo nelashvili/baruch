@@ -1,0 +1,153 @@
+namespace baruch_core.usage
+
+// What Baruch tells about how it is used: the port of what CallTally.swift and Usage.swift decide. No text comes in and none goes out, only
+// numbers and names from the lists below, which the host has too, in the same order. So nothing that was said, written or read can end up in
+// it. Keep it that way: core/refused has a text that doesn't compile.
+
+// MARK: How many, roughly
+
+// The exact number could help tell a call or a person from others.
+
+@derive(Copy, Eq, Show, bind.Pack)
+pub enum Amount { None, Few, Some, Many }
+
+pub fn Amount.of(count: i64) -> Amount { if count == 0 { .None } else if count <= 5 { .Few } else if count <= 20 { .Some } else { .Many } }
+
+/// A call has far more of these than of anything else that is counted, so they have steps of their own.
+@derive(Copy, Eq, Show, bind.Pack)
+pub enum Requests { None, To25, To100, To300, Over300 }
+
+pub fn Requests.of(count: i64) -> Requests {
+    if count == 0 { .None } else if count <= 25 { .To25 } else if count <= 100 { .To100 } else if count <= 300 { .To300 } else { .Over300 }
+}
+
+/// Read and written together.
+@derive(Copy, Eq, Show, bind.Pack)
+pub enum Tokens { None, Under100k, To500k, To2m, Over2m }
+
+pub fn Tokens.of(count: i64) -> Tokens {
+    if count == 0 { .None } else if count < 100000 { .Under100k } else if count < 500000 { .To500k } else if count < 2000000 { .To2m } else { .Over2m }
+}
+
+@derive(Copy, Eq, Show, bind.Pack)
+pub enum Length { Under5, To15, To30, To60, Over60 }
+
+pub fn Length.of(seconds: f64) -> Length {
+    let minutes = seconds / 60.0
+    if minutes < 5.0 { .Under5 } else if minutes < 15.0 { .To15 } else if minutes < 30.0 { .To30 } else if minutes < 60.0 { .To60 } else { .Over60 }
+}
+
+// MARK: A call that ended
+
+@derive(Copy, Eq, bind.Pack)
+pub enum AnswerState { Writing, Done, Failed }
+
+@derive(Copy, Eq, bind.Pack)
+pub enum LookupState { Looking, Found, Nothing, Failed }
+
+@derive(Copy, bind.Pack)
+pub struct Lookup {
+    pub kind: Option<baruch_core.prompts.Kind>
+    pub state: LookupState
+}
+
+/// Nothing about the talk itself, such as its language or how many took part.
+@derive(bind.Pack)
+pub struct Call {
+    pub seconds: f64
+    pub answers: Vec<AnswerState>
+    /// Answers the user pressed the button for.
+    pub asked: i64
+    pub lookups: Vec<Lookup>
+    /// Everything the AI was asked, and how much of that was for what the call is about.
+    pub requests: i64
+    pub topics: i64
+    pub tokens: i64
+    pub problems: i64
+}
+
+@derive(bind.Pack)
+pub struct Told {
+    pub length: Length
+    pub answers_suggested: Amount
+    pub answers_asked: Amount
+    pub answers_failed: Amount
+    pub account_lookups: Amount
+    pub web_lookups: Amount
+    pub file_lookups: Amount
+    pub lookups_found: Amount
+    pub lookups_failed: Amount
+    pub problems: Amount
+    pub requests: Requests
+    pub topics: Amount
+    /// None for an AI that was asked and told no number: it didn't use none.
+    pub tokens: Option<Tokens>
+}
+
+pub fn told(c: Call) -> Told {
+    let suggested = c.answers.len().to_i64() - c.asked
+    Told {
+        length: Length.of(c.seconds),
+        answers_suggested: Amount.of(if suggested > 0 { suggested } else { 0 }),
+        answers_asked: Amount.of(c.asked),
+        answers_failed: Amount.of([a for a in c.answers if a == .Failed].len().to_i64()),
+        account_lookups: lookups(c, .Accounts),
+        web_lookups: lookups(c, .Web),
+        file_lookups: lookups(c, .Files),
+        lookups_found: ended(c, .Found),
+        lookups_failed: ended(c, .Failed),
+        problems: Amount.of(c.problems),
+        requests: Requests.of(c.requests),
+        topics: Amount.of(c.topics),
+        tokens: if c.tokens > 0 || c.requests == 0 { .Some(Tokens.of(c.tokens)) } else { .None },
+    }
+}
+
+priv fn lookups(c: Call, kind: baruch_core.prompts.Kind) -> Amount {
+    let n = 0i64
+    for lookup in c.lookups { if lookup.kind == .Some(kind) { n += 1 } }
+    Amount.of(n)
+}
+
+priv fn ended(c: Call, state: LookupState) -> Amount {
+    let n = 0i64
+    for lookup in c.lookups { if lookup.state == state { n += 1 } }
+    Amount.of(n)
+}
+
+// MARK: What went wrong
+
+/// In the order of `UsageArea`.
+@derive(Copy, Eq, bind.Pack)
+pub enum Area { Start, Sound, Speech, HebrewDownload, Files, Saving, Update, Account, Notes, LiveNotes, Answer, Lookup, Translation, Names, Briefing }
+
+/// `code` and `limit` are the host's numbers for the names in its lists. `system` is the error number of a part of the system.
+@derive(Copy, Eq, bind.Pack)
+pub struct Problem {
+    pub area: Area
+    pub code: u64
+    pub system: Option<i64>
+    pub limit: Option<u64>
+}
+
+@derive(bind.Pack)
+pub struct Problems {
+    /// What was told in this call already.
+    pub told: Vec<Problem>
+    pub new: Problem
+}
+
+/// Whether to tell it: some failures come back every second. If so, whether to say which AI it was.
+pub fn tells(p: Problems) -> Option<bool> {
+    for old in p.told { if is_same(old, p.new) { return .None } }
+    .Some(match p.new.area {
+        .Account | .Notes | .LiveNotes | .Answer | .Lookup | .Translation | .Names | .Briefing => true,
+        .Start | .Sound | .Speech | .HebrewDownload | .Files | .Saving | .Update => false,
+    })
+}
+
+/// The same limit is met by everything that asks, so it is told once for each call and not for each area.
+priv fn is_same(a: Problem, b: Problem) -> bool {
+    if a.limit is .Some(_) || b.limit is .Some(_) { return a.limit == b.limit }
+    a == b
+}

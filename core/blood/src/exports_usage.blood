@@ -1,0 +1,30 @@
+namespace baruch_core.c
+
+// What Baruch tells about how it is used. No text crosses here in either direction: see usage.blood.
+
+@derive(bind.Pack)
+priv enum Measure { Amount(i64), Requests(i64), Tokens(i64), Length(f64) }
+
+/// Which step a number is in, from 0.
+@export("baruch_usage_step")
+pub fn usage_step(input: [u8], mut out: [u8]) -> i64 {
+    baruch_core.bridge.call(input, mut out) { (m: Measure) -> Step => match m {
+        .Amount(count) => .Amount(baruch_core.usage.Amount.of(count)),
+        .Requests(count) => .Requests(baruch_core.usage.Requests.of(count)),
+        .Tokens(count) => .Tokens(baruch_core.usage.Tokens.of(count)),
+        .Length(seconds) => .Length(baruch_core.usage.Length.of(seconds)),
+    } }
+}
+
+@derive(bind.Pack)
+priv enum Step { Amount(baruch_core.usage.Amount), Requests(baruch_core.usage.Requests), Tokens(baruch_core.usage.Tokens), Length(baruch_core.usage.Length) }
+
+@export("baruch_usage_call")
+pub fn usage_call(input: [u8], mut out: [u8]) -> i64 {
+    baruch_core.bridge.call(input, mut out) { (c: baruch_core.usage.Call) -> baruch_core.usage.Told => baruch_core.usage.told(c) }
+}
+
+@export("baruch_usage_problem")
+pub fn usage_problem(input: [u8], mut out: [u8]) -> i64 {
+    baruch_core.bridge.call(input, mut out) { (p: baruch_core.usage.Problems) -> Option<bool> => baruch_core.usage.tells(p) }
+}
