@@ -8,7 +8,7 @@ android {
     compileSdk { version = release(37) { minorApiLevel = 2 } }
     ndkVersion = "30.0.16248370"
     defaultConfig {
-        applicationId = "com.elashvili.baruch"
+        applicationId = findProperty("appId") as String? ?: "com.elashvili.baruch"  // Another one sits beside the published app.
         minSdk = 34  // Before Android 14, adb can't hear internet calls.
         targetSdk = 36
         // Given by release.sh.

@@ -26,6 +26,8 @@ Choose **Claude Code** (default), **Codex CLI**, **Antigravity CLI** or **GitHub
 - **A choice stays with its kind:** when Codex gets a newer Astra, whoever picked Astra gets that one. If a model you picked isn't there any more, or not for your account, Baruch uses the default and says so in Settings and before the next call.
 - `Tests/model-check.sh claude`, `codex`, `agy` or `copilot` checks with one short request each that every model offered can write notes. The Claude models of Antigravity CLI aren't offered, because they couldn't.
 
+On Android, **Model** in Settings has Sonnet, Opus and Haiku, and what you pick holds from the next request on, also during a call. Until 0.2 it always used Opus.
+
 With Copilot, if your plan doesn't offer GPT-6 Luna, as on Copilot Free, `auto` takes its place. The final notes use `auto` too, unless you pick another model than Luna. An hour's call makes one to a few hundred requests, which count toward your plan. Sol costs 20 times as much as Luna for the same words ([GitHub's prices](https://docs.github.com/en/copilot/reference/copilot-billing/models-and-pricing), December 2026), so it isn't the default. On older yearly plans, billed by premium requests, each request counts as one times the model's multiplier; GitHub's list for those plans has neither Luna nor Sol, so there it is `auto`.
 
 To test with a sample transcript, run `core/build.sh mac` once and then `swift run notes-demo transcript.txt --provider codex`, `--provider agy` or `--provider copilot`. Codex answers appear when complete; the others stream answers as they arrive.
@@ -79,7 +81,7 @@ The switch in the call window is for that call only, and works both ways:
 - **Turned off,** what is on its way by itself is called off. What is on screen stays, and an answer that is already being written there is finished.
 - **Turned on again,** the summary catches up on what was said meanwhile. Lookups and answers go by what is said from then on. A topic whose lookup was called off is tried once more.
 
-On Android, turning it off stops only the suggested answers and the briefing.
+It works the same on Android.
 
 So that an answer doesn't wait for a program to start, Baruch starts Claude Code before it is needed: up to four `claude` commands wait during a call, for the next answer, its hints, a lookup and translations. GitHub Copilot CLI takes more memory, so only one waits. One that waits has been sent nothing and uses nothing of your plan. All of them end with the call, or when you quit Baruch.
 

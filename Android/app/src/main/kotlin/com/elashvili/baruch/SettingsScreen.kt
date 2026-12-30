@@ -53,9 +53,9 @@ import androidx.compose.ui.unit.sp
         ClaudeCard()
         SectionLabel("During a call")
         Card {
-            SwitchRow("Proactive mode", if (choices.looksThingsUp) "Suggests answers when someone asks you a question, and prepares a short briefing as a call starts." else "Suggests answers when someone asks you a question.", choices.isProactive) { change { choices.isProactive = it }(); Usage.changed(UsageSetting.PROACTIVE, it) }
+            SwitchRow("Proactive mode", (if (choices.looksThingsUp) "Suggests answers, keeps a summary, looks things up as people talk, and prepares a short briefing as a call starts." else "Suggests answers and keeps a summary as people talk.") + " Off, only the transcript goes on, and the notes come after the call.", choices.isProactive) { change { choices.isProactive = it }(); Usage.changed(UsageSetting.PROACTIVE, it) }
             Line()
-            SwitchRow("Look things up", "Finds facts as people talk, also without a question: in your calendar, files and past calls. Read-only.", choices.looksThingsUp) { change { choices.looksThingsUp = it }(); Usage.changed(UsageSetting.LOOKS_THINGS_UP, it) }
+            SwitchRow("Look things up", (if (choices.isProactive) "Finds facts as people talk, also without a question: in" else "Only when you ask, with Look it up, because Proactive mode is off. In") + " your calendar, files and past calls. Read-only.", choices.looksThingsUp) { change { choices.looksThingsUp = it }(); Usage.changed(UsageSetting.LOOKS_THINGS_UP, it) }
             Line()
             SwitchRow("Search the web too", "The search words go to Anthropic and a search service. Baruch is told to keep private things out of them, but that isn't certain.", choices.searchesWeb, choices.looksThingsUp) { change { choices.searchesWeb = it }(); Usage.changed(UsageSetting.SEARCHES_WEB, it) }
             Line()
@@ -167,9 +167,12 @@ import androidx.compose.ui.unit.sp
             }
         }
         Line()
+        FormRow("Model", "Writes the notes and answers. Sonnet costs half as much as Opus. Haiku costs far less, but its notes leave out more.")
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, bottom = 16.dp)) { Tabs(Claude.MODELS, baruch.choices.model) { baruch.choices.model = it } }
+        Line()
         FormRow("Monthly limit", "$%.2f used this month. At the limit, notes and answers stop, and the transcript goes on.".format(baruch.spending.spent))
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, bottom = 16.dp)) {
-            Tabs(listOf(5.0, 20.0, 50.0, 100.0).map { "$%.0f".format(it) to it }, limit) { limit = it; baruch.spending.limit = it }
+            Tabs(listOf(5.0, 20.0, 50.0, 100.0).map { "$%.0f".format(it) to it }, limit) { limit = it; baruch.setLimit(it) }
         }
     }
 }
