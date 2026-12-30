@@ -111,6 +111,9 @@ final class AppleTranscriber: Transcriber, @unchecked Sendable {
         try await results.value
     }
 
+    /// Ends the work at once. What was heard is lost.
+    func cancel() { Task { await analyzer.cancelAndFinishNow() } }
+
     private func endInput() throws {
         lock.lock(); defer { lock.unlock() }
         guard !ended else { return }

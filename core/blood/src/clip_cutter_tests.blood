@@ -52,6 +52,24 @@ test "speech that goes on makes the attempt worthless, and the next one counts" 
     assert story(sound, 1600) == ["may 1.5 of 2.0", "on", "may 3.2 of 3.7", "clip 0.0-3.7 tried"]
 }
 
+test "there is no attempt in a pause with noise, and noise that comes ends one" {
+    let sound: Vec<f32> = []
+    voice(mut sound, 2.2, 0.1)
+    for i in 0..48000 { sound.push(if i % 2 == 0 { 0.0001 } else { -0.0001 }) }
+    assert story(sound, 1600) == ["clip 0.0-3.0"]
+    let late: Vec<f32> = []
+    voice(mut late, 2.2, 0.1)
+    quiet(mut late, 0.4)
+    late.push(0.0001)
+    quiet(mut late, 3.0)
+    assert story(late, 1600) == ["may 2.5 of 3.0", "on", "clip 0.0-3.0"]
+    // What 16 bits can't hold is silence too.
+    let faint: Vec<f32> = []
+    voice(mut faint, 2.2, 0.1)
+    for _ in 0..48000 { faint.push(0.000001) }
+    assert story(faint, 1600) == ["may 2.5 of 3.0", "clip 0.0-3.0 tried"]
+}
+
 test "a gap shorter than 0.3 s is no attempt" {
     let sound: Vec<f32> = []
     voice(mut sound, 1.0, 0.1)
@@ -82,11 +100,11 @@ test "a clip that passes ten seconds while it is quiet ends sooner" {
     assert story(sound, 1600) == ["may 9.8 of 10.0", "clip 0.0-10.0 tried"]
 }
 
-test "the last clip keeps its attempt only while it is quiet" {
+test "the last clip ends sooner, so its attempt is worthless" {
     let sound: Vec<f32> = []
     voice(mut sound, 2.2, 0.1)
     quiet(mut sound, 0.5)
-    assert story(sound, 1600) == ["may 2.5 of 3.0", "clip 0.0-2.7 tried"]
+    assert story(sound, 1600) == ["may 2.5 of 3.0", "on", "clip 0.0-2.7"]
     voice(mut sound, 1.0, 0.1)
     assert story(sound, 1600) == ["may 2.5 of 3.0", "on", "clip 0.0-3.7"]
 }

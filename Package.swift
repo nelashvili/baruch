@@ -18,7 +18,7 @@ let package = Package(
         .package(path: "core/swift"),
     ],
     targets: [
-        .target(name: "BaruchCore"),
+        .target(name: "BaruchCore", dependencies: [blood]),
         .target(name: "BaruchVoices", dependencies: [blood, .product(name: "FluidAudio", package: "FluidAudio")]),
         .executableTarget(name: "voice-groups", dependencies: ["BaruchVoices"]),
         .testTarget(name: "BaruchVoicesTests", dependencies: ["BaruchVoices", blood]),
@@ -35,7 +35,7 @@ let package = Package(
         .executableTarget(name: "screen-demo", dependencies: ["BaruchScreen"]),
         .executableTarget(name: "tile-check", dependencies: ["BaruchScreen"]),
         .testTarget(name: "BaruchKitTests", dependencies: ["BaruchKit", blood]),
-        .testTarget(name: "BaruchCoreTests", dependencies: ["BaruchCore"]),
+        .testTarget(name: "BaruchCoreTests", dependencies: ["BaruchCore", blood]),
         .testTarget(name: "BaruchNotesTests", dependencies: ["BaruchNotes", blood], exclude: ["Transcripts"]),
         .testTarget(name: "BaruchScreenTests", dependencies: ["BaruchScreen"]),
         .executableTarget(name: "FakeMeeting"),

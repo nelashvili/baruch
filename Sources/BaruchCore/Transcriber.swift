@@ -100,12 +100,23 @@ public final class TranscriptionEngine: Sendable {
     private let detected: DetectedLanguage
     private let expected: CallLanguage?
     private let modelName: String?
+    private let sides = BothSides()
+    /// Which recognizers begin on a clip before its pause is over.
+    package let begins: EarlyStart.Switches
 
     /// `expected` is what will probably be spoken in an automatic call: its engine is made ready, and unclear speech may count as it.
     /// `onLanguage` is called when an automatic call's language becomes known, and again if it changes.
-    public init(
+    public convenience init(
         choice: LanguageChoice, expected: CallLanguage? = nil, onLanguage: @escaping @Sendable (CallLanguage) -> Void = { _ in }
     ) async throws {
+        try await self.init(choice: choice, expected: expected, begins: .init(), onLanguage: onLanguage)
+    }
+
+    /// For measuring the early start.
+    package init(
+        choice: LanguageChoice, expected: CallLanguage?, begins: EarlyStart.Switches, onLanguage: @escaping @Sendable (CallLanguage) -> Void
+    ) async throws {
+        self.begins = begins
         self.choice = choice
         self.expected = expected
         detected = DetectedLanguage(onChange: onLanguage)
@@ -123,6 +134,7 @@ public final class TranscriptionEngine: Sendable {
 
     /// For measuring other Whisper models.
     package init(language: CallLanguage, whisperModel: URL) async throws {
+        begins = .init()
         choice = language == .english ? .english : .hebrew
         detected = DetectedLanguage { _ in }
         expected = nil
@@ -141,10 +153,10 @@ public final class TranscriptionEngine: Sendable {
         onUpdate: @escaping @Sendable (TranscriptUpdate) -> Void
     ) async throws -> any Transcriber {
         guard let language = choice.fixed else {
-            return try await AutomaticTranscriber.start(whisper: whisper, detected: detected, expected: expected, onUpdate: onUpdate)
+            return try await AutomaticTranscriber.start(whisper: whisper, detected: detected, expected: expected, sides: sides, begins: begins, onUpdate: onUpdate)
         }
         if let whisper {
-            return WhisperTranscriber(server: try await whisper.server(), language: language, onUpdate: onUpdate)
+            return WhisperTranscriber(server: try await whisper.server(), language: language, sides: sides, begins: begins, onUpdate: onUpdate)
         }
         return try await AppleTranscriber.start(language: language, onUpdate: onUpdate)
     }

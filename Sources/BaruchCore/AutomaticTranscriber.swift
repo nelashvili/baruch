@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import Synchronization
 
 /// Works out the language of each clip, so nothing has to be shown in the wrong language first. Both of Apple's engines
 /// hear every clip; the one that understood it gives the text, or Whisper does for Hebrew if it's installed.
@@ -19,24 +20,67 @@ final class AutomaticTranscriber: Transcriber {
     /// Unclear openings are held back this long, in seconds of audio, before taking the better guess.
     private static let patience = 10.0
 
-    private let feed = ClipFeed()
+    /// What the engines have begun on a clip that may be about to end.
+    private final class Early: EarlyWork {
+        let speech: Task<Double?, Never>
+        let english, hebrew: Task<Heard, any Error>?
+        let whisper: Task<String, any Error>?
+
+        init(on clip: SpeechClip, begins: EarlyStart.Switches, whisper: LazyWhisper?) {
+            let speech = Task(priority: .userInitiated) { SpeechCheck.speech(in: clip) }
+            func recognize(as language: CallLanguage) -> Task<Heard, any Error>? {
+                guard begins.apple else { return nil }
+                return Task(priority: .userInitiated) {
+                    guard await speech.value != nil else { return Heard(pieces: [], isFinal: true) }
+                    try Task.checkCancellation()
+                    return try await AutomaticTranscriber.recognize(clip.samples, as: language)
+                }
+            }
+            self.speech = speech
+            (english, hebrew) = (recognize(as: .english), recognize(as: .hebrew))
+            self.whisper = whisper.map { whisper in
+                Task(priority: .userInitiated) {
+                    guard let speech = await speech.value else { return "" }
+                    try Task.checkCancellation()
+                    return try await whisper.server().transcribe(clip.samples, speech: speech)
+                }
+            }
+        }
+
+        func cancel() {
+            english?.cancel()
+            hebrew?.cancel()
+            whisper?.cancel()
+        }
+    }
+
+    private let feed: ClipFeed
     private let preview: LivePreview
     private let worker: Task<Void, any Error>
 
     static func start(
-        whisper: LazyWhisper?, detected: DetectedLanguage, expected: CallLanguage?, onUpdate: @escaping @Sendable (TranscriptUpdate) -> Void
+        whisper: LazyWhisper?, detected: DetectedLanguage, expected: CallLanguage?, sides: BothSides, begins: EarlyStart.Switches,
+        onUpdate: @escaping @Sendable (TranscriptUpdate) -> Void
     ) async throws -> AutomaticTranscriber {
         // Downloads Apple's models now if they're missing, rather than in the middle of the call.
         for language in CallLanguage.automatic { _ = try await recognize([], as: language) }
-        let new = AutomaticTranscriber(whisper: whisper, detected: detected, expected: expected, onUpdate: onUpdate)
+        let new = AutomaticTranscriber(whisper: whisper, detected: detected, expected: expected, sides: sides, begins: begins, onUpdate: onUpdate)
         await new.preview.begin()
         return new
     }
 
     private init(
-        whisper: LazyWhisper?, detected: DetectedLanguage, expected: CallLanguage?, onUpdate: @escaping @Sendable (TranscriptUpdate) -> Void
+        whisper: LazyWhisper?, detected: DetectedLanguage, expected: CallLanguage?, sides: BothSides, begins: EarlyStart.Switches,
+        onUpdate: @escaping @Sendable (TranscriptUpdate) -> Void
     ) {
         preview = LivePreview(onUpdate: onUpdate)
+        /// Whether Whisper will write this side's next clip, as far as is known.
+        let isHebrew = Mutex(false)
+        let takesWhisper: @Sendable () -> Bool = { whisper != nil && isHebrew.withLock { $0 } }
+        feed = ClipFeed(sides: sides, early: EarlyStart(usesWhisper: {
+            let usesWhisper = begins.whisper && takesWhisper()
+            return begins.apple || usesWhisper ? usesWhisper : nil
+        }, begin: { Early(on: $0, begins: begins, whisper: begins.whisper && takesWhisper() ? whisper : nil) }))
         worker = Task { [feed, preview] in
             SpeechCheck.warmUp()
             var detector = CallLanguageDetector()
@@ -75,13 +119,20 @@ final class AutomaticTranscriber: Transcriber {
                 let start = ContinuousClock.now
                 defer { feed.done(clip, since: start) }
                 if clip.isLull { await settleUndecided(as: detected.value); continue }
-                guard let speech = SpeechCheck.speech(in: clip) else { preview.settle(through: clip.end, with: nil); continue }
+                // What was begun in time stands. Only what failed there, or wasn't begun, is done now.
+                let early = clip.early as? Early
+                let speech = if let early { await early.speech.value } else { SpeechCheck.speech(in: clip) }
+                guard let speech else { preview.settle(through: clip.end, with: nil); continue }
                 // In a Hebrew call, Whisper starts right away instead of waiting for the language check.
-                let early = detector.current == .hebrew ? whisper.map { whisper in
-                    Task { try await whisper.server().transcribe(clip.samples, speech: speech) }
+                let whisperText = detector.current == .hebrew ? whisper.map { whisper in
+                    Task {
+                        if let text = try? await early?.whisper?.value { return text }
+                        try Task.checkCancellation()
+                        return try await whisper.server().transcribe(clip.samples, speech: speech)
+                    }
                 } : nil
-                async let english = Self.recognize(clip.samples, as: .english)
-                async let hebrew = Self.recognize(clip.samples, as: .hebrew)
+                async let english = Self.heard(in: clip, as: .english, early: early?.english)
+                async let hebrew = Self.heard(in: clip, as: .hebrew, early: early?.hebrew)
                 // Without an answer from Apple, the clip counts as the language spoken so far.
                 var attempt = Attempt(clip: clip, speech: speech)
                 do { attempt.english = try await english } catch { attempt.engineFailed = true }
@@ -95,14 +146,18 @@ final class AutomaticTranscriber: Transcriber {
                 if let now = detector.current, now != before {
                     if now == .english { await preview.begin() } else { preview.stop() }
                 }
-                if language != .hebrew { early?.cancel() }
+                isHebrew.withLock { [current = detector.current] in $0 = current == .hebrew }
+                if language != .hebrew {
+                    whisperText?.cancel()
+                    early?.cancel()
+                }
                 guard let language else {
                     undecided.append(attempt)
                     if clip.end - undecided[0].clip.start > Self.patience { await settleUndecided(as: nil) }
                     continue
                 }
                 await settleUndecided(as: language)
-                await settle(attempt, as: language, whisperText: early)
+                await settle(attempt, as: language, whisperText: whisperText)
             }
             await settleUndecided(as: detected.value)
             preview.stop()
@@ -122,12 +177,20 @@ final class AutomaticTranscriber: Transcriber {
         try await worker.value
     }
 
-    private static func recognize(_ samples: [Float], as language: CallLanguage) async throws -> Heard {
+    private static func heard(in clip: SpeechClip, as language: CallLanguage, early: Task<Heard, any Error>?) async throws -> Heard {
+        if let heard = try? await early?.value { return heard }
+        return try await recognize(clip.samples, as: language)
+    }
+
+    static func recognize(_ samples: [Float], as language: CallLanguage) async throws -> Heard {
         let heard = Collector()
         let engine = try await AppleTranscriber.start(language: language, mode: .details) { heard.add($0) }
         // The engine never finishes if it gets no audio at all, and can miss a word that ends with the clip.
-        try engine.feed(.mono16k(samples + [Float](repeating: 0, count: ClipCutter.rate / 2)))
-        try await engine.finish()
+        try await withTaskCancellationHandler {
+            try engine.feed(.mono16k(samples + [Float](repeating: 0, count: ClipCutter.rate / 2)))
+            try await engine.finish()
+        } onCancel: { engine.cancel() }
+        try Task.checkCancellation()
         return heard.all
     }
 }

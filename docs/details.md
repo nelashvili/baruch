@@ -53,6 +53,8 @@ With **Claude Code** as your provider, Claude Haiku translates: each line and qu
 
 With other providers, with that setting off, and whenever Claude can't be reached, macOS translates, on your Mac and without the internet once it has the languages; if they are missing, the tab offers to download them. Idioms and jargon can come out wrong, so check the original before you rely on a detail. This was tried on macOS 27.2. Hebrew needs an engine that Apple added for apps in macOS 26.4; where macOS can't translate Hebrew, there is no Translation tab.
 
+A sentence is transcribed when its speaker pauses. If the pause is silent, that begins after 0.3 s and is thrown away if they go on; the text is the same, only up to half a second sooner. A microphone always hears some noise, so this is mostly for what the others say.
+
 Apple's built-in engine is the default. If your Mac has a Hebrew keyboard or Hebrew among its languages, Baruch asks at its first start whether you want a better Hebrew model. **Download Hebrew model** (1.6 GB) is all it takes: what runs the model comes with Baruch. If the connection drops, it goes on where it stopped, also after you quit Baruch and start the download again. Otherwise, or later, click **Improve Hebrew…** beside the language of a new call. It is there when you pick Hebrew, and with **Automatic** once a call had Hebrew in it.
 
 Words wrong, on 20 recordings per language of people reading aloud ([FLEURS](https://huggingface.co/datasets/google/fleurs)). It's a small test, and real calls are harder:

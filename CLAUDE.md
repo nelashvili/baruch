@@ -14,3 +14,4 @@ To go back to Swift for what is ported, set `usesBlood` to false in `core/swift/
 What is new with the core has switches of its own:
 
 - **The user's lines without the 3 second wait:** `EchoCheck.isOn` in `Sources/BaruchKit/EchoCheck.swift`.
+- **Recognition from the first 0.3 s of silence:** `EarlyStart.Switches` in `Sources/BaruchCore/EarlyStart.swift`, for Apple's engines and Whisper apart.
