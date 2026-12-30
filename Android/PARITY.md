@@ -19,7 +19,7 @@ with a stand-in app that plays made-up speech as the other side of an internet c
 | Final notes: summary, decisions, tasks with owners | Same code | Yes |
 | Past calls: search, rename, share, delete | Same code | Yes |
 | Microphone only | Same | No |
-| Settings, and switches for one call | Same rows, plus the key, a spending limit, the panel and the tile. During a call they are in its menu, and a key added there works at once. The call keeps its own switches, and the panel, telling voices apart and the Hebrew model hold from the next one on | Seen on the screen, and in the emulator during a call |
+| Settings, and switches for one call | Same rows, plus the key, a spending limit, the panel and the tile. During a call they are in its menu, and a key added there works at once. The call keeps its own switches, and the panel and the Hebrew model hold from the next one on. Telling voices apart stops at once when it is turned off, and starts with the next call when it is turned on | Seen on the screen, and in the emulator during a call |
 | Noticing that a call began or ended | A notification asks. When the call ends there is a countdown | Yes |
 | Updating itself from GitHub | Installs when Baruch isn't in front, on Wi-Fi. Android may ask first | Yes, with a trial copy: by itself and with the button |
 | Hebrew only for those who use it: a Hebrew keyboard or language, or picking Hebrew | Same rule. Without it the 1.6 GB model isn't downloaded, and after a call that had Hebrew in it Baruch offers it | No, only the rules, in unit tests |

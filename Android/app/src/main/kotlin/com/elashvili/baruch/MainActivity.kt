@@ -17,6 +17,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -57,7 +58,12 @@ class MainActivity : ComponentActivity() {
                     val now = step
                     val isLive = baruch.listening.state == Listening.State.ON || baruch.listening.state == Listening.State.ENDING && baruch.live?.isOn == true
                     // A call that begins goes before whatever was open, and the next one starts with a new form.
-                    LaunchedEffect(isLive) { if (isLive) { showsSettings = false; close(); screens.removeState("home") } else screens.removeState("live") }
+                    // Not when only the phone was turned during it: Settings stay open then.
+                    var wasLive by rememberSaveable { mutableStateOf(false) }
+                    LaunchedEffect(isLive) {
+                        if (!isLive) screens.removeState("live") else if (!wasLive) { showsSettings = false; close(); screens.removeState("home") }
+                        wasLive = isLive
+                    }
                     when {
                         now != null && !isLive && (repairs || !baruch.choices.wasReady) -> { BackHandler(repairs) { repairs = false }; SetupScreen(now, ::look) }
                         opened != null -> { BackHandler { close() }; ReportScreen(opened!!, ::close) }

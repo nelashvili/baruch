@@ -48,6 +48,7 @@ python3 -c 'import json, sys; talk = json.load(open(sys.argv[1])); talk.update(s
 printf '' | put files/test-key
 shell am start -W -n $app/.TalkActivity >/dev/null; sleep 6
 tap Transcript; tap "Add key"; has "a key can be added during a call" "Paste your key"
+turn 1; has "Settings stay when the phone is turned" "Paste your key"; turn 0
 shell input keyevent BACK; sleep 1; has "the call goes on behind Settings" 'text="Stop"'
 if seen | grep -qF "Add a Claude key"; then echo "FAIL  its transcript is still open"; failed=1; else echo "ok    its transcript is still open"; fi
 tap More; tap Settings; has "its menu has Settings too" 'text="Claude"'

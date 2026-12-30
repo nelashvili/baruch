@@ -11,6 +11,7 @@ import android.content.Context
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import java.io.File
 
 /** The notifications for calls that are over, one for each. They stay right after `CallService` has ended too. Use it on the main thread. */
 class OverNotes(private val context: Context, private val baruch: Baruch) {
@@ -36,7 +37,8 @@ class OverNotes(private val context: Context, private val baruch: Baruch) {
         for (old in notes.activeNotifications.filter { it.id == NOTE && it.notification.extras.getBoolean(UNSAVED) }) {
             val id = old.tag ?: continue
             if (id in baruch.unsaved) continue
-            val (what, more) = AfterCall.lost(isThere = baruch.calls.any { it.id == id })
+            // Not from `calls`, which holds only what matches a search.
+            val (what, more) = AfterCall.lost(isThere = File(context.filesDir, "calls/$id.json").exists())
             notify(id, old.notification.extras.getString(NAME), what, more, isUnsaved = false)
         }
     }
