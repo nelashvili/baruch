@@ -41,12 +41,14 @@ class ReadTool(val name: String, val description: String, val schema: JSONObject
  */
 class Claude(private val key: () -> String?, private val spending: Spending, private val picked: () -> String, private val tools: () -> List<ReadTool>) {
     private class Run { @Volatile var isCancelled = false; @Volatile var stream: AutoCloseable? = null }
-    /** What went wrong, for the shared code: "key", "limit" or a sentence. */
+    /** What went wrong, for the shared code: "key" for no key, "keyRefused", "limit" or a sentence. */
     class Refused(val why: String, val code: UsageCode? = null) : Exception()
 
     private val runs = ConcurrentHashMap<Int, Run>()
     private val threads = Executors.newCachedThreadPool()
     private var client: Pair<String, AnthropicClient>? = null
+    /** With the key, which may be another one by then. From any thread. */
+    var onKeyRefused: (String) -> Unit = {}
     internal var connect: (String) -> AnthropicClient = { AnthropicOkHttpClient.builder().apiKey(it).maxRetries(1).build() }
 
     @Synchronized private fun client(key: String): AnthropicClient {
@@ -78,7 +80,7 @@ class Claude(private val key: () -> String?, private val spending: Spending, pri
 
     /** Null if the key works, or why it doesn't. Costs nothing. */
     fun check(key: String): Refused? = try { client(key).models().list(); null } catch (e: Exception) {
-        Refused(if (why(e) == "key") "Anthropic doesn't accept this key." else why(e), code(e) ?: UsageCode.OTHER)
+        Refused(if (why(e) == "keyRefused") "Anthropic doesn't accept this key." else why(e), code(e) ?: UsageCode.OTHER)
     }
 
     /** Why, for `Usage`. A missing key and the limit are told by the shared code, with what they stopped. */
@@ -89,16 +91,6 @@ class Claude(private val key: () -> String?, private val spending: Spending, pri
         is AnthropicServiceException -> if (e.statusCode() >= 500) UsageCode.OVERLOADED else UsageCode.REQUEST_REFUSED
         is AnthropicIoException -> UsageCode.NO_CONNECTION
         else -> UsageCode.OTHER
-    }
-
-    private fun why(e: Exception): String = when (e) {
-        is Refused -> e.why
-        is UnauthorizedException, is PermissionDeniedException -> "key"
-        is RateLimitException -> "Claude is getting too many requests from this key. It works again in a moment."
-        // The API's own words, such as that there is no credit left. They never repeat the request.
-        is AnthropicServiceException -> if (e.statusCode() >= 500) "Claude is overloaded right now." else e.message?.take(300) ?: "Claude refused the request."
-        is AnthropicIoException -> "there is no connection to Claude."
-        else -> "something went wrong (${e.javaClass.simpleName})."
     }
 
     private fun answer(ask: JSONObject, run: Run, onText: (String) -> Unit): JSONObject {
@@ -141,7 +133,7 @@ class Claude(private val key: () -> String?, private val spending: Spending, pri
         repeat(MOST_TURNS) {
             if (spending.isOver) throw Refused("limit")
             val left = Duration.ofNanos(maxOf(end - System.nanoTime(), 1_000_000_000))
-            val message = send(client(key), request.build(), left, run, onText)
+            val message = try { send(client(key), request.build(), left, run, onText) } catch (e: UnauthorizedException) { onKeyRefused(key); throw e }
             val usage = message.usage()
             val cached = usage.cacheCreationInputTokens().orElse(0) to usage.cacheReadInputTokens().orElse(0)
             val price = Spending.cost(message.model().asString(), usage.inputTokens(), cached.first, cached.second, usage.outputTokens(),
@@ -218,6 +210,16 @@ class Claude(private val key: () -> String?, private val spending: Spending, pri
         }
         private const val MOST_TURNS = 10
         private const val MOST_READ = 40_000
+
+        internal fun why(e: Exception): String = when (e) {
+            is Refused -> e.why
+            is UnauthorizedException -> "keyRefused"
+            is RateLimitException -> "Claude is getting too many requests from this key. It works again in a moment."
+            // The API's own words, such as that there is no credit left, or what this key may not do. They never repeat the request.
+            is AnthropicServiceException -> if (e.statusCode() >= 500) "Claude is overloaded right now." else e.message?.take(300) ?: "Claude refused the request."
+            is AnthropicIoException -> "there is no connection to Claude."
+            else -> "something went wrong (${e.javaClass.simpleName})."
+        }
 
         private fun values(json: JSONObject): Map<String, JsonValue> = json.keys().asSequence().associateWith { JsonValue.from(plain(json.get(it))) }
         private fun plain(value: Any?): Any? = when (value) {

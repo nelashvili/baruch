@@ -24,7 +24,7 @@ import kotlin.concurrent.thread
  * when nothing else fits ("reply"). "replies" come first: the first of them with the right "kind" and with the words "has" in
  * the prompt, or only in its part "in", such as just_said. Each has a "reply" (text, or JSON) and can have "after" seconds, "times" it is
  * used at most (a failure counts once, though the SDK asks again by itself), a "tool" to call first with its "name" and "input", or "fail" in
- * place of a reply: limit, overloaded, offline or badJSON. "names" has names with the words each introduces itself with. The file is read
+ * place of a reply: key (it is refused), limit, overloaded, offline or badJSON. "names" has names with the words each introduces itself with. The file is read
  * for each request, so a push changes what comes next.
  *
  * Every request goes to files/stand-in.jsonl, a line when it comes and one when it ends. Tests/stand-in/check.py reads it.
@@ -68,6 +68,7 @@ class StandIn(private val folder: File) {
         try {
             rule?.let { Thread.sleep((it.optDouble("after", 0.3) * 1000).toLong()) }
             when (rule?.optString("fail")) {
+                "key" -> { ended = "failed: key"; return error(to, 401, "authentication_error") }
                 "limit" -> { ended = "failed: limit"; return error(to, 429, "rate_limit_error") }
                 "overloaded" -> { ended = "failed: overloaded"; return error(to, 529, "overloaded_error") }
                 "offline" -> { ended = "failed: offline"; return }  // The connection just ends.

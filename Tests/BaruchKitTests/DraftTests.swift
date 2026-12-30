@@ -42,8 +42,9 @@ import Testing
         @MainActor init(_ speaker: Speaker, of session: CallSession) {
             let hearing = session.hearing(speaker)
             onUpdate = hearing.onUpdate
-            drafts = HebrewDrafts(blood: try? BloodDrafts(), start: { [onHeard] in
-                onHeard.set($0)
+            drafts = HebrewDrafts(blood: try? BloodDrafts(), start: { [onHeard] language, listened, heard in
+                // The English engine finds nothing, so it is Hebrew.
+                if language == .hebrew { onHeard.set(heard) } else { listened(.infinity) }
                 return Engine()
             }, onDraft: hearing.onDraft)
             drafts.speaks(hebrew: true)

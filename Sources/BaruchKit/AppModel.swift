@@ -494,7 +494,7 @@ public final class AppModel {
         if let problem = sessionProblem { problems.append(problem) }
         // Without Proactive mode nothing goes by itself, so nothing is paused either.
         let pause = session.state == .listening && session.answersAutomatically ? session.notes?.pause : nil
-        if let pause { problems.append(Problem(pause)) }
+        if let pause { problems.append(Problem(pause, from: command)) }
         if pause?.isOnlyLookups != false, let error = session.notesError { problems.append(Problem(error, from: command)) }
         if let problem = library.problem { problems.append(.other(problem)) }
         let notes = session.notes
@@ -842,10 +842,10 @@ extension Problem {
         }
     }
 
-    init(_ pause: AssistantPause) {
+    init(_ pause: AssistantPause, from command: ClaudeCLI.Provider) {
         self = if case .usageLimit(let resets, let limit) = pause.error {
             .usageLimit(resets: resets, limit.map(PlanLimit.init) ?? .unknown(nil))
-        } else { .paused(why: pause.error.localizedDescription, onlyLookups: pause.isOnlyLookups) }
+        } else { .paused(why: pause.error.message(for: command), onlyLookups: pause.isOnlyLookups) }
     }
 }
 

@@ -49,4 +49,16 @@ class AfterCallTest {
             assertTrue(text, "saved yet" in "$title $text" && "keeps trying" in text!!)
         }
     }
+    @Test fun aNoteNamesItsCall() {
+        val at = java.time.Instant.ofEpochSecond(1_800_000_000)
+        assertEquals("The launch in March", Over("A", true, true, "The launch in March", isNamed = true, began = at).name)
+        assertEquals("Two calls in Zoom differ", "Zoom call, ${time(at)}", Over("A", true, true, "Zoom call", isNamed = false, began = at).name)
+        assertEquals(null, Over("A", isSaved = false, isWritten = false).name)
+    }
+    @Test fun whatBaruchCanNoLongerSaveIsNotSaidToBeTried() {
+        for (isThere in listOf(true, false)) AfterCall.lost(isThere).let { (title, text) ->
+            assertFalse("$title $text", "keeps trying" in text || "yet" in "$title $text" || "is saved" in title)
+        }
+        assertTrue("couldn't be saved" in AfterCall.lost(isThere = false).first)
+    }
 }

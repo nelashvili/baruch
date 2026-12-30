@@ -15,9 +15,15 @@ priv fn sure(text: str, start: f64, confidence: f64) -> Piece {
     Piece { text: std.bytes.of_str(text), start: .Some(start), confidence: .Some(confidence) }
 }
 
-priv fn say(mut d: Drafts, from: i64, text: str) {
+/// The English engine listened, and found nothing.
+priv fn listen(mut d: Drafts, from: i64) {
     d.speech(from)
-    d.heard(from, false, open(text))
+    d.listened(from, 3.0)
+}
+
+priv fn say(mut d: Drafts, from: i64, text: str) {
+    listen(mut d, from)
+    d.heard(.Hebrew, from, false, open(text))
 }
 
 test "words show as they come, and the final line replaces them" {
@@ -38,7 +44,7 @@ test "a draft never comes back after its final line" {
     assert d.settle(3 * SECOND, true) == .Replaced
     // The engine is late, in every way it can be.
     say(mut d, 0, "בוקר טוב תודה שהצטרפתם")
-    d.heard(0, true, [sure("בוקר ", 0.0, 0.9), sure("טוב", 0.4, 0.9)])
+    d.heard(.Hebrew, 0, true, [sure("בוקר ", 0.0, 0.9), sure("טוב", 0.4, 0.9)])
     assert d.shown() == .Nothing
     // An older clip that is done later changes nothing.
     assert d.settle(2 * SECOND, true) == .WasNotShown
@@ -72,17 +78,17 @@ test "text across a cut is hidden, unless its words have times" {
     assert d.settle(3 * SECOND, true) == .Replaced
     say(mut d, 0, "בוקר טוב תודה סיימתי אתמול את")
     assert d.shown() == .Nothing
-    d.heard(0, true, [sure("בוקר ", 0.0, 0.9), sure("טוב ", 0.4, 0.9), sure("סיימתי ", 3.1, 0.9), sure("אתמול ", 3.6, 0.9)])
+    d.heard(.Hebrew, 0, true, [sure("בוקר ", 0.0, 0.9), sure("טוב ", 0.4, 0.9), sure("סיימתי ", 3.1, 0.9), sure("אתמול ", 3.6, 0.9)])
     assert d.shown() == .Draft("סיימתי אתמול")
 }
 
 test "words that both engines heard around a cut show once" {
     let d = hebrew()
     let all = [sure("בוקר ", 0.0, 0.9), sure("טוב ", 0.4, 0.9), sure("סיימתי ", 3.1, 0.9), sure("אתמול ", 3.6, 0.9)]
-    d.speech(0)
-    d.heard(0, true, all)
+    listen(mut d, 0)
+    d.heard(.Hebrew, 0, true, all)
     assert d.shown() == .Draft("בוקר טוב סיימתי אתמול")
-    d.speech(3 * SECOND)
+    listen(mut d, 3 * SECOND)
     assert d.shown() == .Draft("בוקר טוב")
     say(mut d, 3 * SECOND, "סיימתי אתמול את")
     assert d.shown() == .Draft("בוקר טוב סיימתי אתמול את")
@@ -90,7 +96,7 @@ test "words that both engines heard around a cut show once" {
     let late = hebrew()
     say(mut late, 0, "בוקר טוב")
     say(mut late, 3 * SECOND, "סיימתי אתמול")
-    late.heard(0, true, all)
+    late.heard(.Hebrew, 0, true, all)
     assert late.shown() == .Draft("בוקר טוב סיימתי אתמול")
     assert late.settle(3 * SECOND, true) == .Replaced
     assert late.shown() == .Draft("סיימתי אתמול")
@@ -106,9 +112,9 @@ test "a clip without speech, or whose line is empty, removes its draft" {
 
 test "words where the cutter found no speech are not shown" {
     let d = hebrew()
-    d.heard(0, false, open("בוקר טוב"))
+    d.heard(.Hebrew, 0, false, open("בוקר טוב"))
     assert d.shown() == .Nothing
-    d.speech(0)
+    listen(mut d, 0)
     assert d.shown() == .Draft("בוקר טוב")
 }
 
@@ -148,28 +154,28 @@ test "English heard by the Hebrew engine is not shown" {
 test "words the engine is unsure of are hidden, by the setting" {
     let unsure = [sure("גוד ", 0.0, 0.14), sure("מורנינג", 0.2, 0.51)]
     let d = hebrew()
-    d.speech(0)
-    d.heard(0, true, unsure)
+    listen(mut d, 0)
+    d.heard(.Hebrew, 0, true, unsure)
     assert d.shown() == .Nothing
     let any = Drafts.new(Settings { confidence: 0.1 })
     any.speaks(true)
-    any.speech(0)
-    any.heard(0, true, unsure)
+    listen(mut any, 0)
+    any.heard(.Hebrew, 0, true, unsure)
     assert any.shown() == .Draft("גוד מורנינג")
     // One doubtful word in a clear sentence is fine.
     let clear = hebrew()
-    clear.speech(0)
-    clear.heard(0, true, [sure("בוקר ", 0.0, 0.38), sure("טוב ", 0.4, 0.89), sure("תודה", 0.9, 0.96)])
+    listen(mut clear, 0)
+    clear.heard(.Hebrew, 0, true, [sure("בוקר ", 0.0, 0.38), sure("טוב ", 0.4, 0.89), sure("תודה", 0.9, 0.96)])
     assert clear.shown() == .Draft("בוקר טוב תודה")
 }
 
 test "finished words stay while the next ones change" {
     let d = hebrew()
-    d.speech(0)
-    d.heard(0, true, [sure("בוקר ", 0.0, 0.9), sure("טוב ", 0.4, 0.9)])
-    d.heard(0, false, open("תודה"))
+    listen(mut d, 0)
+    d.heard(.Hebrew, 0, true, [sure("בוקר ", 0.0, 0.9), sure("טוב ", 0.4, 0.9)])
+    d.heard(.Hebrew, 0, false, open("תודה"))
     assert d.shown() == .Draft("בוקר טוב תודה")
-    d.heard(0, false, open("תודה רבה"))
+    d.heard(.Hebrew, 0, false, open("תודה רבה"))
     assert d.shown() == .Draft("בוקר טוב תודה רבה")
 }
 
@@ -196,11 +202,73 @@ test "after the call nothing is shown" {
 
 test "times that are no numbers and broken text do no harm" {
     let d = hebrew()
-    d.speech(0)
-    d.heard(0, true, [sure("בוקר ", std.f64.NAN, std.f64.NAN), sure("טוב", std.f64.INFINITY, 0.9)])
+    listen(mut d, 0)
+    d.heard(.Hebrew, 0, true, [sure("בוקר ", std.f64.NAN, std.f64.NAN), sure("טוב", std.f64.INFINITY, 0.9)])
     assert d.shown() == .Nothing
     let broken: Vec<u8> = [0xD7, 0x90, 32, 0xD7, 0x90, 0xD7]
-    d.heard(3 * SECOND, false, [Piece { text: move broken, start: .None, confidence: .None }])
-    d.speech(3 * SECOND)
+    d.heard(.Hebrew, 3 * SECOND, false, [Piece { text: move broken, start: .None, confidence: .None }])
+    listen(mut d, 3 * SECOND)
     assert d.shown() == .Nothing
+}
+
+priv fn english(mut d: Drafts, from: i64, text: str) { d.heard(.English, from, false, open(text)) }
+
+test "nothing is shown until the English engine has listened long enough" {
+    let d = hebrew()
+    d.speech(0)
+    d.heard(.Hebrew, 0, false, open("חרמנית פה במקום"))
+    assert d.shown() == .Nothing
+    d.listened(0, 2.1)
+    d.listened(0, std.f64.NAN)
+    assert d.shown() == .Nothing
+    d.listened(0, 2.2)
+    assert d.shown() == .Draft("חרמנית פה במקום")
+    // A short clip is over before that. Then all of it was listened to.
+    d.speech(3 * SECOND)
+    d.heard(.Hebrew, 3 * SECOND, false, open("בוקר טוב"))
+    d.listened(3 * SECOND, 1.0)
+    assert d.shown() == .Draft("חרמנית פה במקום")
+    d.listened(3 * SECOND, std.f64.INFINITY)
+    assert d.shown() == .Draft("חרמנית פה במקום בוקר טוב")
+}
+
+test "Hebrew nonsense for English is not shown, and Hebrew with English in it is" {
+    let nonsense = [("How many people will", "חרמנית פה"), ("The new system is much", "אני עושה את הזמן"), ("Production starts", "פרודקשיין סטאר"), ("Dana said the contract", "אני נוסע")]
+    for (heard, written) in nonsense {
+        let d = hebrew()
+        say(mut d, 0, written)
+        english(mut d, 0, heard)
+        assert d.shown() == .Nothing
+    }
+    let real = [("Anilobatur", "אני לא בטוח שזה רעיון"), ("Bu follow b", "בוא נעשה פולואפ בשבוע"), ("Okay as nat", "אוקיי אז נתחיל עם"), ("Myrosoftul", "מיקרוסופט ביקשו ל")]
+    for (heard, written) in real {
+        let d = hebrew()
+        say(mut d, 0, written)
+        english(mut d, 0, heard)
+        assert d.shown() == .Draft(written.clone())
+    }
+}
+
+test "a draft goes when its sentence goes on in English" {
+    let d = hebrew()
+    say(mut d, 0, "הוא אמר לי בטלפון")
+    english(mut d, 0, "Huam")
+    assert d.shown() == .Draft("הוא אמר לי בטלפון")
+    english(mut d, 0, "Huam I don't care about")
+    assert d.shown() == .Nothing
+    assert d.settle(4 * SECOND, true) == .WasNotShown
+    // The next one is Hebrew again. What was found in the last one doesn't count for it.
+    say(mut d, 4 * SECOND, "אז נתחיל עכשיו")
+    assert d.shown() == .Draft("אז נתחיל עכשיו")
+}
+
+test "words the English engine is unsure of count for less" {
+    let d = hebrew()
+    say(mut d, 0, "איפה נפגשים בשבוע הבא")
+    d.heard(.English, 0, true, [sure("If only if Gashimba Shavuaba.", 0.0, 0.33)])
+    assert d.shown() == .Draft("איפה נפגשים בשבוע הבא")
+    let other = hebrew()
+    say(mut other, 0, "אני רוצה להגיד לכם עם הרופא")
+    other.heard(.English, 0, true, [sure("And we will finish everything before the end of the month.", 0.0, 0.93)])
+    assert other.shown() == .Nothing
 }

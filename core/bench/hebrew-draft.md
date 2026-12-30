@@ -33,6 +33,29 @@ The same sound at real-time speed into `DictationTranscriber` (`progressiveLongD
 
 So a draft can't be judged by confidence while it matters, nor cut in the middle by time.
 
+## Telling English from Hebrew in time
+
+Measured on 30 December 2026. When someone goes on in English, the Hebrew engine often writes plausible Hebrew ("חרמנית פה" for
+"How many people"). So since then Apple's English engine hears each clip too, and a draft only shows if that one found at most 0.8 as
+many letters, after it listened for 2.2 s. It writes once a second. Neither engine says how sure it is until its text is final.
+`Tests/draft-check.sh` plays made-up voices to both engines at real speed (`say`: Carmit for Hebrew, five English voices):
+
+| Sentences | | Draft shown before | Shown now | Later by, median and most |
+| --- | ---: | ---: | ---: | ---: |
+| English after Hebrew | 110 | 44, all wrong | 0 | |
+| Hebrew | 120 | 120 | 119 | 0.70 s, 2.0 s |
+| Hebrew with English words | 55 | 55 | 45 | 0.70 s, 1.7 s |
+| Hebrew that goes on in English without a pause | 20 | 19 | 14 | 0.88 s, 1.8 s |
+
+- The rule was made with some of these sentences. Of the 83 it was only tried on, none of the 30 English ones showed a draft (12 before),
+  and all 30 Hebrew ones and all 15 mixed ones did.
+- In the last row, all 14 drafts went away 1.2 to 2.2 s after the turn to English. After a long Hebrew part it takes longer, or the draft
+  stays until its line comes: in 3 of 12 sentences with 3 to 5 s of Hebrew before the turn. It then ends in nonsense.
+- **Load:** 90 s of Hebrew speech took 2.4 s of processor time with the Hebrew engine alone and 3.0 s with both, and 0.5 s more in
+  Apple's service for the Neural Engine. In an English call nothing changes. In a Hebrew one the live English preview is stopped, so there
+  are still two of Apple's live engines at most for a side, and only while it speaks.
+- Real voices, accents and noise weren't tried.
+
 ## Giving up a request
 
 Closing the connection does end the work in `whisper-server`, though not at once. A 2 s clip, sent right after a 15 s one was

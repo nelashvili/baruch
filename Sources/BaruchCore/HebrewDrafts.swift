@@ -15,8 +15,9 @@ public struct DraftChange: Sendable {
 /// Shows Hebrew while it is spoken: Apple's engine writes a draft at once, until the finished line replaces it. For one side of
 /// a call, once it is known to speak Hebrew. What to show is decided in Blood (drafts.blood).
 ///
-/// Each clip gets an engine of its own, which ends with it. A draft is only a nicety: if an engine can't start, or the core fails,
-/// there are none for the rest of the call, and all else goes on.
+/// Each clip gets engines of its own, which end with it: the Hebrew one writes the draft, and the English one shows whether it is
+/// Hebrew at all, since English comes out of the first as nonsense. The live English preview stands still meanwhile. A draft is only a
+/// nicety: if an engine can't start, or the core fails, there are none for the rest of the call, and all else goes on.
 final class HebrewDrafts: @unchecked Sendable {
     /// With false there are no drafts.
     static let isOn = true
@@ -27,12 +28,14 @@ final class HebrewDrafts: @unchecked Sendable {
         func finish() async throws
         func cancel()
     }
-    typealias Start = @Sendable (_ onHeard: @escaping @Sendable (Heard) -> Void) async throws -> any Engine
+    typealias Start = @Sendable (
+        _ language: BloodDrafts.Engine, _ onListened: @escaping @Sendable (Double) -> Void, _ onHeard: @escaping @Sendable (Heard) -> Void
+    ) async throws -> any Engine
 
-    /// One engine, and the sound on its way to it.
+    /// One clip, and the sound on its way to its engines.
     private struct Stretch {
         let from: Int
-        /// The sound up to here was given to it.
+        /// The sound up to here was given to them.
         var given: Int
         let sound: AsyncStream<[Float]>.Continuation
     }
@@ -44,7 +47,7 @@ final class HebrewDrafts: @unchecked Sendable {
     private var blood: BloodDrafts?
     private var isHebrew = false
     private var current: Stretch?
-    /// Engines that may still have something to say, by their number. After a change of language, two can begin at the same place.
+    /// Clips whose engines may still have something to say, by their number. After a change of language, two can begin at the same place.
     private var working: [Int: Task<Void, Never>] = [:]
     private var count = 0
     /// When the speech began that isn't settled, by where it is in the sound.
@@ -63,7 +66,9 @@ final class HebrewDrafts: @unchecked Sendable {
         }
     }
 
-    static let apple: Start = { try await AppleTranscriber.start(language: .hebrew, mode: .preview, onHeard: $0) }
+    static let apple: Start = { language, onListened, onHeard in
+        try await AppleTranscriber.start(language: language == .hebrew ? .hebrew : .english, mode: .preview, onListened: language == .english ? onListened : nil, onHeard: onHeard)
+    }
 
     /// Whether this side is now known to speak Hebrew.
     func speaks(hebrew: Bool) {
@@ -91,7 +96,7 @@ final class HebrewDrafts: @unchecked Sendable {
         }
     }
 
-    /// The clip was cut, so its engine only has to finish.
+    /// The clip was cut, so its engines only have to finish.
     func cut() { lock.withLock { endClip() } }
 
     /// A clip that ends at `end` is done. With `hasLine` its line comes right after this.
@@ -122,11 +127,30 @@ final class HebrewDrafts: @unchecked Sendable {
         let number = count
         working[number] = Task { [weak self, start] in
             do {
-                let engine = try await start { [weak self] in self?.heard($0, from: from, by: number) }
+                let hebrew = try await start(.hebrew, { _ in }) { [weak self] in self?.heard($0, by: .hebrew, from: from, in: number) }
+                let english: any Engine
+                do {
+                    english = try await start(.english, { [weak self] in self?.listened($0, from: from, in: number) }) { [weak self] in
+                        self?.heard($0, by: .english, from: from, in: number)
+                    }
+                } catch {
+                    hebrew.cancel()
+                    throw error
+                }
                 await withTaskCancellationHandler {
-                    for await part in sounds { try? engine.feed(.mono16k(part)) }
-                    if !Task.isCancelled { try? await engine.finish() }
-                } onCancel: { engine.cancel() }
+                    for await part in sounds {
+                        try? hebrew.feed(.mono16k(part))
+                        try? english.feed(.mono16k(part))
+                    }
+                    guard !Task.isCancelled else { return }
+                    async let end: Void? = try? hebrew.finish()
+                    // Only now all of a short clip was listened to. If it fails, it says nothing about the clip.
+                    if (try? await english.finish()) != nil { self?.listened(.infinity, from: from, in: number) }
+                    _ = await end
+                } onCancel: {
+                    hebrew.cancel()
+                    english.cancel()
+                }
             } catch {
                 if !Task.isCancelled { self?.giveUp() }
             }
@@ -176,10 +200,18 @@ final class HebrewDrafts: @unchecked Sendable {
 
     // MARK: From the engines
 
-    private func heard(_ heard: Heard, from: Int, by number: Int) {
+    private func listened(_ seconds: Double, from: Int, in number: Int) {
         lock.withLock {
             guard working[number] != nil else { return }
-            ask { try $0.heard(from: from, isDone: heard.isFinal, heard.pieces.map { .init(text: $0.text, start: $0.start, confidence: $0.confidence) }) }
+            ask { try $0.listened(from: from, seconds: seconds) }
+            show()
+        }
+    }
+
+    private func heard(_ heard: Heard, by engine: BloodDrafts.Engine, from: Int, in number: Int) {
+        lock.withLock {
+            guard working[number] != nil else { return }
+            ask { try $0.heard(by: engine, from: from, isDone: heard.isFinal, heard.pieces.map { .init(text: $0.text, start: $0.start, confidence: $0.confidence) }) }
             show()
         }
     }

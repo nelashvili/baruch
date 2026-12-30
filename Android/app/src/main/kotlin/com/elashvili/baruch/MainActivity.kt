@@ -57,12 +57,13 @@ class MainActivity : ComponentActivity() {
                     val now = step
                     val isLive = baruch.listening.state == Listening.State.ON || baruch.listening.state == Listening.State.ENDING && baruch.live?.isOn == true
                     // A call that begins goes before whatever was open, and the next one starts with a new form.
-                    LaunchedEffect(isLive) { if (isLive) { showsSettings = false; close(); screens.removeState("home") } }
+                    LaunchedEffect(isLive) { if (isLive) { showsSettings = false; close(); screens.removeState("home") } else screens.removeState("live") }
                     when {
                         now != null && !isLive && (repairs || !baruch.choices.wasReady) -> { BackHandler(repairs) { repairs = false }; SetupScreen(now, ::look) }
                         opened != null -> { BackHandler { close() }; ReportScreen(opened!!, ::close) }
                         showsSettings -> { BackHandler { showsSettings = false }; SettingsScreen { showsSettings = false } }
-                        isLive -> LiveScreen()
+                        // Its tab is still there after Settings.
+                        isLive -> screens.SaveableStateProvider("live") { LiveScreen { showsSettings = true } }
                         else -> screens.SaveableStateProvider("home") { HomeScreen(now, { look(); repairs = step != null }, { showsSettings = true }) { open(it) } }
                     }
                     LossDialog()

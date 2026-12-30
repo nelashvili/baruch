@@ -64,6 +64,18 @@ class PhoneEndTest {
         }
     }
 
+    @Test fun aRefusedKeyIsToldAsThatAndLeftAlone() {
+        TestPhone().use { phone ->
+            phone.load(); phone.start()
+            phone.say("We went through the plan for the launch in May and what is still open for the team.")
+            repeat(3) { phone.perform("answerNow"); phone.rest(500); for (ask in phone.asks) phone.reply(ask.id, JSONObject().put("error", "keyRefused")); phone.rest(500) }
+            assertEquals("Anthropic doesn't accept your key. Change it in Settings, then try again.", phone.last("live").getString("error"))
+            val before = phone.asks.size
+            phone.say("And the price stays as it was last year."); phone.rest(1000)
+            assertEquals(before, phone.asks.size)
+        }
+    }
+
     @Test fun anUpdateOnItsWayIsCalledOff() {
         talking().use { phone ->
             phone.perform("updateNotes"); phone.rest(100)

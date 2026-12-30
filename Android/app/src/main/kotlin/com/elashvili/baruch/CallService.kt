@@ -39,8 +39,6 @@ class CallService : LifecycleService() {
     /** What went wrong in the last call is told, so nothing more is said about it being empty. */
     private var hadProblem = false
     private val after = AfterCall()
-    /** Those that were told of as not saved, and whether their notes are written. */
-    private val unsaved = mutableMapOf<String, Boolean>()
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
@@ -70,7 +68,7 @@ class CallService : LifecycleService() {
         startForeground(NOTE, note("Getting ready…"), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         awake.acquire(6 * 3_600_000L)
         baruch.onDone = ::finished
-        baruch.onUnsaved = ::savedMore
+        baruch.onUnsaved = ::rest
         baruch.listening = Listening(Listening.State.STARTING)
         thread(name = "call") { listen(roomOnly) }
     }
@@ -232,35 +230,19 @@ class CallService : LifecycleService() {
         else -> runCatching { packageManager.getApplicationLabel(packageManager.getApplicationInfo(caller, 0)).toString() }.getOrNull()
     }
 
-    private fun finished(id: String, isSaved: Boolean, isWritten: Boolean) {
-        after.writing -= id
-        if (isSaved) tellOver(id, isWritten)
-        else { baruch.recordings.delete(id); if (!hadProblem) tell("Baruch heard nobody speak, so there are no notes.") }
-        rest()
-    }
-
-    private fun tellOver(id: String, isWritten: Boolean) {
-        val isUnsaved = id in baruch.unsaved
-        if (isUnsaved) unsaved[id] = isWritten else unsaved -= id
-        val (title, text) = AfterCall.told(isWritten, isUnsaved, baruch.hasKey, baruch.recordings[id]?.until?.let { "The recording is deleted ${Recordings.length(baruch.choices.keepsSoundFor)} after the call unless you keep it." })
-        notify(title, text, id)
-    }
-
-    /** Or less. What was said of a call that is saved by now isn't true any more. */
-    private fun savedMore() {
-        for ((id, isWritten) in unsaved.filterKeys { it !in baruch.unsaved }) {
-            unsaved -= id
-            if (id in baruch.deleted) getSystemService(NotificationManager::class.java).cancel(id, DONE_NOTE) else tellOver(id, isWritten)
-        }
+    private fun finished(call: Over) {
+        after.writing -= call.id
+        if (call.isSaved) baruch.overNotes.tell(call)
+        else { baruch.recordings.delete(call.id); if (!hadProblem) tell("Baruch heard nobody speak, so there are no notes.") }
         rest()
     }
 
     /** On Baruch's own screen, or as a notification when that isn't in front. */
     private fun tell(what: String) = if (baruch.isInFront) baruch.notice = what else notify("Baruch", what)
 
-    private fun notify(title: String, text: String?, call: String? = null) = getSystemService(NotificationManager::class.java)
-        .notify(call ?: title, DONE_NOTE, Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.note).setContentTitle(title).setContentText(text)
-            .setStyle(Notification.BigTextStyle().bigText(text)).setAutoCancel(true).setContentIntent(open(this, call)).build())
+    private fun notify(title: String, text: String?) = getSystemService(NotificationManager::class.java)
+        .notify(title, OverNotes.NOTE, Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.note).setContentTitle(title).setContentText(text)
+            .setStyle(Notification.BigTextStyle().bigText(text)).setAutoCancel(true).setContentIntent(open(this)).build())
 
     // MARK: Its notification
 
@@ -276,7 +258,7 @@ class CallService : LifecycleService() {
         /** Tests set it, so that nothing said in the room is heard, kept or sent. */
         @Volatile var mutesMe = false
         private const val STOP = "stop"; private const val KEEP = "keep"; private const val ROOM = "room"
-        private const val CHANNEL = "call"; private const val NOTE = 10; private const val DONE_NOTE = 11
+        const val CHANNEL = "call"; private const val NOTE = 10
         private const val LONGEST_WAIT = 15 * 60_000L
 
         fun intent(context: Context, roomOnly: Boolean = false) = Intent(context, CallService::class.java).putExtra(ROOM, roomOnly)
@@ -284,6 +266,6 @@ class CallService : LifecycleService() {
         fun stop(context: Context) { context.startService(Intent(context, CallService::class.java).setAction(STOP)) }
         fun keepListening(context: Context) { context.startService(Intent(context, CallService::class.java).setAction(KEEP)) }
         fun open(context: Context, call: String? = null): PendingIntent = PendingIntent.getActivity(context, call.hashCode(),
-            Intent(context, MainActivity::class.java).putExtra(MainActivity.CALL, call), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            Intent(context, MainActivity::class.java).setIdentifier(call).putExtra(MainActivity.CALL, call), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
 }

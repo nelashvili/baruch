@@ -67,7 +67,7 @@ final class CallTranslator: Translating {
     private func rest(after error: any Error) {
         let problem: TranslationRests.Problem = switch error as? ClaudeError {
         case .usageLimit: .usageLimit
-        case .notLoggedIn: .notLoggedIn
+        case .notLoggedIn, .keyRefused: .notLoggedIn
         case .notInstalled: .notInstalled
         case .unavailable: .unavailable
         default: .other

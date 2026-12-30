@@ -1,0 +1,308 @@
+# What Tests/draft-check.sh has made-up voices say: Hebrew, English, Hebrew with English words, and Hebrew that goes on in English.
+# The rule in drafts.blood was made with those of the first part. Those after "NEW" were not looked at for it.
+hebrew: בוקר טוב לכולם ותודה שהצטרפתם
+hebrew: אני רוצה לשאול משהו על לוח הזמנים של ההתקנה
+hebrew: מתי אתם מתחילים את ההתקנה אצלנו במשרד
+hebrew: אנחנו מתחילים ביום ראשון בבוקר
+hebrew: כמה זה עולה לחודש
+hebrew: בסדר גמור נדבר מחר
+hebrew: לא הבנתי את השאלה אפשר לחזור עליה
+hebrew: שלחתי לך את החוזה אתמול בערב
+hebrew: הלקוח ביקש הנחה של עשרה אחוזים
+hebrew: אני חושב שכדאי לחכות עוד שבוע לפני שמחליטים
+hebrew: מי אחראי על התקציב של הפרויקט
+hebrew: נצטרך לגייס עוד שני אנשים עד סוף השנה
+hebrew: הבעיה היא שאין לנו מספיק זמן לבדוק הכול
+hebrew: תודה רבה על העזרה
+hebrew: איפה נפגשים בשבוע הבא
+hebrew: המחיר כולל את כל השירותים וגם תמיכה טכנית
+hebrew: היא אמרה שהיא תחזור אלינו עד יום חמישי
+hebrew: צריך לעדכן את המנהל לפני הישיבה
+hebrew: אני לא בטוח שזה רעיון טוב
+hebrew: בוא נעבור לנושא הבא
+hebrew: הדוח של הרבעון האחרון נראה טוב מאוד
+hebrew: יש עיכוב במשלוח בגלל מזג האוויר
+hebrew: אפשר לקבל את המסמכים במייל
+hebrew: כן אני שומע אותך מצוין
+hebrew: רגע אחד בבקשה אני מחפש את הקובץ
+hebrew: אנחנו עובדים על זה כבר שלושה חודשים
+hebrew: המשפחה שלי גרה בחיפה
+hebrew: החלטנו לדחות את ההשקה לחודש מרץ
+hebrew: מה דעתך על ההצעה שלהם
+hebrew: זה נשמע לי סביר בהחלט
+hebrew: הצוות סיים את כל המשימות בזמן
+hebrew: אני אשלח לך סיכום אחרי השיחה
+hebrew: הם רוצים לראות תוצאות לפני שהם משלמים
+hebrew: שכחתי להגיד לך שהפגישה בוטלה
+hebrew: נראה לי שיש טעות במספרים
+hebrew: כל הכבוד לכולם על העבודה הקשה
+hebrew: האם אתה יכול להגיע לתל אביב מחר בצהריים
+hebrew: המערכת החדשה הרבה יותר מהירה
+hebrew: אני צריך לצאת בעוד חמש דקות
+hebrew: נסכם את זה בכתב ונחתום ביום שני
+hebrew: הרופא אמר שהכול בסדר ואין מה לדאוג
+hebrew: למה לא אמרת לי את זה קודם
+hebrew: אנחנו מחפשים משרד חדש במרכז העיר
+hebrew: התשובה הסופית תהיה מוכנה עד יום רביעי
+hebrew: לדעתי אנחנו צריכים לשנות את התוכנית
+hebrew: שלום מה שלומך היום
+hebrew: היו לנו מאתיים לקוחות חדשים החודש
+hebrew: אם תהיה בעיה תתקשר אליי ישר
+hebrew: אני מסכים איתך לגמרי
+hebrew: סגרנו את העסקה בחצי מיליון שקל
+hebrew: היי דנה מה נשמע
+hebrew: אנחנו צריכים לדבר על המצגת
+hebrew: הספק החדש מבטיח משלוח תוך יומיים
+hebrew: אף אחד לא ענה לי למייל
+hebrew: אתמול בלילה הייתה תקלה בשרת
+hebrew: יוסי ומיכל מגיעים בשעה שלוש
+hebrew: תגידי לו שאני בדרך
+hebrew: לפי החוזה יש לנו שלושים יום
+hebrew: זה בדיוק מה שחיפשנו
+hebrew: מתי נוכל לראות גרסה ראשונה
+hebrew: אולי כדאי להוסיף עוד עובד לצוות
+hebrew: הכסף עבר לחשבון אתמול
+hebrew: עדיין לא קיבלנו תשובה מהעירייה
+hebrew: בשורה התחתונה אין לנו ברירה
+hebrew: קודם כול בואו נעבור על הרשימה
+hebrew: הילדים חוזרים מבית הספר בארבע
+hebrew: אפשר לקבוע פגישה לשבוע הבא
+hebrew: המנהלת אישרה את התקציב
+hebrew: מצטער על האיחור היו פקקים נוראיים
+hebrew: כמה זמן לוקח לכם לסיים את זה
+hebrew: המוצר מוכן אבל האריזה עוד לא
+hebrew: לא כדאי למהר עם ההחלטה הזאת
+hebrew: שמעתי שהם פותחים סניף בירושלים
+hebrew: טוב אז סיכמנו נתראה ביום שלישי
+hebrew: אין בעיה אני אטפל בזה
+hebrew: הלקוחות מתלוננים על השירות
+hebrew: בעוד שבועיים יש לנו תערוכה גדולה
+hebrew: אני לא זוכר מה אמרנו בפעם הקודמת
+hebrew: תודה שחיכית לי
+hebrew: העובדים ביקשו לעבוד מהבית פעמיים בשבוע
+hebrew: מישהו יכול לכתוב את הסיכום
+hebrew: הדירה נמצאת בקומה חמישית בלי מעלית
+hebrew: אז בעצם אתה אומר שזה לא יעבוד
+hebrew: בסוף החלטנו ללכת על האפשרות השנייה
+hebrew: היא מדברת צרפתית ואיטלקית
+hebrew: סליחה לא שמעתי אותך טוב
+hebrew: הבנק דורש ערבות של מאה אלף שקל
+hebrew: נשאר רק לחתום על הטופס
+hebrew: מה קורה עם הדרישות של משרד הבריאות
+hebrew: נדמה לי שפספסנו משהו חשוב
+english: Great. How many people will come to our office on Sunday?
+english: Good morning everyone and thanks for joining.
+english: I think we should wait another week before we decide.
+english: Can you send me the contract by tomorrow evening?
+english: The customer asked for a ten percent discount.
+english: Who is responsible for the budget of this project?
+english: Yes, I can hear you very well.
+english: Let's move on to the next topic.
+english: We need to hire two more people before the end of the year.
+english: What do you think about their offer?
+english: That sounds good to me.
+english: Three people will come, and they bring all the equipment.
+english: Then we agree that the installation starts on Sunday morning.
+english: Thank you very much, and see you on Sunday.
+english: Sorry, I didn't understand the question.
+english: The new system is much faster than the old one.
+english: Could you share your screen please?
+english: I will send you a summary after the call.
+english: There is a delay in the shipment because of the weather.
+english: How much does it cost per month?
+english: They want to see results before they pay.
+english: Where are we meeting next week?
+english: The report for the last quarter looks very good.
+english: Okay, so what is the plan?
+english: We have been working on this for three months.
+english: I have to leave in five minutes.
+english: Our team finished all the tasks on time.
+english: Maybe we can meet in Tel Aviv next Tuesday.
+english: He said that he would call us back.
+english: The price includes support and all the services.
+english: Hi, how are you today?
+english: We decided to postpone the launch until March.
+english: I completely agree with you.
+english: Please check the numbers again, there is a mistake.
+english: Nobody told me about this change.
+english: Let me look for the file, one moment please.
+english: If there is a problem, just give me a call.
+english: We closed the deal for half a million dollars.
+english: Is this the final version of the document?
+english: I am not sure that this is a good idea.
+english: Dana said the contract is ready.
+english: Customers keep complaining about delivery times.
+english: Security is my biggest concern here.
+english: Honestly, that budget seems too small.
+english: Michael wants to join us next time.
+english: Absolutely, let's schedule it for Thursday.
+english: Marketing needs three weeks to prepare the campaign.
+english: Shall we begin with the first item?
+english: Nothing has changed since our last conversation.
+english: Before we start, does anyone have questions?
+english: Perfect, I'll take care of it.
+english: Two of our suppliers are located in Germany.
+english: My colleague Sarah will explain the details.
+english: Unfortunately we lost the biggest client in November.
+english: Revenue grew by twelve percent compared to last year.
+english: Did you receive the invoice I mailed yesterday?
+english: Engineering found a problem with the battery.
+english: Everyone agrees that quality comes first.
+english: Sounds like a plan.
+english: Hebrew is difficult, may I continue in English?
+english: Next, the legal department has to approve it.
+english: Apparently the server crashed during the night.
+english: Look, nobody wants another delay.
+english: Lunch is at noon in the small kitchen.
+english: Would Tuesday afternoon work for you?
+english: Actually, I'd rather do it myself.
+english: Seven applicants came for the interview.
+english: Exactly, and that's why it failed.
+english: Payment is due within thirty days.
+english: Remember to back up your files tonight.
+english: Wait, who approved this expense?
+english: Boston and Chicago are both possible locations.
+english: These numbers don't add up.
+english: Training new employees takes about six months.
+english: Hold on, my microphone isn't working.
+english: Congratulations on your promotion!
+english: Whatever you decide is fine with me.
+english: Production starts again after the holidays.
+english: See you tomorrow at nine.
+english: Germany has different regulations than France.
+mixed: אנחנו משתמשים ב Kubernetes בענן שלנו
+mixed: שלחתי לך את ה presentation במייל
+mixed: צריך לעשות deploy לפני סוף היום
+mixed: יש לנו meeting עם הלקוח ביום שלישי
+mixed: ה deadline של הפרויקט הוא בסוף החודש
+mixed: תפתח ticket ב Jira ואני אטפל בזה
+mixed: אני אשתף את המסך ב Zoom עכשיו
+mixed: קיבלתי feedback מצוין מה team באמריקה
+mixed: הוא עובד ב Google כבר חמש שנים
+mixed: נשמור את הקובץ ב Google Drive ונשלח link
+mixed: עשינו code review ומצאנו שני באגים
+mixed: אנחנו צריכים budget גדול יותר ל marketing
+mixed: ה dashboard החדש מראה את כל הנתונים
+mixed: בוא נעשה follow up בשבוע הבא
+mixed: ה roadmap של ה product השתנה לגמרי
+mixed: Microsoft ביקשו לדחות את הפגישה
+mixed: ה backend מוכן אבל ה frontend עוד לא
+mixed: תבדוק את ה Slack שלך שלחתי הודעה
+mixed: זה עניין של machine learning ולא של חומרה
+mixed: Okay אז נתחיל עם הנושא הראשון
+mixed: יש bug בגרסה האחרונה של האפליקציה
+mixed: נעשה brainstorming ביום ראשון עם כל הצוות
+mixed: ה CEO שלהם אישר את ההצעה
+mixed: אני צריך access למערכת בבקשה
+mixed: ה performance של ה database השתפר מאוד
+mixed: תשלח לי את ה invoice עד מחר
+mixed: ה server נפל אתמול בלילה
+mixed: קבענו interview עם שלושה מועמדים
+mixed: יש לך את ה password של ה router
+mixed: צריך approval מה manager שלי
+mixed: ה release הבא יהיה בפברואר
+mixed: אני עובד עם Excel ולא עם Google Sheets
+mixed: עשינו demo ללקוח והוא מאוד התלהב
+mixed: ה design נראה הרבה יותר טוב עכשיו
+mixed: תעדכן את ה status ב Monday
+mixed: אנחנו startup קטן עם עשרה עובדים
+mixed: נפתח WhatsApp group לכל הצוות
+mixed: ה onboarding של עובדים חדשים לוקח חודש
+mixed: קנינו license ל Photoshop
+mixed: יש conflict עם ה calendar שלי
+switch: אני רוצה להגיד לכם | we will finish everything before the end of the month
+switch: בסדר גמור אז | let me show you the new design now
+switch: תודה רבה דנה | and now over to you John, please go ahead
+switch: הוא אמר לי בטלפון | I don't care about the price, just get it done
+switch: רגע אחד בבקשה | can everybody see my screen now
+switch: אז מה שהם כתבו זה | please confirm the delivery date by Friday
+switch: אני חושב שזהו | does anybody want to add something before we finish
+switch: סליחה שנייה | hello Michael, welcome to the meeting
+switch: הוא כתב במייל ככה | unfortunately we cannot accept these terms
+switch: כן כן בטח | sure, no problem, I will do it today
+switch: טוב חברים | from now on we should speak English because Tom is here
+switch: אנחנו מתחילים עכשיו | everyone please turn on your cameras
+NEW
+hebrew: אני כבר בבניין איזו קומה זה
+hebrew: החברה הוקמה לפני שבע שנים בנתניה
+hebrew: יש לי עוד שאלה אחת קטנה
+hebrew: הם הבטיחו שהכול יגיע עד סוף השבוע
+hebrew: אמא שלי הייתה בבית חולים אז לא עניתי
+hebrew: אנחנו לא מוכנים להתפשר על האיכות
+hebrew: המחסן מלא ואין לנו איפה לשים את זה
+hebrew: רוב הלקוחות שלנו נמצאים בצפון
+hebrew: תן לי לבדוק ואחזור אליך
+hebrew: בפעם האחרונה זה לקח יותר מדי זמן
+hebrew: כדאי שנערב את היועצת המשפטית
+hebrew: היום אני יכול רק עד שתיים וחצי
+hebrew: הרעיון יפה אבל מי ישלם על זה
+hebrew: זוכרת שדיברנו על זה בקיץ
+hebrew: ברוך הבא לצוות שלנו
+hebrew: אם נזמין אלף יחידות נקבל מחיר טוב יותר
+hebrew: היא עברה לגור בבאר שבע
+hebrew: לא מצאתי חניה אז אני אאחר קצת
+hebrew: עכשיו תורך לספר לנו מה חדש
+hebrew: התוצאות של הבדיקה יגיעו מחר
+hebrew: מצוין אז אנחנו מסכימים
+hebrew: צריך להחליף את המזגן בחדר הישיבות
+hebrew: אולי נצא להפסקה קצרה
+hebrew: שאלתי אותו פעמיים והוא לא ענה
+hebrew: חשוב לי שכולם יבינו את הסיבה
+hebrew: הנהג אמר שהוא יגיע בעוד רבע שעה
+hebrew: קיבלנו שלוש הצעות מחיר שונות
+hebrew: אני גאה מאוד במה שעשינו השנה
+hebrew: המפתחות נמצאים אצל השומר
+hebrew: נשמע טוב תעדכן אותי
+english: Dinner with the investors is on Wednesday.
+english: Can we go back to the previous slide?
+english: Interesting, I never thought about it that way.
+english: Our lawyer needs to read the agreement first.
+english: Tom and Rachel are waiting downstairs.
+english: It took us almost two hours to get here.
+english: Please don't share this with anyone yet.
+english: Which version are you using right now?
+english: Half of the team is on vacation in August.
+english: No, that was a different customer.
+english: Mistakes happen, let's fix it and move on.
+english: You should talk to the finance department.
+english: Every single test passed this morning.
+english: Sure, go ahead, I'm listening.
+english: Water damaged some of the boxes.
+english: Could someone take notes for this meeting?
+english: The hotel is ten minutes from the airport.
+english: Alright, let's wrap it up.
+english: Last week we visited their factory in Poland.
+english: When does the new manager start?
+english: He never answered my email.
+english: Obviously we have to find a cheaper solution.
+english: Forty people signed up for the course.
+english: Do you want to take this call later?
+english: Nice to meet you, my name is Laura.
+english: Shipping to Canada costs twice as much.
+english: As I said before, this is only a draft.
+english: Several people asked for the same feature.
+english: Turn off the lights when you leave.
+english: What a beautiful view from your window!
+mixed: תוסיף אותי ל group ב WhatsApp
+mixed: אין לי signal טוב כאן ב parking
+mixed: צריך לעדכן את ה driver של המדפסת
+mixed: ה conversion rate ירד בחודש האחרון
+mixed: הורדתי את ה update אבל זה עדיין לא עובד
+mixed: Amazon פתחו כאן data center חדש
+mixed: שמתי לך את הקובץ ב Dropbox
+mixed: ה designer שלנו עובדת מהבית היום
+mixed: תעשה restart למחשב ותנסה שוב
+mixed: זה לא עניין של budget אלא של זמן
+mixed: עשיתי לך share למסמך
+mixed: אנחנו מחפשים product manager עם ניסיון
+mixed: ה webinar מתחיל בשעה חמש
+mixed: קנינו כרטיסים ל conference בברלין
+mixed: תשלח לו reminder לפני הפגישה
+switch: טוב אני מצטרף עכשיו | hi everyone, sorry for being late
+switch: חכה רגע | Peter, do you have the numbers with you
+switch: זה בסדר מבחינתי | but we need to ask Jennifer first
+switch: יאללה בואו נתחיל | good afternoon and welcome to our quarterly review
+switch: אז כמו שאמרתי | the main reason is that nobody tested it
+switch: לא נורא | we can always try again next month
+switch: הוא שלח לי עכשיו | your flight has been cancelled, please contact us
+switch: אני בחדר ישיבות | can you call me back in ten minutes

@@ -38,9 +38,10 @@ final class AppleTranscriber: Transcriber, @unchecked Sendable {
         }
     }
 
-    /// Downloads Apple's language model on first use.
+    /// Downloads Apple's language model on first use. `onListened` is told about ten times a second how many seconds of the sound
+    /// were listened to: what isn't heard by then may still come.
     static func start(
-        language: CallLanguage, mode: Mode, onHeard: @escaping @Sendable (Heard) -> Void
+        language: CallLanguage, mode: Mode, onListened: (@Sendable (Double) -> Void)? = nil, onHeard: @escaping @Sendable (Heard) -> Void
     ) async throws -> AppleTranscriber {
         // SpeechTranscriber is the newer engine but has no Hebrew or Russian; DictationTranscriber does.
         switch language {
@@ -50,7 +51,7 @@ final class AppleTranscriber: Transcriber, @unchecked Sendable {
                 locale: language.locale, contentHints: preset.contentHints,
                 transcriptionOptions: preset.transcriptionOptions, reportingOptions: preset.reportingOptions,
                 attributeOptions: preset.attributeOptions.union(mode == .live ? [] : [.audioTimeRange, .transcriptionConfidence]))
-            return try await make(module: module) {
+            return try await make(module: module, onListened: onListened) {
                 for try await r in module.results { onHeard(heard(r.text, isFinal: r.isFinal)) }
             }
         default:
@@ -59,7 +60,7 @@ final class AppleTranscriber: Transcriber, @unchecked Sendable {
                 locale: language.locale, transcriptionOptions: preset.transcriptionOptions,
                 reportingOptions: preset.reportingOptions,
                 attributeOptions: preset.attributeOptions.union(mode == .live ? [] : [.audioTimeRange, .transcriptionConfidence]))
-            return try await make(module: module) {
+            return try await make(module: module, onListened: onListened) {
                 for try await r in module.results { onHeard(heard(r.text, isFinal: r.isFinal)) }
             }
         }
@@ -73,7 +74,7 @@ final class AppleTranscriber: Transcriber, @unchecked Sendable {
     }
 
     private static func make(
-        module: any SpeechModule,
+        module: any SpeechModule, onListened: (@Sendable (Double) -> Void)?,
         consume: @escaping @Sendable () async throws -> Void
     ) async throws -> AppleTranscriber {
         if let request = try await AssetInventory.assetInstallationRequest(supporting: [module]) {
@@ -83,6 +84,9 @@ final class AppleTranscriber: Transcriber, @unchecked Sendable {
             throw TranscriberError(.appleUnavailable, String(localized: "Apple's speech recognition is not available on this Mac."))
         }
         let analyzer = SpeechAnalyzer(modules: [module])
+        if let onListened {
+            await analyzer.setVolatileRangeChangedHandler { range, _, _ in if range.end.isNumeric { onListened(range.end.seconds) } }
+        }
         let (stream, continuation) = AsyncStream.makeStream(of: AnalyzerInput.self)
         let results = Task { try await consume() }
         try await analyzer.start(inputSequence: stream)

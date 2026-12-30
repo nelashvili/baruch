@@ -133,8 +133,8 @@ pub fn echo_free(handle: u64) -> bool { std.hot.try_box_drop<baruch_core.echo.Ti
 
 /// A handle to the Hebrew drafts of one side, or 0. See `Settings` in drafts.blood.
 @export("baruch_drafts_new")
-pub fn drafts_new(confidence: f64, hebrew: f64, words: u64) -> u64 {
-    let settings = baruch_core.drafts.Settings { confidence, hebrew, words }
+pub fn drafts_new(confidence: f64, hebrew: f64, words: u64, english: f64, listened: f64) -> u64 {
+    let settings = baruch_core.drafts.Settings { confidence, hebrew, words, english, listened }
     match std.hot.try_box_new_shared(baruch_core.drafts.Drafts.new(settings)) { .Ok(handle) => handle, .Err(_) => 0 }
 }
 
@@ -147,7 +147,7 @@ pub fn drafts_speaks(handle: u64, hebrew: bool) -> i64 {
     } ?? -1
 }
 
-/// The cutter has speech in the clip that the engine begun at sample `from` listens to. Returns 0.
+/// The cutter has speech in the clip that the engines begun at sample `from` listen to. Returns 0.
 @export("baruch_drafts_speech")
 pub fn drafts_speech(handle: u64, from: i64) -> i64 {
     std.hot.try_with_box_mut<baruch_core.drafts.Drafts, i64>(handle) { mut d =>
@@ -156,11 +156,20 @@ pub fn drafts_speech(handle: u64, from: i64) -> i64 {
     } ?? -1
 }
 
-/// What that engine heard: all pieces' UTF-8 one after another, and for each its length in bytes, when it began in seconds
+/// The English engine begun at `from` has listened to so many seconds, infinite when it is done. Returns 0.
+@export("baruch_drafts_listened")
+pub fn drafts_listened(handle: u64, from: i64, seconds: f64) -> i64 {
+    std.hot.try_with_box_mut<baruch_core.drafts.Drafts, i64>(handle) { mut d =>
+        d.listened(from, seconds)
+        0
+    } ?? -1
+}
+
+/// What one of those engines heard, the Hebrew or the English one: all pieces' UTF-8 one after another, and for each its length in bytes, when it began in seconds
 /// since the engine did, and how sure the engine is. The last two are NaN where it doesn't say. Returns 0, or -2 if the
 /// lengths don't add up; then nothing changes.
 @export("baruch_drafts_heard")
-pub fn drafts_heard(handle: u64, from: i64, is_done: bool, text: [u8], lengths: [u64], starts: [f64], confidences: [f64]) -> i64 {
+pub fn drafts_heard(handle: u64, is_english: bool, from: i64, is_done: bool, text: [u8], lengths: [u64], starts: [f64], confidences: [f64]) -> i64 {
     if starts.len() != lengths.len() || confidences.len() != lengths.len() { return -2 }
     let pieces: Vec<baruch_core.drafts.Piece> = []
     let at = 0u64
@@ -171,7 +180,7 @@ pub fn drafts_heard(handle: u64, from: i64, is_done: bool, text: [u8], lengths: 
     }
     if at != text.len() { return -2 }
     std.hot.try_with_box_mut<baruch_core.drafts.Drafts, i64>(handle) { mut d =>
-        d.heard(from, is_done, pieces)
+        d.heard(if is_english { .English } else { .Hebrew }, from, is_done, pieces)
         0
     } ?? -1
 }

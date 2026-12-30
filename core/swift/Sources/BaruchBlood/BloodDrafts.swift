@@ -16,12 +16,14 @@ open class BloodDrafts {
         public init(text: String, start: Double?, confidence: Double?) { (self.text, self.start, self.confidence) = (text, start, confidence) }
     }
 
+    /// Both hear each clip: the English one only to tell whether it is Hebrew.
+    public enum Engine: Sendable { case hebrew, english }
     public enum Settled: Sendable { case wasNotShown, replaced, removed }
 
     private let handle: UInt64
 
-    public init(confidence: Double = 0.4, hebrew: Double = 0.5, words: Int = 2) throws {
-        handle = try checked { baruch_drafts_new(confidence, hebrew, UInt64(words)) }
+    public init(confidence: Double = 0.4, hebrew: Double = 0.5, words: Int = 2, english: Double = 0.8, listened: Double = 2.2) throws {
+        handle = try checked { baruch_drafts_new(confidence, hebrew, UInt64(words), english, listened) }
         guard handle != 0 else { throw CoreError.noHandle }
     }
 
@@ -30,11 +32,14 @@ open class BloodDrafts {
     /// Whether this side is now known to speak Hebrew.
     public func speaks(hebrew: Bool) throws { try done(checked { baruch_drafts_speaks(handle, hebrew) }) }
 
-    /// The cutter has speech in the clip that the engine begun at `from` listens to.
+    /// The cutter has speech in the clip that the engines begun at `from` listen to.
     open func speech(from: Int) throws { try done(checked { baruch_drafts_speech(handle, Int64(from)) }) }
 
-    /// What that engine heard. Until `isDone`, the next update has the same words again.
-    public func heard(from: Int, isDone: Bool, _ pieces: [Piece]) throws {
+    /// The English engine has listened to so many seconds of it. Infinite when it is done.
+    public func listened(from: Int, seconds: Double) throws { try done(checked { baruch_drafts_listened(handle, Int64(from), seconds) }) }
+
+    /// What one of them heard. Until `isDone`, its next update has the same words again.
+    public func heard(by engine: Engine, from: Int, isDone: Bool, _ pieces: [Piece]) throws {
         let text = pieces.flatMap { Array($0.text.utf8) }, lengths = pieces.map { UInt64($0.text.utf8.count) }
         let starts = pieces.map { $0.start ?? .nan }, confidences = pieces.map { $0.confidence ?? .nan }
         let result = try text.withUnsafeBufferPointer { text in
@@ -42,8 +47,8 @@ open class BloodDrafts {
                 try starts.withUnsafeBufferPointer { starts in
                     try confidences.withUnsafeBufferPointer { sure in
                         try checked {
-                            baruch_drafts_heard(handle, Int64(from), isDone, text.baseAddress, text.count, lengths.baseAddress, lengths.count,
-                                                starts.baseAddress, starts.count, sure.baseAddress, sure.count)
+                            baruch_drafts_heard(handle, engine == .english, Int64(from), isDone, text.baseAddress, text.count, lengths.baseAddress,
+                                                lengths.count, starts.baseAddress, starts.count, sure.baseAddress, sure.count)
                         }
                     }
                 }

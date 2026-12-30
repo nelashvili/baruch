@@ -157,6 +157,17 @@ class UsageTest {
         }
         assertNull(UsageLog.send("http://127.0.0.1:1/", "{}".toByteArray()))
     }
+
+    @Test fun aSettingChangedDuringACallSaysSo() {
+        val told = mutableListOf<Any?>()
+        Usage.report = { _, values -> told += values["during_call"]?.plain }
+        try {
+            Usage.changed(UsageSetting.AI_KEY, true)
+            Usage.isInCall = { true }
+            Usage.changed(UsageSetting.AI_KEY, true)
+            assertEquals(listOf<Any?>(false, true), told)
+        } finally { Usage.report = { _, _ -> }; Usage.isInCall = { false } }
+    }
 }
 
 class HebrewTest {

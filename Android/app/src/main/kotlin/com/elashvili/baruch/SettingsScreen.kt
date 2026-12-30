@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.sp
             IconButton(close) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = theme.text) }
             Words("Settings", size = 22.sp, weight = FontWeight.SemiBold)
         }
+        CallIsOver()
         SectionLabel("Claude")
         ClaudeCard()
         SectionLabel("During a call")
@@ -65,7 +66,7 @@ import androidx.compose.ui.unit.sp
             Line()
             SwitchRow("Hide from screen sharing", "Also from recordings and screenshots.", choices.hidesFromSharing) { choices.hidesFromSharing = it; Usage.changed(UsageSetting.HIDES_FROM_SHARING, it) }
         }
-        Note("Changes in the call window are for that call only.", Modifier.padding(horizontal = 16.dp))
+        Note(if (baruch.live?.isOn == true) "The call going on keeps its own Proactive mode, Look things up and Search the web too. Change them in its window." else "Changes in the call window are for that call only.", Modifier.padding(horizontal = 16.dp))
         SectionLabel("Recordings")
         Card {
             FormRow("Delete a recording after", "Until then you can listen to it and keep it. One you keep stays until you delete it.")

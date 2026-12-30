@@ -28,6 +28,8 @@ class Baruch(private val context: Context) {
     var unsaved by mutableStateOf<Set<String>>(emptySet()); private set
     var report by mutableStateOf<Report?>(null); private set
     var hasKey by mutableStateOf(secrets["claude"] != null); private set
+    /** Claude refused it when it was last asked. */
+    var isKeyRefused by mutableStateOf(false); private set
     /** Something to tell the user once. */
     var notice by mutableStateOf<String?>(null)
     var listening by mutableStateOf(Listening())
@@ -56,8 +58,9 @@ class Baruch(private val context: Context) {
     }
 
     private var onShared: (JSONObject) -> Unit = {}
-    /** Called when a call is over: its id, whether anything of it is kept (`unsaved` says if that isn't on the disk), and whether its notes are written. */
-    var onDone: (String, Boolean, Boolean) -> Unit = { _, _, _ -> }
+    /** Called when a call is over. `unsaved` says if it isn't on the disk. */
+    var onDone: (Over) -> Unit = {}
+    val overNotes = OverNotes(context, this)
     /** Called when `unsaved` has changed. */
     var onUnsaved: () -> Unit = {}
     /** For checks: all news as it comes. */
@@ -65,6 +68,8 @@ class Baruch(private val context: Context) {
 
     init {
         shared.onNews = ::receive
+        Usage.isInCall = { live?.isOn == true }
+        claude.onKeyRefused = { key -> android.os.Handler(android.os.Looper.getMainLooper()).post { if (key == secrets["claude"]) isKeyRefused = true } }
         shared.setUp(context.filesDir, settings())
     }
 
@@ -77,23 +82,24 @@ class Baruch(private val context: Context) {
                 UsageKey.HEBREW_MODEL to UsageValue.flag(context.app.models.hasHebrew), UsageKey.SECONDS_TO_START to UsageValue.number(secondsToStart),
                 // Roughly those of both: the shared code tells only its range.
                 UsageKey.PROBLEMS to (UsageValue.shared(json.getJSONObject("values").optString("problems").takeIf { it != "0" }) ?: amount(Usage.problemCount))))
-            "calls" -> { calls = json.list("calls", ::PastCall); isWriting = json.getBoolean("isWriting"); libraryProblem = LibraryProblem.of(json); isLoaded = json.getBoolean("isLoaded"); savedCalls = if (json.getString("query").isEmpty()) calls.size else savedCalls; tellOpened(); tellUnsaved(json.texts("unsaved").toSet()) }
+            "calls" -> { calls = json.list("calls", ::PastCall); isWriting = json.getBoolean("isWriting"); libraryProblem = LibraryProblem.of(json); val wasLoaded = isLoaded; isLoaded = json.getBoolean("isLoaded"); savedCalls = if (json.getString("query").isEmpty()) calls.size else savedCalls; tellOpened(); tellUnsaved(json.texts("unsaved").toSet()); if (isLoaded && !wasLoaded) overNotes.correct() }
             "report" -> report = Report(json)
             "shared" -> onShared(json)
             "fileProblem" -> notice = "${json.getString("name")}: ${json.getString("why")}"
             "done" -> {
                 val id = json.getString("id")
                 tellUnsaved(if (json.optBoolean("isUnsaved")) unsaved + id else unsaved - id)
-                onDone(id, json.getBoolean("isSaved"), json.getBoolean("isWritten"))
+                onDone(Over(id, json.getBoolean("isSaved"), json.getBoolean("isWritten"), json.text("title"), json.optBoolean("isNamed"), json.text("began")?.toDouble()?.let(::instant)))
             }
         }
     }
 
-    private fun tellUnsaved(new: Set<String>) { if (new != unsaved) { unsaved = new; onUnsaved() } }
+    private fun tellUnsaved(new: Set<String>) { if (new != unsaved) { unsaved = new; overNotes.savedMore(); onUnsaved() } }
 
     // MARK: For `Usage`
 
-    private var isLoaded = false
+    /** The saved calls were read. */
+    var isLoaded = false; private set
     private var savedCalls = 0
     private var toldOpenedAt: Long? = null
     private var isOpening = false
@@ -130,10 +136,13 @@ class Baruch(private val context: Context) {
         .put("hasKey", secrets["claude"] != null).put("keyNumber", keyNumber).put("accountTools", org.json.JSONArray(accounts.tools().map { it.name }))
 
     /** After any choice changed. */
-    fun choicesChanged() { inCall = InCall(choices.isProactive, choices.looksThingsUp, choices.searchesWeb); shared.send("settings", "settings" to settings()) }
+    fun choicesChanged() { inCall = inCall.after(InCall(choices.isProactive, choices.looksThingsUp, choices.searchesWeb), isOn = live?.isOn == true); tellInCall() }
 
     /** The switches in the window during a call, which change that call only. */
-    data class InCall(val isProactive: Boolean, val looksThingsUp: Boolean, val searchesWeb: Boolean)
+    data class InCall(val isProactive: Boolean, val looksThingsUp: Boolean, val searchesWeb: Boolean) {
+        /** What Settings says is for the next call: the one going on keeps its own. */
+        fun after(settings: InCall, isOn: Boolean) = if (isOn) this else settings
+    }
     fun forThisCall(new: InCall) {
         if (new.isProactive != inCall.isProactive) Usage.changed(UsageSetting.PROACTIVE, new.isProactive, duringCall = true)
         if (new.looksThingsUp != inCall.looksThingsUp) Usage.changed(UsageSetting.LOOKS_THINGS_UP, new.looksThingsUp, duringCall = true)
@@ -152,7 +161,7 @@ class Baruch(private val context: Context) {
     fun setKey(key: String?) {
         keyNumber++
         secrets["claude"] = key
-        hasKey = !key.isNullOrEmpty()
+        hasKey = !key.isNullOrEmpty(); isKeyRefused = false
         Usage.changed(UsageSetting.AI_KEY, hasKey)
         choicesChanged()
     }
@@ -161,7 +170,8 @@ class Baruch(private val context: Context) {
 
     fun begin(id: String, appName: String, app: UsageApp, microphoneOnly: Boolean) {
         secondsToStart = 0
-        choicesChanged()  // The last call may have had its own.
+        inCall = InCall(choices.isProactive, choices.looksThingsUp, choices.searchesWeb)  // The last call may have had its own.
+        tellInCall()
         val people = participants.split(',', '\n').map(String::trim).filter(String::isNotEmpty)
         shared.send("start", "start" to JSONObject().put("id", id).put("appName", appName).put("participants", org.json.JSONArray(people)).put("background", background.trim())
             .put("language", choices.language.takeIf { it != "automatic" } ?: JSONObject.NULL).put("microphoneOnly", microphoneOnly))
@@ -207,7 +217,7 @@ class Baruch(private val context: Context) {
     fun saveAgain() = shared.send("saveAgain")
     /** Since the start. */
     val deleted = mutableSetOf<String>()
-    fun delete(ids: List<String>) { Usage.used(UsageAction.DELETE); deleted += ids; shared.send("delete", "ids" to ids); ids.forEach(recordings::delete) }
+    fun delete(ids: List<String>) { Usage.used(UsageAction.DELETE); deleted += ids; shared.send("delete", "ids" to ids); ids.forEach { recordings.delete(it); overNotes.drop(it) } }
     /** The notes as text, for other apps: plain, html, markdown, title and fileName. */
     fun export(id: String, onReady: (JSONObject) -> Unit) { onShared = onReady; shared.send("share", "id" to id) }
 }
