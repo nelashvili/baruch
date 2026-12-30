@@ -8,7 +8,8 @@ pub fn Phone.news(mut p: Phone) {
     for i in 0..KINDS.len() {
         let json: Vec<u8> = match i { 0 => p.live(), 1 => p.lines(), 2 => p.calls(), _ => p.report() }
         if json.len() == 0 {
-            // Nothing is open. The same call can be opened again.
+            // Nothing is open. The same call can be opened again, and is then told again.
+            p.sent[i] = [0u8; 32]
             continue
         }
         let hash = std.hash.Blake3.new()

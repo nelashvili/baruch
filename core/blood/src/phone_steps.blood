@@ -433,6 +433,8 @@ priv fn Phone.do_command(mut p: Phone, c: Command) {
         p.query = baruch_core.text.text_of(baruch_core.text.trimmed(c.text ?? ""))
     } else if c.kind == "open" {
         p.open = c.id.clone()
+        // The screen forgets it when it is closed, also if that was only a moment ago.
+        p.sent[3] = [0u8; 32]
         if !is_careful && c.id is .Some(id) { p.world.save_again(.Some(id.clone())) }
     } else if c.kind == "saveAgain" {
         p.world.save_again(.None)

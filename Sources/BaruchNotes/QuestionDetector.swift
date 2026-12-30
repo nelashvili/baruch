@@ -45,11 +45,16 @@ public enum QuestionDetector {
         return "\(first)\(word.dropFirst().dropLast().filter { $0 != "ו" && $0 != "י" })\(last)"
     }
 
+    private static func isDigit(_ character: Character) -> Bool { character.isASCII && character.isNumber }
+
     private static func sentences(in text: String) -> [String] {
         var result: [String] = [], current = ""
-        for character in text {
+        let all = Array(text)
+        for (i, character) in all.enumerated() {
             current.append(character)
-            if ".?!。？！\n".contains(character) { result.append(current); current = "" }
+            // The point in 3.1 ends nothing.
+            let isInNumber = character == "." && i > 0 && i + 1 < all.count && isDigit(all[i - 1]) && isDigit(all[i + 1])
+            if ".?!。？！\n".contains(character), !isInNumber { result.append(current); current = "" }
         }
         return (result + [current]).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
     }

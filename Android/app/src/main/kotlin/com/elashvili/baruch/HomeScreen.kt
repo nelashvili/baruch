@@ -55,6 +55,7 @@ import java.time.format.FormatStyle
 @Composable fun HomeScreen(missing: SetupStep?, repair: () -> Unit, openSettings: () -> Unit, openCall: (String) -> Unit) {
     val context = LocalContext.current; val baruch = context.app.baruch
     var search by rememberSaveable { mutableStateOf("") }
+    LaunchedEffect(Unit) { baruch.search(search) }  // Android can bring back the words in a new Baruch, which hasn't searched for them.
     var chosen by remember { mutableStateOf(setOf<String>()) }
     var isDeleting by remember { mutableStateOf(false) }
     LazyColumn(Modifier.fillMaxSize().background(theme.window).safeDrawingPadding().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -195,5 +196,6 @@ private fun dayName(day: LocalDate): String {
     }
 }
 fun time(at: java.time.Instant): String = at.atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT))
-fun date(at: java.time.Instant): String = at.atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT))
+/** On a phone in Hebrew it runs from the right. Marked, so that what stands beside it keeps its order. */
+fun date(at: java.time.Instant): String = "\u2068${at.atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM, FormatStyle.SHORT))}\u2069"
 fun length(seconds: Double): String { val minutes = maxOf(1, Math.round(seconds / 60)); return if (minutes < 60) "$minutes min" else "${minutes / 60} h ${minutes % 60} min" }

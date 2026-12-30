@@ -45,6 +45,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -66,7 +67,7 @@ enum class Tab(val label: String) { SUMMARY("Summary"), TRANSCRIPT("Transcript")
 @Composable fun LiveScreen() {
     val context = LocalContext.current; val baruch = context.app.baruch
     val live = baruch.live ?: return
-    var picked by remember { mutableStateOf(Tab.SUMMARY) }
+    var picked by rememberSaveable { mutableStateOf(Tab.SUMMARY) }
     // The translation can go away, as when the user stops it.
     val tab = if (picked == Tab.TRANSLATION && !live.showsTranslation) Tab.TRANSCRIPT else picked
     Column(Modifier.fillMaxSize().background(theme.window).safeDrawingPadding().padding(horizontal = 16.dp), Arrangement.spacedBy(12.dp)) {
@@ -82,7 +83,7 @@ enum class Tab(val label: String) { SUMMARY("Summary"), TRANSCRIPT("Transcript")
         }
         Warnings(live)
         Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-            Tabs(Tab.entries.filter { it != Tab.TRANSLATION || live.showsTranslation }.map { it.label to it }, tab) { picked = it }
+            Tabs(Tab.entries.filter { it != Tab.TRANSLATION || live.showsTranslation }.map { it.label to it }, tab, Modifier.weight(1f, fill = false)) { picked = it }
             if (live.offersTranslation && live.translatesTo == null) Box {
                 var isOpen by remember { mutableStateOf(false) }
                 TextLink("Translate") { isOpen = true }
@@ -97,7 +98,7 @@ enum class Tab(val label: String) { SUMMARY("Summary"), TRANSCRIPT("Transcript")
         else Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), Arrangement.spacedBy(12.dp)) {
             LiveHelp(live)
             if (live.briefing != null && live.answers.isEmpty()) Card { Column(Modifier.padding(16.dp), Arrangement.spacedBy(8.dp)) { SectionLabel("Before you start"); SelectionContainer { Summary(live.briefing) } } }
-            if (live.summary.isEmpty()) Note(if (baruch.hasKey && !baruch.inCall.isProactive) "Proactive mode is off. The notes come after the call." else if (baruch.hasKey) "The first summary comes after about a minute." else "Add a Claude key in Settings for notes and answers. The transcript is being saved.")
+            if (live.summary.isEmpty()) Note(beforeSummary(baruch.hasKey, baruch.inCall.isProactive, live.id in baruch.unsaved))
             else { SectionLabel("So far"); SelectionContainer { Summary(live.summary) } }
             if (live.decisions.isNotEmpty()) { SectionLabel("Decided"); Bullets(live.decisions) }
             Gap(16)
@@ -106,12 +107,19 @@ enum class Tab(val label: String) { SUMMARY("Summary"), TRANSCRIPT("Transcript")
     }
 }
 
+/** In place of the summary, until there is one. */
+fun beforeSummary(hasKey: Boolean, isProactive: Boolean, isUnsaved: Boolean) = when {
+    !hasKey -> "Add a Claude key in Settings for notes and answers." + if (isUnsaved) "" else " The transcript is being saved."
+    !isProactive -> "Proactive mode is off. The notes come after the call."
+    else -> "The first summary comes after about a minute."
+}
+
 /** What helps right now: the answer, what was looked up, and what to ask. Also in the floating panel. */
 @Composable fun LiveHelp(live: Live) {
     val current = live.answers.find { it.id == live.currentAnswer } ?: live.answers.lastOrNull()
-    var held by remember { mutableStateOf<String?>(null) }
-    var hidden by remember { mutableStateOf<String?>(null) }
-    var folded by remember { mutableStateOf<String?>(null) }
+    var held by rememberSaveable { mutableStateOf<String?>(null) }
+    var hidden by rememberSaveable { mutableStateOf<String?>(null) }
+    var folded by rememberSaveable { mutableStateOf<String?>(null) }
     val shown = live.answers.find { it.id == held } ?: current
     if (shown != null) {
         // The user may still be reading it out, so it waits a little after they start talking.
@@ -180,6 +188,8 @@ enum class Tab(val label: String) { SUMMARY("Summary"), TRANSCRIPT("Transcript")
     if (listening.state == Listening.State.ENDING) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) { Busy(); Note("Writing down the last words…") }
     if (listening.isSilent) Banner("No sound from ${live.appName} yet", "If someone is talking, check that the call isn't muted.")
     live.error?.let { Banner("Notes are paused", it.sentence()) }
+    // Now there is still time to make room.
+    if (baruch.unsaved.isNotEmpty()) baruch.libraryProblem?.let { Banner(it.title, it.why) }
     if (live.microphoneOnly) Note("Only the microphone is heard." + if (!live.knowsMyVoice) " Baruch doesn't know your voice yet, so suggested answers only come when you ask for one." else "")
 }
 

@@ -26,6 +26,11 @@ test "finds English questions" {
     }
 }
 
+test "a number with a point in it stays whole" {
+    assert asked("We have 2.5 people. Can you start on 3.1, at 14.30?", false, "")? == "Can you start on 3.1, at 14.30?"
+    assert asked("It costs 3. Is it a lot?", false, "")? == "Is it a lot?"
+}
+
 test "ignores English statements" {
     for text in [
         "What I like about it is the speed.",
