@@ -1,0 +1,20 @@
+namespace baruch_core.snapshot
+
+/// Four letters for what it is, a version, and the state.
+pub fn save<T: bind.Pack>(magic: [u8], version: u8, state: T) -> Vec<u8> {
+    let out: Vec<u8> = magic.to_vec()
+    out.push(version)
+    state.pack(mut out.items)
+    out
+}
+
+/// None if the bytes are of something else, of another version or damaged.
+pub fn load<T: bind.Pack>(magic: [u8], version: u8, bytes: [u8]) -> Option<T> {
+    try {
+        let r = bind.reader(bytes)?
+        bind.expect_header(bytes, mut r, magic, version)?
+        let state = bind.Pack.unpack<T>(bytes, mut r)?
+        bind.finished(bytes, r)?
+        Option.Some(state)
+    } catch { std.Malformed { .. } | bind.TooLarge { .. } => .None }
+}

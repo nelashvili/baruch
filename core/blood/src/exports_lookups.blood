@@ -1,0 +1,244 @@
+namespace baruch_core.c
+
+// One lookup for something that was said: see lookups.blood. Handles, times, traps and the number that comes back are as in
+// exports_ready.blood.
+//
+// Not connected yet. Where it goes, in Swift, all in CallLookups unless it says otherwise:
+//   heard            heard(_:language:userName:isLate:), for a line in time in which LookupCue or files.isTouched finds something. Late lines
+//                    and those of a quiet call aren't sent, and `files.isTouched` is asked only if LookupCue finds nothing.
+//   ask              lookUpNow
+//   chosen           decide(from:isRequested:before:), with the decision of the small model and the last line of the talk it was sent
+//   listed           fetch, after assistant.lookUpTools
+//   found            perform, with a number for the facts that Lookup.facts found, or 0. The facts stay in a table in Swift.
+//   failed           the catch in perform; 0 for AssistantPaused, 1 for ClaudeError.timedOut
+//   allowed          init, and the setter of `allowed`, within assistant.lookups
+//   files, facts_gone   the didSet of `files`
+//   quiet            the didSet of `isQuiet`, which CallNotes.isQuiet sets
+//   lock             AppModel.setup's didSet, through CallSession.stopAccountLookups, and at the start of a call
+//   paused           PausingAssistant.onChange, as isPaused gives it for `.lookupChoice` and for `.lookup` with the accounts
+//   stop             stop
+// What the actions say goes to: get_choice_ready and let_choice_go to baruch_ready_need and baruch_ready_forget; choose to
+// Prompts.lookupPrompt; the searches to the three cases of fetch; looking, withdraw, ended and show_again to `shown`, `ended` and show(_:).
+
+priv struct LookupsBox {
+    lookups: baruch_core.lookups.Lookups
+    todo: Vec<baruch_core.lookups.Action>
+    /// The queries of earlier lookups for the choice that `next` gave last.
+    earlier: Vec<baruch_core.lookups.words.Query>
+}
+
+/// `lists_early` must stay off until it is decided what may start the user's connectors: see lookups.blood.
+@export("baruch_lookups_new")
+pub fn lookups_new(lists_early: bool) -> u64 {
+    lookups_box(baruch_core.lookups.Lookups.new(baruch_core.lookups.Settings { lists_early }))
+}
+
+priv fn lookups_box(move lookups: baruch_core.lookups.Lookups) -> u64 {
+    match std.hot.try_box_new_shared(LookupsBox { lookups, todo: [], earlier: [] }) { .Ok(handle) => handle, .Err(_) => 0 }
+}
+
+@export("baruch_lookups_free")
+pub fn lookups_free(handle: u64) -> bool { std.hot.try_box_drop<LookupsBox>(handle) }
+
+priv fn lookups_step(handle: u64, now: i64, event: baruch_core.lookups.Event) -> i64 {
+    std.hot.try_with_box_mut<LookupsBox, i64>(handle) { mut b =>
+        for action in move b.lookups.step(now, event.clone()) { b.todo.push(action) }
+        b.todo.len().to_i64()
+    } ?? -1
+}
+
+@export("baruch_lookups_heard")
+pub fn lookups_heard(handle: u64, now: i64, line: u64, only_touches_file: bool) -> i64 {
+    lookups_step(handle, now, .Heard { line, reason: if only_touches_file { .File } else { .Words } })
+}
+
+@export("baruch_lookups_ask")
+pub fn lookups_ask(handle: u64, now: i64) -> i64 { lookups_step(handle, now, .Ask) }
+
+/// `kind`: 0 nothing, 1 files, 2 accounts, 3 web. Returns -2 for another one, or a query that isn't UTF-8.
+@export("baruch_lookups_chosen")
+pub fn lookups_chosen(handle: u64, now: i64, request: u64, kind: u32, query: [u8], last_line: u64) -> i64 {
+    let place: Option<baruch_core.lookups.Kind> = match kind { 0 => .None, 1 => .Some(.Files), 2 => .Some(.Accounts), 3 => .Some(.Web), _ => return -2 }
+    let text = std.text.from_utf8_slice(query) catch { std.Malformed { .. } => return -2 }
+    lookups_step(handle, now, .Chosen { request, kind: place, query: baruch_core.lookups.words.Query.chosen(text), last_line })
+}
+
+@export("baruch_lookups_listed")
+pub fn lookups_listed(handle: u64, now: i64, request: u64, tools: u64) -> i64 { lookups_step(handle, now, .Listed { request, tools }) }
+
+@export("baruch_lookups_found")
+pub fn lookups_found(handle: u64, now: i64, request: u64, facts: u64) -> i64 {
+    lookups_step(handle, now, .Found { request, facts: if facts == 0 { .None } else { .Some(facts) } })
+}
+
+/// `problem`: 0 it wasn't sent because of a pause, 1 it took too long, and any other number is the host's own.
+@export("baruch_lookups_failed")
+pub fn lookups_failed(handle: u64, now: i64, request: u64, problem: i64) -> i64 {
+    lookups_step(handle, now, .Failed { request, problem: match problem { 0 => .Paused, 1 => .TimedOut, _ => .Other { code: problem } } })
+}
+
+@export("baruch_lookups_allowed")
+pub fn lookups_allowed(handle: u64, now: i64, accounts: bool, web: bool) -> i64 { lookups_step(handle, now, .Allowed { accounts, web }) }
+
+@export("baruch_lookups_files")
+pub fn lookups_files(handle: u64, now: i64, has_any: bool, lost_any: bool) -> i64 { lookups_step(handle, now, .Files { has_any, lost_any }) }
+
+@export("baruch_lookups_facts_gone")
+pub fn lookups_facts_gone(handle: u64, now: i64, facts: u64) -> i64 { lookups_step(handle, now, .FactsGone { facts }) }
+
+@export("baruch_lookups_quiet")
+pub fn lookups_quiet(handle: u64, now: i64, is_on: bool) -> i64 { lookups_step(handle, now, .Quiet { is_on }) }
+
+@export("baruch_lookups_lock")
+pub fn lookups_lock(handle: u64, now: i64, is_lifted: bool) -> i64 { lookups_step(handle, now, .Lock { is_lifted }) }
+
+@export("baruch_lookups_paused")
+pub fn lookups_paused(handle: u64, now: i64, choice: bool, accounts: bool) -> i64 { lookups_step(handle, now, .Paused { choice, accounts }) }
+
+@export("baruch_lookups_tick")
+pub fn lookups_tick(handle: u64, now: i64) -> i64 { lookups_step(handle, now, .Tick) }
+
+@export("baruch_lookups_stop")
+pub fn lookups_stop(handle: u64, now: i64) -> i64 { lookups_step(handle, now, .Stop) }
+
+/// The next thing to do. What isn't named for it below is 0.
+@repr(C)
+@derive(Copy)
+pub struct LookupAction {
+    /// 0 nothing, 1 get a choice ready, 2 let it go, 3 choose, 4 list the tools, 5 search the files, 6 the accounts, 7 the web, 8 cancel,
+    /// 9 looking, 10 withdraw, 11 ended, 12 show again.
+    pub what: u32
+    /// For 11: 0 nothing, 1 files, 2 accounts, 3 web.
+    pub kind: u32
+    /// The request for 3 to 8, the lookup for 9 to 12.
+    pub id: u64
+    /// When it has to be done, for 3 to 7.
+    pub by: i64
+    /// For 3: the lines, or -1. See `baruch_lookups_new_count`.
+    pub cued: i64
+    pub dealt_with: i64
+    /// For 6.
+    pub tools: u64
+    /// For 11 and 12: the facts, or 0.
+    pub facts: u64
+    /// For 11 without facts: -1 if there was nothing, else the problem, as for `failed`.
+    pub problem: i64
+    pub is_by_hand: u32
+    /// For 3: how many earlier queries there are, for `baruch_lookups_earlier`.
+    pub earlier: u32
+}
+
+priv fn no_action() -> LookupAction {
+    LookupAction { what: 0, kind: 0, id: 0, by: 0, cued: 0, dealt_with: 0, tools: 0, facts: 0, problem: 0, is_by_hand: 0, earlier: 0 }
+}
+priv fn flag(is_on: bool) -> u32 { if is_on { 1 } else { 0 } }
+priv fn line_or_none(line: Option<u64>) -> i64 { if line is .Some(l) { l.to_i64() } else { -1 } }
+
+/// Writes the next thing to do, and its query to `text`. Returns the query's length in bytes. While `text` is too small for it the action
+/// stays, so call again with room for it.
+@export("baruch_lookups_next")
+pub fn lookups_next(handle: u64, mut action: LookupAction, mut text: [u8]) -> i64 {
+    action = no_action()
+    let room = text.len()
+    let next = std.hot.try_with_box_mut<LookupsBox, Option<(LookupAction, str)>>(handle) { mut b =>
+        if b.todo.is_empty() {
+            Option.None
+        } else {
+            let (flat, query) = flatten(b.todo[0])
+            if query.len() <= room {
+                if b.todo[0] is .Choose { earlier, .. } { b.earlier = earlier.clone() }
+                b.todo = b.todo.slice(1, b.todo.len())
+            }
+            Option.Some((flat, query))
+        }
+    }
+    match next {
+        .None => -1,
+        .Some(.None) => 0,
+        .Some(.Some((flat, query))) => {
+            action = flat
+            let _ = std.slice.copy_bytes(mut text, query)
+            query.len().to_i64()
+        }
+    }
+}
+
+priv fn flatten(action: baruch_core.lookups.Action) -> (LookupAction, str) {
+    let none = no_action()
+    match action {
+        .GetChoiceReady => (LookupAction { what: 1, ..none }, ""),
+        .LetChoiceGo => (LookupAction { what: 2, ..none }, ""),
+        .Choose { request, earlier, cued, dealt_with, is_by_hand, by } => (LookupAction {
+            what: 3, id: request, by, cued: line_or_none(cued), dealt_with: line_or_none(dealt_with), is_by_hand: flag(is_by_hand),
+            earlier: earlier.len().to_u32(), ..none
+        }, ""),
+        .ListTools { request, by } => (LookupAction { what: 4, id: request, by, ..none }, ""),
+        .SearchFiles { request, query, is_by_hand, by } => (LookupAction { what: 5, id: request, by, is_by_hand: flag(is_by_hand), ..none }, query.text()),
+        .SearchAccounts { request, query, tools, is_by_hand, by } =>
+            (LookupAction { what: 6, id: request, by, tools: tools.key(), is_by_hand: flag(is_by_hand), ..none }, query.text()),
+        .SearchWeb { request, query, is_by_hand, by } => (LookupAction { what: 7, id: request, by, is_by_hand: flag(is_by_hand), ..none }, query.text()),
+        .Cancel { request } => (LookupAction { what: 8, id: request, ..none }, ""),
+        .Looking { lookup } => (LookupAction { what: 9, id: lookup, is_by_hand: 1, ..none }, ""),
+        .Withdraw { lookup } => (LookupAction { what: 10, id: lookup, is_by_hand: 1, ..none }, ""),
+        .Ended { lookup, is_by_hand, kind, query, result } => {
+            let place: u32 = match kind { .None => 0, .Some(.Files) => 1, .Some(.Accounts) => 2, .Some(.Web) => 3 }
+            let facts = if result is .Found { facts: found } { found.key() } else { 0 }
+            let problem: i64 = match result {
+                .Found { .. } => 0,
+                .Nothing => -1,
+                .Failed { problem: .Paused } => 0,
+                .Failed { problem: .TimedOut } => 1,
+                .Failed { problem: .Other { code } } => code,
+            }
+            let text = if query is .Some(q) { q.text() } else { "" }
+            (LookupAction { what: 11, id: lookup, kind: place, facts, problem, is_by_hand: flag(is_by_hand), ..none }, text)
+        }
+        .ShowAgain { lookup, facts } => (LookupAction { what: 12, id: lookup, facts: facts.key(), is_by_hand: 1, ..none }, ""),
+    }
+}
+
+/// One of the earlier queries for the choice that `next` gave last, as much as fits. Returns its whole length, or -1 if there is none.
+@export("baruch_lookups_earlier")
+pub fn lookups_earlier(handle: u64, index: u64, mut text: [u8]) -> i64 {
+    let found = std.hot.try_with_box<LookupsBox, Option<str>>(handle) { b =>
+        if index < b.earlier.len() { Option.Some(b.earlier[index].text()) } else { Option.None }
+    }
+    let .Some(.Some(query)) = found else { return -1 }
+    let _ = std.slice.copy_bytes(mut text, query)
+    query.len().to_i64()
+}
+
+/// How many of the last of these lines to look something up for. -1 is no line.
+@export("baruch_lookups_new_count")
+pub fn lookups_new_count(lines: [u64], cued: i64, dealt_with: i64, is_by_hand: bool) -> u64 {
+    baruch_core.lookups.new_count(lines, line_of(cued), line_of(dealt_with), is_by_hand)
+}
+priv fn line_of(line: i64) -> Option<u64> { if line < 0 { .None } else { .Some(line.to_u64()) } }
+
+/// When to call `baruch_lookups_tick` if nothing happens before, or -1 for never.
+@export("baruch_lookups_wake_at")
+pub fn lookups_wake_at(handle: u64) -> i64 {
+    std.hot.try_with_box<LookupsBox, i64>(handle) { b => b.lookups.wake_at() ?? -1 } ?? -1
+}
+
+/// As `baruch_ready_save` and `baruch_ready_load`.
+@export("baruch_lookups_save")
+pub fn lookups_save(handle: u64, mut out: [u8]) -> i64 {
+    let saved = std.hot.try_with_box<LookupsBox, Vec<u8>>(handle) { b => if b.todo.is_empty() { b.lookups.save() } else { [] } }
+    let .Some(bytes) = saved else { return -1 }
+    if bytes.is_empty() { return -2 }
+    let _ = std.slice.copy_bytes(mut out, bytes)
+    bytes.len().to_i64()
+}
+
+@export("baruch_lookups_load")
+pub fn lookups_load(bytes: [u8]) -> u64 {
+    let .Some(lookups) = baruch_core.lookups.Lookups.load(bytes) else { return 0 }
+    lookups_box(move lookups)
+}
+
+/// For tests of the host: stops with a trap, in the middle of using the lookups.
+@export("baruch_lookups_test_trap")
+pub fn lookups_test_trap(handle: u64) -> i64 {
+    std.hot.try_with_box_mut<LookupsBox, i64>(handle) { mut b => b.earlier[1000000].text().len().to_i64() } ?? -1
+}

@@ -1,0 +1,310 @@
+namespace baruch_core.ready
+
+priv fn recipe(model: str, command: str) -> Recipe {
+    Recipe { model: model.clone(), tools: .Nothing, lock: .On, command: command.clone() }
+}
+priv fn answers() -> Recipe { recipe("sonnet", "answer en") }
+priv fn choice() -> Recipe { recipe("haiku", "choose accounts web") }
+
+/// Does what a host does: starts at once whatever is to be started.
+priv fn run(mut r: Ready, now: i64, move event: Event) -> Vec<Action> {
+    let out = r.step(now, move event)
+    for action in out {
+        if action is .Start { id, .. } { assert r.step(now, .Started { id }).len() == 0 }
+    }
+    out
+}
+priv fn starts(actions: Vec<Action>) -> u64 {
+    let count = 0u64
+    for action in actions { if action is .Start { .. } { count += 1 } }
+    count
+}
+
+test "the next one starts as soon as one is taken" {
+    let r = Ready.new(Limits {})
+    assert run(mut r, 0, .Keep { job: .Answer, recipe: answers() }) == [Action.Start { id: 1, job: .Answer, recipe: answers() }]
+    assert run(mut r, 0, .Keep { job: .Answer, recipe: answers() }).len() == 0
+    let taken = run(mut r, 10, .Take { job: .Answer, recipe: answers() })
+    assert taken == [Action.Use { id: 1 }, Action.Start { id: 2, job: .Answer, recipe: answers() }]
+    assert run(mut r, 20, .Take { job: .Answer, recipe: answers() })[0] == .Use { id: 2 }
+    assert r.waiting() == 1
+}
+
+test "one serves only its own model, tools, lock and command line" {
+    let r = Ready.new(Limits {})
+    let _ = run(mut r, 0, .Keep { job: .Answer, recipe: answers() })
+    let others: Vec<Recipe> = [
+        Recipe { model: "opus", ..answers() },
+        Recipe { tools: .Web, ..answers() },
+        Recipe { tools: .Accounts, ..answers() },
+        Recipe { tools: .SideAgent { searches_web: false }, ..answers() },
+        Recipe { lock: .Lifted, ..answers() },
+        Recipe { command: "answer he", ..answers() },
+    ]
+    for other in others {
+        assert run(mut r, 0, .Take { job: .Answer, recipe: other.clone() }) == [Action.StartCold]
+    }
+    assert run(mut r, 0, .Take { job: .Answer, recipe: answers() })[0] == .Use { id: 1 }
+}
+
+test "none waits with tools or without the lock" {
+    let r = Ready.new(Limits {})
+    let unsafe: Vec<Recipe> = [
+        Recipe { tools: .Web, ..answers() },
+        Recipe { tools: .Accounts, ..answers() },
+        Recipe { tools: .SideAgent { searches_web: true }, ..answers() },
+        Recipe { lock: .Lifted, ..answers() },
+    ]
+    for one in unsafe {
+        assert run(mut r, 0, .Keep { job: .Answer, recipe: one.clone() }).len() == 0
+        assert run(mut r, 0, .Need { job: .LookupChoice, recipe: one.clone() }).len() == 0
+    }
+}
+
+test "another language or model takes the place of the one before" {
+    let r = Ready.new(Limits {})
+    let _ = run(mut r, 0, .Keep { job: .Answer, recipe: answers() })
+    let hebrew = recipe("sonnet", "answer he")
+    assert run(mut r, 5, .Keep { job: .Answer, recipe: hebrew.clone() }) == [Action.Stop { id: 1 }, Action.Start { id: 2, job: .Answer, recipe: hebrew }]
+}
+
+test "the choice gets one for each candidate, not one more after it" {
+    let r = Ready.new(Limits {})
+    assert starts(run(mut r, 0, .Need { job: .LookupChoice, recipe: choice() })) == 1
+    assert run(mut r, 1000, .Take { job: .LookupChoice, recipe: choice() }) == [Action.Use { id: 1 }]
+    assert run(mut r, 2000, .Tick).len() == 0
+    // One that wasn't used is there for the next candidate.
+    assert starts(run(mut r, 3000, .Need { job: .LookupChoice, recipe: choice() })) == 1
+    assert run(mut r, 9000, .Need { job: .LookupChoice, recipe: choice() }).len() == 0
+    assert run(mut r, 9500, .Forget { job: .LookupChoice }) == [Action.Stop { id: 2 }]
+}
+
+test "one that keeps failing isn't started in a loop, and is given up" {
+    let r = Ready.new(Limits {})
+    let total = starts(r.step(0, .Keep { job: .Answer, recipe: answers() }))
+    let id = 1u64
+    let now = 0i64
+    for wait in [5000i64, 30000, 120000] {
+        assert r.step(now, .Failed { id }).len() == 0
+        assert r.wake_at() == .Some(now + wait)
+        assert r.step(now + wait - 1, .Tick).len() == 0
+        // A request in the meantime starts its own, and no other.
+        assert r.step(now + wait - 1, .Take { job: .Answer, recipe: answers() }) == [Action.StartCold]
+        now += wait
+        assert starts(r.step(now, .Tick)) == 1
+        id += 1
+        total += 1
+    }
+    assert r.step(now, .Failed { id }).len() == 0
+    assert r.wake_at() == .None
+    assert r.step(now + 86400000, .Tick).len() == 0
+    assert total == 4
+}
+
+test "one that works after a failure starts the count anew" {
+    let r = Ready.new(Limits {})
+    let _ = r.step(0, .Keep { job: .Answer, recipe: answers() })
+    let _ = r.step(0, .Failed { id: 1 })
+    let _ = run(mut r, 5000, .Tick)
+    assert starts(run(mut r, 6000, .Take { job: .Answer, recipe: answers() })) == 1
+    let _ = r.step(7000, .Failed { id: 3 })
+    assert r.wake_at() == .Some(12000)
+}
+
+test "nothing starts during a pause, and what waits stays for what the user asks" {
+    let r = Ready.new(Limits {})
+    let _ = run(mut r, 0, .Keep { job: .Answer, recipe: answers() })
+    assert run(mut r, 0, .Paused { all: true, models: [] }).len() == 0
+    assert run(mut r, 0, .Take { job: .Answer, recipe: answers() }) == [Action.Use { id: 1 }]
+    assert run(mut r, 0, .Need { job: .LookupChoice, recipe: choice() }).len() == 0
+    // The candidate is long gone by then, so only the answers get theirs.
+    assert run(mut r, 9000, .Paused { all: false, models: [] }) == [Action.Start { id: 2, job: .Answer, recipe: answers() }]
+}
+
+test "a pause of one model leaves the others" {
+    let r = Ready.new(Limits {})
+    let _ = run(mut r, 0, .Paused { all: false, models: ["haiku"] })
+    assert starts(run(mut r, 0, .Keep { job: .Answer, recipe: answers() })) == 1
+    assert run(mut r, 0, .Need { job: .LookupChoice, recipe: choice() }).len() == 0
+}
+
+test "all stop when the call ends, and none starts after it" {
+    let r = Ready.new(Limits {})
+    let _ = run(mut r, 0, .Keep { job: .Answer, recipe: answers() })
+    // This one is still being started.
+    let _ = r.step(0, .Need { job: .LookupChoice, recipe: choice() })
+    assert r.step(1, .End) == [Action.Stop { id: 1 }, Action.Stop { id: 2 }]
+    assert r.step(2, .Keep { job: .Answer, recipe: answers() }).len() == 0
+    assert r.step(3, .Take { job: .Answer, recipe: answers() }) == [Action.StartCold]
+    assert r.wake_at() == .None
+}
+
+test "a model that isn't there takes its own with it" {
+    let r = Ready.new(Limits {})
+    let _ = run(mut r, 0, .Keep { job: .Answer, recipe: answers() })
+    let _ = run(mut r, 0, .Need { job: .LookupChoice, recipe: choice() })
+    assert run(mut r, 0, .ModelMissing { model: "haiku" }) == [Action.Stop { id: 2 }]
+    assert r.waiting() == 1
+}
+
+test "with one place, as for Copilot, answers keep it" {
+    let r = Ready.new(Limits { most: 1 })
+    let same = recipe("auto", "me")
+    let _ = run(mut r, 0, .Keep { job: .Answer, recipe: same.clone() })
+    assert run(mut r, 0, .Keep { job: .Hints, recipe: same.clone() }).len() == 0
+    assert run(mut r, 0, .Need { job: .LookupChoice, recipe: same.clone() }).len() == 0
+    // Its instructions come with the request, so it does for hints as well, but not for a choice.
+    assert run(mut r, 0, .Take { job: .LookupChoice, recipe: same.clone() }) == [Action.StartCold]
+    assert run(mut r, 0, .Take { job: .Hints, recipe: same.clone() })[0] == .Use { id: 1 }
+    assert r.waiting() == 1
+}
+
+test "with one place, answers take it from a choice" {
+    let r = Ready.new(Limits { most: 1 })
+    let _ = run(mut r, 0, .Need { job: .LookupChoice, recipe: choice() })
+    assert run(mut r, 0, .Keep { job: .Answer, recipe: answers() }) == [Action.Stop { id: 1 }, Action.Start { id: 2, job: .Answer, recipe: answers() }]
+}
+
+test "without a place, as for Codex and Antigravity, all start cold" {
+    let r = Ready.new(Limits { most: 0 })
+    assert run(mut r, 0, .Keep { job: .Answer, recipe: answers() }).len() == 0
+    assert run(mut r, 0, .Take { job: .Answer, recipe: answers() }) == [Action.StartCold]
+}
+
+test "goes on from what was saved" {
+    let r = Ready.new(Limits {})
+    let _ = run(mut r, 0, .Keep { job: .Answer, recipe: answers() })
+    let _ = run(mut r, 0, .Paused { all: false, models: ["haiku"] })
+    let saved = r.save()
+    let .Some(again) = Ready.load(saved) else { assert false; return }
+    let first = run(mut r, 5, .Take { job: .Answer, recipe: answers() })
+    assert first == run(mut again, 5, .Take { job: .Answer, recipe: answers() })
+    assert r.save() == again.save()
+    assert Ready.load(saved[0..saved.len() - 1]) is .None
+    saved[4] = 9
+    assert Ready.load(saved) is .None
+}
+
+/// Whatever happens, in any order.
+test "the rules hold for any events" (seed: u64, mut t: std.Tape) {
+    let most = t.pick(5)
+    let r = Ready.new(Limits { most })
+    let models: Vec<str> = ["sonnet", "haiku"]
+    let started: Vec<(u64, Recipe)> = []
+    let paused: Vec<str> = []
+    let all_paused = false
+    let is_over = false
+    let now = 0i64
+    for _step in 0..60 {
+        now += t.pick(9000).to_i64()
+        let job = RANKED[t.pick(5)]
+        let made = Recipe {
+            model: models[t.pick(2)].clone(),
+            tools: if t.pick(6) == 0 { .Web } else { .Nothing },
+            lock: if t.pick(6) == 0 { .Lifted } else { .On },
+            command: if t.pick(3) == 0 { "a" } else { "b" },
+        }
+        let asked = made.clone()
+        let event: Event = match t.pick(12) {
+            0 | 1 | 2 => .Keep { job, recipe: move made },
+            3 | 4 => .Need { job, recipe: move made },
+            5 => .Forget { job },
+            6 | 7 | 8 => .Take { job, recipe: move made },
+            9 => {
+                all_paused = t.pick(3) == 0
+                paused = if t.pick(2) == 0 { [models[t.pick(2)].clone()] } else { [] }
+                .Paused { all: all_paused, models: paused.clone() }
+            }
+            10 => {
+                let id = if started.len() > 0 { started[t.pick(started.len())].0 } else { 0 }
+                started.retain { s => s.0 != id }
+                .Failed { id }
+            }
+            _ => {
+                if t.pick(8) == 0 { is_over = true }
+                if is_over { .End } else { .Tick }
+            }
+        }
+        for action in run(mut r, now, move event) {
+            match action {
+                .Start { id, recipe, .. } => {
+                    assert !is_over && !all_paused && !paused.contains(recipe.model)
+                    assert recipe.tools == .Nothing && recipe.lock == .On
+                    started.push((id, recipe.clone()))
+                }
+                .Use { id } => {
+                    let .Some(i) = started.find_index { s => s.0 == id } else { assert false; return }
+                    assert started[i].1 == asked
+                    started.retain { s => s.0 != id }
+                }
+                .Stop { id } => {
+                    assert started.find_index { s => s.0 == id } is .Some(_)
+                    started.retain { s => s.0 != id }
+                }
+                .StartCold => {}
+            }
+        }
+        // None is lost, so none is left behind.
+        assert started.len() == r.waiting() && r.waiting() <= most
+        if is_over { assert r.waiting() == 0 }
+    }
+}
+
+// A made-up call, today's order against this one. A program takes half a second to start (measured, see ClaudeCLI.prepare), and the
+// first part of an answer comes 1.2 seconds after a program that has started gets its request (assumed).
+
+priv const BOOT: i64 = 500
+priv const FIRST_PART: i64 = 1200
+
+@derive(Eq, Show)
+priv struct Waits { requests: u64 = 0, cold: u64 = 0, waited: i64 = 0, most_idle: u64 = 0 }
+
+/// When answers are asked for: a question on its own, one that goes on twice, and one that goes on five times.
+priv const ASKED: [i64; 10] = [10000, 60000, 60900, 62000, 120000, 120800, 121600, 122400, 123200, 124000]
+
+/// CallNotes.getReady: at the start, and when the first part of a reply that wasn't called off arrives.
+priv fn as_today() -> Waits {
+    let w = Waits {}
+    let ready_at: Option<i64> = .Some(BOOT)
+    for i in 0..ASKED.len() {
+        let now = ASKED[i]
+        let wait = BOOT
+        if ready_at is .Some(at) { wait = std.num.max(0, at - now) } else { w.cold += 1 }
+        ready_at = .None
+        w.requests += 1
+        w.waited += wait
+        w.most_idle = 1
+        let part = now + wait + FIRST_PART
+        if i + 1 == ASKED.len() || part <= ASKED[i + 1] { ready_at = .Some(part + BOOT) }
+    }
+    w
+}
+
+priv fn with_ready() -> Waits {
+    let w = Waits {}
+    let r = Ready.new(Limits {})
+    let ready_at: Map<u64, i64> = Map.new()
+    let _ = run(mut r, 0, .Keep { job: .Answer, recipe: answers() })
+    ready_at.insert(1, BOOT)
+    for now in ASKED {
+        w.requests += 1
+        for action in run(mut r, now, .Take { job: .Answer, recipe: answers() }) {
+            match action {
+                .Use { id } => w.waited += std.num.max(0, (ready_at.lookup(id) ?? 0) - now),
+                .StartCold => {
+                    w.cold += 1
+                    w.waited += BOOT
+                }
+                .Start { id, .. } => ready_at.insert(id, now + BOOT),
+                .Stop { .. } => {}
+            }
+        }
+        w.most_idle = std.num.max(w.most_idle, r.waiting())
+    }
+    w
+}
+
+test "a question that goes on finds one ready" {
+    assert as_today() == Waits { requests: 10, cold: 7, waited: 3500, most_idle: 1 }
+    assert with_ready() == Waits { requests: 10, cold: 0, waited: 0, most_idle: 1 }
+}

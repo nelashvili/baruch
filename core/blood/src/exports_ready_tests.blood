@@ -1,0 +1,32 @@
+namespace baruch_core.c
+
+test "ready programs through the C functions" {
+    let h = ready_new(4)
+    let bytes: Vec<u8> = Vec.filled(4096, 0)
+    let id = 0u64
+    let job = 9u32
+    assert ready_keep(h, 0, 0, "sonnet", 0, false, "answer") == 1
+    assert ready_save(h, mut bytes) == -2
+    assert ready_next(h, mut id, mut job) == 1 && id == 1 && job == 0
+    assert ready_next(h, mut id, mut job) == 0
+    assert ready_started(h, 0, 1) == 0
+    // Another lock, then its own.
+    assert ready_take(h, 1, 0, "sonnet", 0, true, "answer") == 1
+    assert ready_next(h, mut id, mut job) == 4
+    let size = ready_save(h, mut bytes)
+    assert size > 0
+    assert ready_take(h, 2, 0, "sonnet", 0, false, "answer") == 2
+    assert ready_next(h, mut id, mut job) == 3 && id == 1
+    assert ready_next(h, mut id, mut job) == 1 && id == 2
+    assert ready_free(h)
+    assert ready_tick(h, 3) == -1 && ready_next(h, mut id, mut job) == -1
+
+    let again = ready_load(bytes[0..size.to_u64()])
+    assert ready_take(again, 2, 0, "sonnet", 0, false, "answer") == 2
+    assert ready_take(again, 2, 7, "sonnet", 0, false, "answer") == -2
+    assert ready_take(again, 2, 0, "sonnet", 5, false, "answer") == -2
+    assert ready_end(again, 3) == 3
+    assert ready_wake_at(again) == -1
+    assert ready_free(again)
+    assert ready_load("nothing of the kind") == 0
+}

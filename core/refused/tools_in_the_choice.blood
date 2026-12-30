@@ -1,0 +1,6 @@
+// type_mismatch
+namespace baruch_core.attempt
+
+pub fn attempt(tools: baruch_core.lookups.words.ToolList) -> baruch_core.lookups.Action {
+    .Choose { request: 1, earlier: [tools], cued: .None, dealt_with: .None, is_by_hand: false, by: 0 }
+}

@@ -1,0 +1,34 @@
+namespace baruch_core.c
+
+test "a lookup through the C functions" {
+    let h = lookups_new(false)
+    let a = no_action()
+    let text: Vec<u8> = Vec.filled(200, 0)
+    let _ = lookups_allowed(h, 0, true, true)
+    assert lookups_heard(h, 0, 5, false) == 1 && lookups_wake_at(h) == 1000
+    assert lookups_next(h, mut a, mut text) == 0 && a.what == 1
+    assert lookups_tick(h, 1000) == 1
+    let _ = lookups_next(h, mut a, mut text)
+    assert a.what == 3 && a.cued == 5 && a.dealt_with == -1 && a.by == 11000 && a.earlier == 0
+    assert lookups_chosen(h, 2000, a.id, 9, "euro rate", 6) == -2
+    assert lookups_chosen(h, 2000, a.id, 3, "euro rate", 6) == 1
+    // It stays until there is room for its query.
+    let small: Vec<u8> = Vec.filled(3, 0)
+    assert lookups_next(h, mut a, mut small) == 9 && lookups_save(h, mut text) == -2
+    assert lookups_next(h, mut a, mut text) == 9 && a.what == 7
+    assert std.text.from_utf8_slice(text[0..9])? == "euro rate"
+    assert lookups_found(h, 4000, a.id, 77) == 1
+    assert lookups_next(h, mut a, mut text) == 9 && a.what == 11 && a.kind == 3 && a.facts == 77
+    assert lookups_next(h, mut a, mut text) == 0 && a.what == 0
+
+    // The next choice hears what was looked up.
+    let _ = lookups_heard(h, 10000, 8, false)
+    let _ = lookups_next(h, mut a, mut text)
+    let _ = lookups_tick(h, 11000)
+    let _ = lookups_next(h, mut a, mut text)
+    assert a.what == 3 && a.earlier == 1 && a.dealt_with == 6
+    assert lookups_earlier(h, 0, mut text) == 9 && lookups_earlier(h, 1, mut text) == -1
+    assert lookups_new_count([5, 6, 7, 8], a.cued, a.dealt_with, false) == 1
+    assert lookups_free(h) && lookups_tick(h, 12000) == -1
+    assert lookups_load("nothing of the kind") == 0
+}

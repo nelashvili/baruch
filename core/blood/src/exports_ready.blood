@@ -1,0 +1,177 @@
+namespace baruch_core.c
+
+// Which programs to keep ready: see ready.blood. As in exports.blood, a handle is used by one call at a time, -1 is a handle that can't be
+// used, and a trap returns 0. Times are in milliseconds, from a clock that doesn't go back. Every event returns how many actions there are
+// to do; get them with `baruch_ready_next` before the next event.
+//
+// Not connected yet. Where it goes, in Swift:
+//   new, end         CallNotes.init and cancel; the provider decides `most`: 4 for Claude Code, 1 for Copilot, else 0
+//   keep             CallNotes.getReady and LineTranslation.prepareToTranslate, in place of Assistant.prepare
+//   forget           CallNotes.stopFollowing (hints), quietDown and answersAutomatically (answers)
+//   need             CallLookups.start, when the lookup flow says `get_choice_ready`
+//   take             ClaudeCLI.launch, in place of standby.take, and CopilotStandby.take
+//   started, failed  ClaudeCLI.start, and the end of a ChildProcess that wasn't taken
+//   paused           PausingAssistant.onChange, and once `AssistantPause.until` has passed
+//   model_missing    ClaudeCLI.goesOn(without:), in place of stopWaiting
+// The recipe's command is what ClaudeCLI.arguments(for:) gives, joined with zero bytes, and its lock is lifted if `isUnlocked` is on and
+// `locked` would leave the lock out.
+
+priv struct ReadyBox {
+    ready: baruch_core.ready.Ready
+    todo: Vec<baruch_core.ready.Action>
+}
+
+@export("baruch_ready_new")
+pub fn ready_new(most: u64) -> u64 { ready_box(baruch_core.ready.Ready.new(baruch_core.ready.Limits { most })) }
+
+priv fn ready_box(move ready: baruch_core.ready.Ready) -> u64 {
+    match std.hot.try_box_new_shared(ReadyBox { ready, todo: [] }) { .Ok(handle) => handle, .Err(_) => 0 }
+}
+
+@export("baruch_ready_free")
+pub fn ready_free(handle: u64) -> bool { std.hot.try_box_drop<ReadyBox>(handle) }
+
+priv fn ready_step(handle: u64, now: i64, event: baruch_core.ready.Event) -> i64 {
+    std.hot.try_with_box_mut<ReadyBox, i64>(handle) { mut b =>
+        for action in move b.ready.step(now, event.clone()) { b.todo.push(action) }
+        b.todo.len().to_i64()
+    } ?? -1
+}
+
+/// The numbers of jobs: 0 answer, 1 lookup choice, 2 translation, 3 hints, 4 translation the other way.
+priv fn job_of(number: u32) -> Option<baruch_core.ready.Job> {
+    match number {
+        0 => .Some(.Answer),
+        1 => .Some(.LookupChoice),
+        2 => .Some(.Translation),
+        3 => .Some(.Hints),
+        4 => .Some(.TranslationBack),
+        _ => .None,
+    }
+}
+priv fn number_of(job: baruch_core.ready.Job) -> u32 {
+    match job { .Answer => 0, .LookupChoice => 1, .Translation => 2, .Hints => 3, .TranslationBack => 4 }
+}
+
+/// The numbers of tools: 0 none, 1 accounts, 2 web, 3 side agent, 4 side agent that searches the web. Anything else is refused.
+priv fn recipe_of(model: [u8], tools: u32, is_lifted: bool, command: [u8]) -> Option<baruch_core.ready.Recipe> {
+    let tools: baruch_core.ready.Tools = match tools {
+        0 => .Nothing,
+        1 => .Accounts,
+        2 => .Web,
+        3 => .SideAgent { searches_web: false },
+        4 => .SideAgent { searches_web: true },
+        _ => return .None,
+    }
+    try {
+        let model = std.text.from_utf8_slice(model)?
+        let command = std.text.from_utf8_slice(command)?
+        Option.Some(baruch_core.ready.Recipe { model, tools, lock: if is_lifted { .Lifted } else { .On }, command })
+    } catch { std.Malformed { .. } => .None }
+}
+
+/// -2 if a number or a text isn't one that it knows. The same for `need` and `take`.
+@export("baruch_ready_keep")
+pub fn ready_keep(handle: u64, now: i64, job: u32, model: [u8], tools: u32, is_lifted: bool, command: [u8]) -> i64 {
+    let .Some(job) = job_of(job) else { return -2 }
+    let .Some(recipe) = recipe_of(model, tools, is_lifted, command) else { return -2 }
+    ready_step(handle, now, .Keep { job, recipe })
+}
+
+@export("baruch_ready_need")
+pub fn ready_need(handle: u64, now: i64, job: u32, model: [u8], tools: u32, is_lifted: bool, command: [u8]) -> i64 {
+    let .Some(job) = job_of(job) else { return -2 }
+    let .Some(recipe) = recipe_of(model, tools, is_lifted, command) else { return -2 }
+    ready_step(handle, now, .Need { job, recipe })
+}
+
+@export("baruch_ready_take")
+pub fn ready_take(handle: u64, now: i64, job: u32, model: [u8], tools: u32, is_lifted: bool, command: [u8]) -> i64 {
+    let .Some(job) = job_of(job) else { return -2 }
+    let .Some(recipe) = recipe_of(model, tools, is_lifted, command) else { return -2 }
+    ready_step(handle, now, .Take { job, recipe })
+}
+
+@export("baruch_ready_forget")
+pub fn ready_forget(handle: u64, now: i64, job: u32) -> i64 {
+    let .Some(job) = job_of(job) else { return -2 }
+    ready_step(handle, now, .Forget { job })
+}
+
+@export("baruch_ready_started")
+pub fn ready_started(handle: u64, now: i64, id: u64) -> i64 { ready_step(handle, now, .Started { id }) }
+
+@export("baruch_ready_failed")
+pub fn ready_failed(handle: u64, now: i64, id: u64) -> i64 { ready_step(handle, now, .Failed { id }) }
+
+/// `models` has one on each line.
+@export("baruch_ready_paused")
+pub fn ready_paused(handle: u64, now: i64, all: bool, models: [u8]) -> i64 {
+    let text = std.text.from_utf8_slice(models) catch { std.Malformed { .. } => return -2 }
+    ready_step(handle, now, .Paused { all, models: text.lines() })
+}
+
+@export("baruch_ready_model_missing")
+pub fn ready_model_missing(handle: u64, now: i64, model: [u8]) -> i64 {
+    let model = std.text.from_utf8_slice(model) catch { std.Malformed { .. } => return -2 }
+    ready_step(handle, now, .ModelMissing { model })
+}
+
+@export("baruch_ready_tick")
+pub fn ready_tick(handle: u64, now: i64) -> i64 { ready_step(handle, now, .Tick) }
+
+@export("baruch_ready_end")
+pub fn ready_end(handle: u64, now: i64) -> i64 { ready_step(handle, now, .End) }
+
+/// The next thing to do: 0 nothing, 1 start `id` for `job` with what was last given for that job, 2 stop `id`, 3 send the request to `id`,
+/// 4 start one for the request itself.
+@export("baruch_ready_next")
+pub fn ready_next(handle: u64, mut id: u64, mut job: u32) -> i64 {
+    let next = std.hot.try_with_box_mut<ReadyBox, Option<baruch_core.ready.Action>>(handle) { mut b =>
+        if b.todo.is_empty() { Option.None } else { try { Option.Some(b.todo.remove(0)?) } catch { std.NotFound { .. } => Option.None } }
+    }
+    id = 0
+    job = 0
+    match next {
+        .None => -1,
+        .Some(.None) => 0,
+        .Some(.Some(.Start { id: new, job: for_job, .. })) => {
+            id = new
+            job = number_of(for_job)
+            1
+        }
+        .Some(.Some(.Stop { id: old })) => {
+            id = old
+            2
+        }
+        .Some(.Some(.Use { id: one })) => {
+            id = one
+            3
+        }
+        .Some(.Some(.StartCold)) => 4,
+    }
+}
+
+/// When to call `baruch_ready_tick` if nothing happens before, or -1 for never.
+@export("baruch_ready_wake_at")
+pub fn ready_wake_at(handle: u64) -> i64 {
+    std.hot.try_with_box<ReadyBox, i64>(handle) { b => b.ready.wake_at() ?? -1 } ?? -1
+}
+
+/// Writes the state to `out`, as much as fits, and returns its whole length, or -2 while there are actions to do. Keep the last one: after
+/// a trap, `baruch_ready_load` makes a new handle that goes on from it.
+@export("baruch_ready_save")
+pub fn ready_save(handle: u64, mut out: [u8]) -> i64 {
+    let saved = std.hot.try_with_box<ReadyBox, Vec<u8>>(handle) { b => if b.todo.is_empty() { b.ready.save() } else { [] } }
+    let .Some(bytes) = saved else { return -1 }
+    if bytes.is_empty() { return -2 }
+    let _ = std.slice.copy_bytes(mut out, bytes)
+    bytes.len().to_i64()
+}
+
+/// A new handle, or 0 if these bytes weren't saved by this version.
+@export("baruch_ready_load")
+pub fn ready_load(bytes: [u8]) -> u64 {
+    let .Some(ready) = baruch_core.ready.Ready.load(bytes) else { return 0 }
+    ready_box(move ready)
+}

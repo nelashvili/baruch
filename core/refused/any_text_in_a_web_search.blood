@@ -1,0 +1,4 @@
+// privacy_violation
+namespace baruch_core.attempt
+
+pub fn attempt(text: str) -> baruch_core.lookups.words.WebQuery { baruch_core.lookups.words.WebQuery { text: text.clone() } }

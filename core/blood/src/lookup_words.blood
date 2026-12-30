@@ -1,0 +1,87 @@
+namespace baruch_core.lookups.words
+
+// What the lookup flow hands on, kept apart by type, so that a mix-up doesn't compile: core/refused has the attempts. Only this file can make
+// or change one. The texts read in the accounts, in files and in the briefing aren't here at all: the host keeps them, and `Private` only
+// says which.
+
+/// Where something private is from.
+@derive(Copy, Eq, Show, bind.Pack)
+pub enum Source { Accounts, Files, Web, Briefing }
+
+/// What was looked up, or is in the briefing. No query is ever made from it. What the web had counts too: it says what was asked.
+@derive(Copy, Eq, Show, bind.Pack)
+pub struct Private {
+    priv key: u64
+    priv from: Source
+}
+
+/// `key` is the host's name for what it keeps.
+pub fn Private.new(key: u64, from: Source) -> Private { Private { key, from } }
+pub fn Private.key(p: Private) -> u64 { p.key }
+pub fn Private.from(p: Private) -> Source { p.from }
+
+/// The tools that a listing found, and whether that was without the lock. The host keeps the list.
+@derive(Copy, Eq, Show, bind.Pack)
+pub struct ToolList {
+    priv key: u64
+    priv is_lifted: bool
+}
+
+pub fn ToolList.new(key: u64, is_lifted: bool) -> ToolList { ToolList { key, is_lifted } }
+pub fn ToolList.key(t: ToolList) -> u64 { t.key }
+pub fn ToolList.is_lifted(t: ToolList) -> bool { t.is_lifted }
+
+/// What the choice wrote to look for. It saw the talk and what the user wrote, and neither the briefing nor anything that was looked up.
+@derive(Eq, Show, bind.Pack)
+pub struct Query { priv text: str }
+
+/// Only for the reply of the choice.
+pub fn Query.chosen(text: str) -> Query { Query { text: text.clone() } }
+pub fn Query.text(q: Query) -> str { q.text.clone() }
+
+/// All that a web search gets.
+@derive(Eq, Show, bind.Pack)
+pub struct WebQuery { priv text: str }
+
+pub fn Query.for_web(q: Query) -> WebQuery { WebQuery { text: q.text.clone() } }
+pub fn WebQuery.text(q: WebQuery) -> str { q.text.clone() }
+
+priv const SMALL: [str; 16] = ["the", "a", "an", "of", "for", "in", "on", "at", "is", "are", "was", "were", "what", "של", "את", "מה"]
+
+/// Whether two ask for the same thing: the same words but for small ones. The port of `Lookup.isSame`.
+pub fn Query.is_same(a: Query, b: Query) -> bool {
+    // One folder for both, or its stand-ins would differ.
+    let folder = baruch_core.text.Folder.new()
+    let first = words(mut folder, a.text)
+    let second = words(mut folder, b.text)
+    if first.is_empty() { return false }
+    for word in first { if !second.contains(word) { return false } }
+    for word in second { if !first.contains(word) { return false } }
+    true
+}
+
+priv fn words(mut folder: baruch_core.text.Folder, text: str) -> Vec<Vec<u8>> {
+    let folded: Vec<u8> = []
+    folder.fold(text, mut folded)
+    let all: Vec<Vec<u8>> = []
+    let word: Vec<u8> = []
+    let at = 0u64
+    while at < folded.len() {
+        let (c, size) = baruch_core.text.decode(folded, at)
+        if folder.kind(c).word && c != '_' {
+            for i in at..at + size { word.push(folded[i]) }
+        } else {
+            keep(mut all, word)
+            word.clear()
+        }
+        at += size
+    }
+    keep(mut all, word)
+    all
+}
+
+priv fn keep(mut all: Vec<Vec<u8>>, word: Vec<u8>) {
+    if word.is_empty() { return }
+    for small in SMALL { if std.bytes.of_str(small) == word { return } }
+    all.push(word.clone())
+}
