@@ -17,5 +17,15 @@ func checkLive() throws -> Bool {
     expect(try echoes.decide(spoken: nil, finished: 13, now: 16, microphoneOnly: false) == .handOn, "and goes on after three seconds")
     expect(try echoes.decide(spoken: 10...12, finished: 13, now: 13, microphoneOnly: true) == .waitForVoice(until: 16), "with only the microphone it waits for its voice")
 
+    let drafts = try BloodDrafts()
+    try drafts.speaks(hebrew: true)
+    try drafts.speech(from: 0)
+    try drafts.heard(from: 0, isDone: true, [.init(text: "בוקר ", start: 0, confidence: 0.38), .init(text: "טוב ", start: 0.4, confidence: 0.89)])
+    try drafts.heard(from: 0, isDone: false, [.init(text: "\u{200F}תודה", start: nil, confidence: nil)])
+    expect(try drafts.shown()?.text == "בוקר טוב תודה", "a draft shows")
+    expect(try drafts.settle(through: 48_000, hasLine: true) == .replaced, "its line replaces it")
+    try drafts.heard(from: 0, isDone: false, [.init(text: "בוקר טוב תודה", start: 0, confidence: nil)])
+    expect(try drafts.shown() == nil, "and it doesn't come back")
+
     return isRight
 }
