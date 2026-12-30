@@ -50,11 +50,30 @@ android() {
         --emit-header "$out/android/baruch_core.h" -o "$out/android/libbaruch_core.so"
 }
 
+# Mix-ups that must not compile. The first line of each file in core/refused says what the compiler has to call it.
+refused() {
+    local file want said failed=0
+    part=$(mktemp -d)  # Not local: the trap runs after this is over.
+    trap 'rm -rf "$part"' EXIT
+    mkdir "$part/src"
+    cp package.blood package.lock "$part"
+    cp src/*.blood "$part/src"
+    rm "$part"/src/*_tests.blood
+    for file in "$core"/refused/*.blood; do
+        cp "$file" "$part/src/attempt.blood"
+        want=$(sed -n '1s#^// ##p' "$file")
+        said=$(cd "$part" && "$blood" check 2>&1) && said=compiles
+        case $said in *"$want"*) ;; *) echo "FAIL $(basename "$file"), which should be $want: $said" >&2; failed=1 ;; esac
+    done
+    [ $failed = 0 ] || return 1
+    echo "ok core/refused: $(ls "$core/refused" | wc -l | tr -d ' ') cases"
+}
+
 case ${1:-all} in
     all) mac; android ;;
     mac) mac ;;
     android) android ;;
-    test) shift; "$blood" test "$@" ;;
+    test) shift; "$blood" test "$@"; [ $# -gt 0 ] || refused ;;
     blood) shift; "$blood" "$@" ;;
     *) sed -n '2,9p' "$0" >&2; exit 2 ;;
 esac

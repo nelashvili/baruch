@@ -1,0 +1,6 @@
+// type_mismatch
+namespace baruch_core.attempt
+
+pub fn attempt(facts: baruch_core.lookups.words.Private) -> baruch_core.lookups.Action {
+    .SearchWeb { request: 1, query: facts, is_by_hand: false, by: 0 }
+}
