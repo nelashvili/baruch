@@ -6,8 +6,6 @@ let package = Package(
     platforms: [.macOS("26.0")],
     products: [
         .executable(name: "Baruch", targets: ["Baruch"]),
-        // For another app to show Baruch as its own. See docs/library.md.
-        .library(name: "BaruchKit", type: .static, targets: ["BaruchKit", "BaruchUI", "BaruchNotes", "BaruchCore", "BaruchVoices"]),
         .executable(name: "transcribe-file", targets: ["transcribe-file"]),
     ],
     dependencies: [
