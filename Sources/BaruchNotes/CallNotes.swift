@@ -258,13 +258,8 @@ public final class CallNotes {
         self.briefing = Self.join(self.briefing, briefing)
     }
 
-    /// Adds more background once the call goes on, for the answers and notes from now on.
-    public func addBackground(_ text: String) {
-        configuration.background = Self.join(configuration.background, text)
-    }
-
     /// Two pieces of background as one, without gaps for an empty one.
-    public static func join(_ background: String, _ more: String) -> String {
+    private static func join(_ background: String, _ more: String) -> String {
         [background, more].map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.joined(separator: "\n\n")
     }
 

@@ -22,8 +22,6 @@ public struct PreCallView: View {
     @Binding var setup: CallSetup
     let actions: PreCallActions
     @State private var showsDetails: Bool
-    /// Only once a host filled them in: the user can write names in the background. Stays while they are edited, also when empty.
-    @State private var showsParticipants: Bool
     @State private var isOnCredit = false
     @State private var isPicking = false
     @Environment(\.layoutDirection) private var layoutDirection
@@ -31,9 +29,7 @@ public struct PreCallView: View {
 
     public init(_ model: PreCall, setup: Binding<CallSetup>, actions: PreCallActions) {
         (self.model, self._setup, self.actions) = (model, setup, actions)
-        let filled = setup.wrappedValue
-        self._showsParticipants = State(initialValue: !filled.participants.isEmpty)
-        self._showsDetails = State(initialValue: !filled.participants.isEmpty || !filled.background.isEmpty)
+        self._showsDetails = State(initialValue: !setup.wrappedValue.background.isEmpty)
     }
 
     public var body: some View {
@@ -142,10 +138,6 @@ public struct PreCallView: View {
                 Divider().overlay(Theme.border)
                 row("Your name") { field("Your name", prompt: "So \(Brand.current.name) knows when they ask you", text: $setup.userName) }
                 Divider().overlay(Theme.border)
-                if showsParticipants {
-                    row("Also on the call") { field("Also on the call", prompt: "Names, separated by commas", text: $setup.participants) }
-                    Divider().overlay(Theme.border)
-                }
                 background
             }
             if let files = actions.files {
@@ -163,9 +155,6 @@ public struct PreCallView: View {
         .card()
         .tint(Theme.text)
         .disabled(model.isStarting)
-        // A host can fill these in once the form is up.
-        .onChange(of: setup.participants.isEmpty && setup.background.isEmpty) { if !$1 { showsDetails = true } }
-        .onChange(of: setup.participants.isEmpty) { if !$1 { showsParticipants = true } }
     }
 
     /// Off, there is nothing to see during the call but the transcript, so that is said before it.

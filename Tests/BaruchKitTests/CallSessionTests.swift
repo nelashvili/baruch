@@ -230,7 +230,7 @@ final class CallSessionTests {
         model.renameSpeaker("Them", to: "Quillfeather", in: id)
         await model.stop()
         model.search = "Zanzibar"
-        model.reportActions(id).rename?("Zanzibar plan")
+        model.reportActions(id).rename("Zanzibar plan")
 
         let ended = try #require(told.last { $0.name == .callEnded && $0.values[.answersAsked] == .rough(1) })
         #expect(ended.values[.answersSuggested] == .rough(1) && ended.values[.isKept] == .flag(true) && ended.values[.ended] == .name(CallTally.Ending.user))
@@ -477,7 +477,7 @@ final class CallSessionTests {
         #expect(model.liveCall?.microphoneOnly == .noPermission && model.liveCall?.knowsUserVoice == false)
         #expect(session.silenceWarning == nil && session.endsAt == nil)
         await session.stop()
-        #expect(session.microphoneOnly == .noPermission)  // A host can still see it afterwards.
+        #expect(session.microphoneOnly == .noPermission)
 
         let saved = try #require(await onDisk().first)
         #expect(saved.microphoneOnly == true && saved.title == "Conversation" && saved.firstTitle == saved.title)
@@ -500,8 +500,10 @@ final class CallSessionTests {
         session.tellsVoicesApart = false
         session.takesNotes = false
         var began = false
-        model.events.began = { _ in began = true }
-        let start = Task { await model.start(microphoneOnly: true, language: .english) }
+        let begin = session.onBegin
+        session.onBegin = { began = true; begin() }
+        (model.setup.microphoneOnly, model.setup.language) = (true, .english)
+        let start = Task { await model.pressStart() }
         #expect(await eventually { session.state == .preparing })
         await model.stop()
         #expect(session.state == .idle && session.error == nil && session.callID == nil && !began)

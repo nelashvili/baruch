@@ -1,13 +1,7 @@
 import SwiftUI
 
-extension EnvironmentValues {
-    /// Opens the host's settings, where its AI is set up. Nil offers no button for it.
-    @Entry public var openAssistantSettings: (@MainActor () -> Void)?
-}
-
 /// Says what is wrong, what still works, and how to fix it.
 public struct ProblemBanner: View {
-    @Environment(\.openAssistantSettings) private var openSettings
     @AppStorage("provider") private var storedProvider = ""
     @AppStorage("useCodex") private var useCodex = false
     private var provider: AssistantProvider {
@@ -17,8 +11,6 @@ public struct ProblemBanner: View {
     var compact = false
     /// After the call there is nothing left to transcribe.
     var callEnded = false
-    /// The host writes these notes, whatever AI is picked for calls.
-    private var isHosts = false
     let onFix: @MainActor (Problem) -> Void
     /// Goes on without the meeting's sound. Nil hides the button.
     private var onMicrophoneOnly: (@MainActor () -> Void)?
@@ -34,9 +26,9 @@ public struct ProblemBanner: View {
         if problem == .screenRecordingPermission { self.onMicrophoneOnly = onMicrophoneOnly }
     }
 
-    init(afterCall problem: Problem, isHosts: Bool = false, onFix: @escaping @MainActor (Problem) -> Void) {
+    init(afterCall problem: Problem, onFix: @escaping @MainActor (Problem) -> Void) {
         self.init(problem, onFix: onFix)
-        (callEnded, self.isHosts) = (true, isHosts)
+        callEnded = true
     }
 
     public var body: some View {
@@ -55,9 +47,8 @@ public struct ProblemBanner: View {
                     Text("Or go on without it: the microphone alone hears you and the people in this room.")
                         .font(.system(size: 12)).foregroundStyle(Theme.body).fixedSize(horizontal: false, vertical: true)
                 }
-                if !compact && (fix != nil || onMicrophoneOnly != nil) || settings != nil || pointsToModels {
+                if !compact && (fix != nil || onMicrophoneOnly != nil) || pointsToModels {
                     HStack(spacing: 8) {
-                        if let settings { Button("Open Settings", action: settings).buttonStyle(PillButtonStyle()) }
                         if pointsToModels { SettingsLink { Text("Open Settings") }.buttonStyle(PillButtonStyle()) }
                         if let fix { Button(fix) { onFix(problem) }.buttonStyle(PillButtonStyle()) }
                         if let onMicrophoneOnly { Button("Start with the microphone only", action: onMicrophoneOnly).buttonStyle(PillButtonStyle()) }
@@ -66,7 +57,7 @@ public struct ProblemBanner: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            if let fix, compact, settings == nil { Button(fix) { onFix(problem) }.buttonStyle(PillButtonStyle()) }
+            if let fix, compact { Button(fix) { onFix(problem) }.buttonStyle(PillButtonStyle()) }
         }
         .padding(compact ? 10 : 14)
         .background(isWarning ? Theme.amberTint : Theme.redTint, in: shape)
@@ -74,19 +65,9 @@ public struct ProblemBanner: View {
         .accessibilityElement(children: .contain)
     }
 
-    /// The way to set up or change the host's AI.
-    private var settings: (@MainActor () -> Void)? {
-        guard provider == .host || isHosts else { return nil }
-        return switch problem {
-        case .claudeNotInstalled, .claudeNotLoggedIn, .notesFailed: openSettings
-        case .other where callEnded: openSettings
-        default: nil
-        }
-    }
-
     /// Settings has the model that Claude writes with.
     private var pointsToModels: Bool {
-        guard provider == .claude, !isHosts, ScreenPrivacy.shared.isInSettings, case .usageLimit(_, let limit) = problem else { return false }
+        guard provider == .claude, ScreenPrivacy.shared.isInSettings, case .usageLimit(_, let limit) = problem else { return false }
         return limit != .spending
     }
 

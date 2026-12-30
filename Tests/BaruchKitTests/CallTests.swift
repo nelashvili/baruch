@@ -6,9 +6,9 @@ import Synchronization
 import Testing
 @testable import BaruchKit
 
-/// What another app relies on: its own store, its own AI, and what it hears about a call. Nothing is recorded.
+/// Whole calls with a store and an AI made up here. Nothing is recorded.
 @MainActor
-struct HostTests {
+struct CallTests {
     private final class FakeStore: CallStore {
         struct Broken: LocalizedError { var errorDescription: String? { "the store is locked" } }
         let saved: Mutex<[UUID: SavedCall]>
@@ -77,45 +77,35 @@ struct HostTests {
         #expect(library.calls == [new, kept] && library.problem?.contains("the store is locked") == true)
     }
 
-    @Test func aCallWithTheHostsAIAndLateBackground() async throws {
+    @Test func aCallFromTheFirstQuestionToTheNotes() async throws {
         let prompts = Mutex<[String]>([])
         let assistant = HostAssistant { request in
             prompts.withLock { $0.append(request.prompt) }
             return AsyncThrowingStream {
-                $0.yield(request.jsonSchema == nil ? "About 340 people." : "```json\n\(Self.summary)\n```")
+                $0.yield(request.jsonSchema == nil ? "About 340 people." : Self.summary)
                 $0.finish()
             }
         }
         let store = FakeStore(), model = make(store, assistant: assistant), session = model.session
-        var heard: [String] = []
-        model.events.began = { _ in heard.append("began") }
-        model.events.lineFinished = { _, line in heard.append("\(line.side == .me ? "Me" : "Them"): \(line.text)") }
-        model.events.ended = { _ in heard.append("ended") }
-        model.events.notesReady = { heard.append("notes: \($0.final?.summary ?? "")") }
-
-        session.addBackground("Too early")
-        #expect(session.background.isEmpty)
         session.background = "We sell boats"
         session.beginCall()
         let id = try #require(session.callID)
-        session.addBackground("Rafi leads sales")  // Before the assistant is ready.
         #expect(await eventually { session.notes != nil })
-        session.addBackground("The beta had 340 people")
         say("So how many people were in the beta?", .them, in: session)
         #expect(await eventually { model.liveCall?.answers.last?.state == .done })
-        #expect(prompts.withLock { $0.last?.contains("Rafi leads sales\n\nThe beta had 340 people") } == true)
+        #expect(prompts.withLock { $0.last?.contains("We sell boats") } == true)
         #expect(session.briefing == nil)
 
         say("About 340 people joined it.", .me, in: session)
         #expect(session.transcript.map(\.text) == ["So how many people were in the beta?", "About 340 people joined it."])
         await model.stop()
-        #expect(heard == ["began", "Them: So how many people were in the beta?", "Me: About 340 people joined it.", "ended", "notes: Beta went well."])
         let saved = store.saved.withLock { $0[id] }
-        #expect(saved?.background == "We sell boats\n\nRafi leads sales\n\nThe beta had 340 people")
-        #expect(saved?.final?.decisions == ["Ship it"])
+        #expect(saved?.transcript.map(\.text) == ["So how many people were in the beta?", "About 340 people joined it."])
+        #expect(saved?.background == "We sell boats")
+        #expect(saved?.final?.summary == "Beta went well." && saved?.final?.decisions == ["Ship it"])
     }
 
-    /// Questions and notes in a language Baruch itself doesn't offer, and what a host hears when the notes can't be written.
+    /// Questions and notes in a language that the form doesn't offer, and what is shown when the notes can't be written.
     @Test func aCallInGermanWhoseNotesFail() async throws {
         let asked = Mutex<[String]>([])
         let assistant = HostAssistant { request in
@@ -125,24 +115,23 @@ struct HostTests {
             }
         }
         let store = FakeStore(), model = make(store, assistant: assistant), session = model.session
-        var heard: [String] = []
-        model.events.ended = { _ in heard.append("ended") }
-        model.events.notesFailed = { heard.append("\($1) \($0 == session.callID)") }
         session.languageChoice = .german
         session.language = .german
         session.beginCall()
+        let id = try #require(session.callID)
         #expect(await eventually { session.notes != nil })
         say("Wie viele Leute waren in der Beta?", .them, in: session)
         #expect(await eventually { model.liveCall?.answers.last?.state == .done })
         #expect(model.isBusy)
         await model.stop()
-        #expect(heard.first == "ended" && heard.count == 2 && heard.last?.contains("Kein Netz.") == true && heard.last?.hasSuffix("true") == true)
+        guard case .failed(.notesFailed(let why)) = model.report(id)?.state else { Issue.record("The call should say why it has no notes."); return }
+        #expect(why.contains("Kein Netz."))
         #expect(!model.isBusy)
         #expect(asked.withLock { !$0.isEmpty && $0.allSatisfy { $0.contains("Write in German") } })
         #expect(store.saved.withLock { $0.values.first?.language } == .german)
     }
 
-    /// An assistant of the app's own, seen from outside `BaruchNotes`: only what is public.
+    /// Finds one fact on the web.
     private final class Looker: Assistant {
         let prompts = Mutex<[String]>([])
         var lookups: Set<LookupKind> { [.web] }
@@ -155,7 +144,7 @@ struct HostTests {
             prompts.withLock { $0.append(request.prompt) }
             let text = request.prompt.hasPrefix("<query>") ? "- Swift 6.4 [swift.org]"
                 : request.instructions.contains("decide whether looking something up") ? #"{"kind":"web","query":"latest Swift release"}"#
-                : request.jsonSchema == nil ? "Let me see." : HostTests.summary
+                : request.jsonSchema == nil ? "Let me see." : CallTests.summary
             return HostAssistant { _ in AsyncThrowingStream { $0.yield(text); $0.finish() } }.stream(request)
         }
     }
@@ -280,7 +269,7 @@ struct HostTests {
         #expect(!session.wantsBriefing)
     }
 
-    @Test func aHostsAssistantOffersNoLookups() async {
+    @Test func anAssistantThatCannotLookUpOffersNoLookups() async {
         let model = make(FakeStore(), assistant: HostAssistant { _ in AsyncThrowingStream { $0.finish() } })
         model.session.beginCall()
         #expect(await eventually { model.session.notes != nil })
@@ -288,25 +277,14 @@ struct HostTests {
         await model.stop()
     }
 
-    @Test func anEchoIsNeverReported() async {
-        let model = make(FakeStore(), assistant: HostAssistant { _ in AsyncThrowingStream { $0.finish() } })
-        var heard: [String] = []
-        model.events.lineFinished = { heard.append($1.side == .me ? "Me" : "Them") }
+    @Test func anEchoIsNotInTheCall() async {
+        let store = FakeStore(), model = make(store, assistant: HostAssistant { _ in AsyncThrowingStream { $0.finish() } })
         model.session.takesNotes = false
         model.session.beginCall()
         say("What kinds of notifications are we talking about?", .me, in: model.session)
         say("What kinds of notifications are we talking about?", .them, in: model.session)
         await model.stop()
-        #expect(heard == ["Them"])
-    }
-
-    @Test func aPreparedCallKeepsWhatTheHostLeavesOut() {
-        let model = make(FakeStore(), assistant: HostAssistant { _ in AsyncThrowingStream { $0.finish() } })
-        let before = model.setup
-        model.fill(app: "us.zoom.xos", language: nil, participants: ["Levi, Dana", "Rafi"], background: "Budget", userName: nil)
-        #expect(model.setup.appID == "us.zoom.xos" && model.setup.background == "Budget")
-        #expect(model.setup.language == before.language && model.setup.userName == before.userName)
-        #expect(AppModel.names(in: model.setup.participants) == ["Levi Dana", "Rafi"])
+        #expect(store.saved.withLock { $0.values.first?.transcript.map(\.isMe) } == [false])
     }
 
     @Test func aSpeakerNamedDuringTheCallKeepsTheNameToTheEnd() async throws {
@@ -320,11 +298,6 @@ struct HostTests {
             }
         }
         let store = FakeStore(), model = make(store, assistant: assistant), session = model.session
-        var heard: [String] = [], lines: [String?] = [], atTheEnd: [String?] = [], notes: SavedCall?
-        model.events.speakerRenamed = { heard.append("\($0 == session.callID) \($1) \($2)") }
-        model.events.lineFinished = { lines.append($1.speaker) }
-        model.events.ended = { _ in atTheEnd = session.transcript.map(\.speaker) }
-        model.events.notesReady = { notes = $0 }
         session.beginCall()
         let id = try #require(session.callID), rename = try #require(model.liveActions.renameSpeaker)
         #expect(await eventually { session.notes != nil })
@@ -333,10 +306,10 @@ struct HostTests {
         rename("Dana Levi", "Dana")
         rename("Nobody", "Omar")
         rename("Dana", " ")
-        rename("Dana", TranscriptLine(side: .me, time: .now, text: "").label)
-        #expect(heard == ["true \(TranscriptLine.unnamed) Dana Levi", "true Dana Levi Dana"])
+        for name in ["Me", " them", "SOMEONE", TranscriptLine(side: .me, time: .now, text: "").label] { rename("Dana", name) }
+        #expect(session.transcript.map(\.speaker) == ["Dana"])
         say("And then we hire two people.", .them, in: session)
-        #expect(lines == [nil, "Dana"] && session.transcript.map(\.speaker) == ["Dana", "Dana"])
+        #expect(session.transcript.map(\.speaker) == ["Dana", "Dana"])
         #expect(await eventually { store.saved.withLock { $0[id]?.transcript.map(\.name) == ["Dana", "Dana"] } })
         await session.notes?.updateNotes()
         #expect(prompts.withLock { $0.last?.contains("Dana") } == true && model.liveCall?.notes.summary == "Dana starts.")
@@ -344,13 +317,14 @@ struct HostTests {
         #expect(model.liveCall?.notes.summary == "Dina starts.")
 
         await model.stop()
-        #expect(atTheEnd == ["Dina", "Dina"] && notes?.transcript.map(\.name) == ["Dina", "Dina"])
+        #expect(session.transcript.map(\.speaker) == ["Dina", "Dina"])
+        #expect(store.saved.withLock { $0[id]?.final != nil && $0[id]?.transcript.map(\.name) == ["Dina", "Dina"] })
         // Once it is over, in what was saved.
         model.reportActions(id).renameSpeaker?("Dina", "Dana")
         model.reportActions(id).renameSpeaker?("Dana", "Lea")
         let saved = try #require(store.saved.withLock { $0[id] })
         #expect(saved.transcript.map(\.name) == ["Lea", "Lea"] && saved.final?.summary == "Lea starts." && saved.final?.actionItems.first?.owner == "Lea")
-        #expect(model.report(id)?.transcript.first?.label == "Lea" && heard.last == "true Dana Lea")
+        #expect(model.report(id)?.transcript.first?.label == "Lea")
     }
 
     @Test func aNameGivenWhileTheFinalNotesAreWrittenIsInThem() async throws {
@@ -368,103 +342,15 @@ struct HostTests {
         var old = call("", at: 1)
         old.title = old.firstTitle
         old.transcript = [.init(id: UUID(), isMe: false, time: .now, text: "I start.", name: "Speaker 2"), .init(id: UUID(), isMe: true, time: .now, text: "Good.")]
-        let library = CallLibrary(store: FakeStore([old])) { assistant }, hosted = HostCalls()
-        let model = AppModel(session: CallSession(library: library), library: library, hostCalls: hosted)
+        let library = CallLibrary(store: FakeStore([old])) { assistant }
+        let model = AppModel(session: CallSession(library: library), library: library)
         await library.load()
-        model.show([HostCall(id: old.id, title: "Now", date: .now, notes: .writing)])
-        var told: [String] = [], asked: [String] = []
-        model.events.speakerRenamed = { told.append("\($1) \($2)") }
-        hosted.actions.renameSpeaker = { asked.append("\($1) \($2)") }
         let writing = Task { await library.writeNotes(for: old.id) }
         #expect(await eventually { isAsked.withLock { $0 } })
         model.reportActions(old.id).renameSpeaker?("Speaker 2", "Dana")
-        #expect(told == ["Speaker 2 Dana"] && asked.isEmpty)
         mayAnswer.withLock { $0 = true }
         await writing.value
         let new = try #require(library.call(old.id))
         #expect(new.final?.summary == "Dana starts." && new.title == "Dana starts" && new.transcript.map(\.name) == ["Dana", nil])
-        // From here on it is the host's.
-        model.reportActions(old.id).renameSpeaker?("Dana", "Dina")
-        #expect(told.count == 1 && asked == ["Dana Dina"] && library.call(old.id)?.transcript.first?.name == "Dana")
-    }
-
-    @Test func helpFromTheHostIsShownAndNeverSaid() async throws {
-        let prompts = Mutex<[String]>([])
-        let assistant = HostAssistant { request in
-            prompts.withLock { $0.append(request.prompt) }
-            return AsyncThrowingStream { $0.yield(request.jsonSchema == nil ? "Yes." : Self.summary); $0.finish() }
-        }
-        let store = FakeStore(), model = make(store, assistant: assistant), session = model.session
-        session.beginCall()
-        let id = try #require(session.callID)
-        #expect(await eventually { session.notes != nil })
-        model.showHelp("Elsewhere", call: UUID())
-        #expect(model.liveCall?.help == "")
-        model.showHelp("**Budget**", call: id)
-        model.showHelp("**Budget**: 4217 dollars a seat", call: id)
-        #expect(model.liveCall?.help == "**Budget**: 4217 dollars a seat")
-        say("So how many people were in the beta?", .them, in: session)
-        #expect(await eventually { model.liveCall?.answers.last?.state == .done })
-        await session.notes?.updateNotes()
-        // What the user put away stays away, whatever comes before or after it, also when it was half written.
-        model.showHelp("**Price**\n4217 a seat\n\n- Maya wai", call: id)
-        model.liveActions.hideHelp?()
-        #expect(model.liveCall?.help == "")
-        model.showHelp("**Owner**\nTom\n\n**Price**\n4217 a seat\n\n- Maya waits\n- 14 users", call: id)
-        #expect(model.liveCall?.help == "**Owner**\nTom\n- 14 users")
-        session.answersAutomatically = false
-        #expect(model.liveCall?.help == "")
-        model.showHelp("Too late", call: id)
-        #expect(model.liveCall?.help == "")
-        session.answersAutomatically = true
-        model.showHelp(" \n", call: id)
-        #expect(model.liveCall?.help == "")
-        model.showHelp("4217 again", call: id)
-        await model.stop()
-        #expect(prompts.withLock { $0.count >= 3 && !$0.contains { $0.contains("4217") } })
-        let saved = try #require(store.saved.withLock { $0[id] })
-        #expect(!saved.markdown.contains("4217") && !session.plainText.contains("4217"))
-        model.showHelp("Too late", call: id)
-        session.takesNotes = false
-        session.beginCall()
-        #expect(model.liveCall?.help == "")
-        model.couldNotRename(session.callID!, why: "No room.")
-        #expect(model.liveCall?.problems == [.failure(title: "The name couldn't be changed", detail: "No room.")])
-        await model.stop()
-    }
-
-    @Test func helpComesInPieces() {
-        func texts(_ help: String) -> [String] { HelpItems(help).texts }
-        #expect(texts("**A**\nb\n\nc\n* d\n  - e\n+ f") == ["**A**\nb", "c", "* d\n  - e", "+ f"])
-        #expect(texts("```\n- x\n\ny\n```\n\nz") == ["```\n- x\n\ny\n```", "z"] && texts(" \n").isEmpty)
-        #expect(texts("**Bold** words") == ["**Bold** words"])
-        let help = "a\n\nb\n- c\n- d"
-        #expect(HelpItems(help).without([], growing: nil) == help && HelpItems(help).without(["b"], growing: nil) == "a\n- c\n- d")
-    }
-
-    @Test func helpIsWantedOnlyWithTheHostsAIAndInProactiveMode() async {
-        let model = make(FakeStore(), assistant: HostAssistant { _ in AsyncThrowingStream { $0.finish() } }), session = model.session
-        let before = model.setup.provider
-        defer { model.setup.provider = before }
-        session.takesNotes = false
-        var heard: [String] = []
-        model.events.began = { _ in heard.append("began") }
-        model.events.helpWanted = { heard.append("\($0 == session.callID) \($1)") }
-        model.setup.provider = .host
-        session.beginCall()
-        #expect(model.liveCall?.usesHostAssistant == true)
-        session.answersAutomatically = false
-        session.answersAutomatically = false
-        model.setup.provider = .claude  // For the next call.
-        session.answersAutomatically = true
-        await model.stop()
-        session.answersAutomatically = false
-        #expect(heard == ["began", "true true", "true false", "true true"])
-        heard = []
-        session.answersAutomatically = true
-        session.beginCall()
-        session.answersAutomatically = false
-        await model.stop()
-        #expect(heard == ["began", "true false"])  // The user's own choice of AI: never.
     }
 }

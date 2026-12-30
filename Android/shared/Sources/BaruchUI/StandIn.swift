@@ -13,9 +13,3 @@ public enum TranscriptLine {
         ["me", "them", "someone"].contains(name.split(whereSeparator: \.isWhitespace).joined(separator: " ").lowercased())
     }
 }
-
-public struct NotesMarkdown {
-    public static func safe(_ text: some StringProtocol) -> String {
-        text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
-    }
-}

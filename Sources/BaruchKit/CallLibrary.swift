@@ -14,12 +14,6 @@ final class CallLibrary {
     /// Saving or reading went wrong. Cleared by the next save that works.
     private(set) var problem: String?
 
-    /// Called when final notes are written, right after a call or days later.
-    @ObservationIgnored var onNotes: (SavedCall) -> Void = { _ in }
-
-    /// Called when they couldn't be written.
-    @ObservationIgnored var onFailure: (SavedCall.ID, ClaudeError) -> Void = { _, _ in }
-
     /// Nil keeps calls in memory only, which is what test runs of the app do.
     @ObservationIgnored private let store: (any CallStore)?
     /// The final notes on their way, to stop them when their call is deleted.
@@ -88,6 +82,7 @@ final class CallLibrary {
     }
 
     /// Everyone shown by that name in the call, in its transcript and its notes. False when nobody is.
+    @discardableResult
     func renameSpeaker(_ id: SavedCall.ID, _ was: String, to name: String) -> Bool {
         guard var call = call(id) else { return false }
         let renamings = Renaming.inText(was, to: name, of: call.transcript.compactMap(\.name))
@@ -134,14 +129,11 @@ final class CallLibrary {
             for renaming in renamedMeanwhile[id] ?? [] { latest.apply(renaming, toTitle: isNamed) }
             save(latest)
             Usage.tell(.notesWritten, [.seconds: .number(Int((ContinuousClock.now - start).components.seconds)), .isRetry: .flag(live == nil), .provider: provider].compactMapValues { $0 })
-            onNotes(latest)
             return summary
         } catch {
             if self.call(id) != nil {
-                let failure = error as? ClaudeError ?? .failed(error.localizedDescription)
-                failures[id] = failure
+                failures[id] = error as? ClaudeError ?? .failed(error.localizedDescription)
                 Usage.problem(.notes, error, goesOn: false)
-                onFailure(id, failure)
             }
             return nil
         }

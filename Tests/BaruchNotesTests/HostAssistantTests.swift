@@ -95,20 +95,4 @@ struct HostAssistantTests {
         let small = HostAssistant(readiness: { .unavailable("Too small.") }) { _ in AsyncThrowingStream { $0.finish() } }
         await #expect(throws: ClaudeError.unavailable("Too small.")) { try await small.account() }
     }
-
-    @MainActor @Test func lateBackgroundReachesTheNextAnswer() async throws {
-        let prompts = Mutex<[String]>([])
-        let assistant = HostAssistant { request in
-            prompts.withLock { $0.append(request.prompt) }
-            return AsyncThrowingStream { $0.yield("Say this."); $0.finish() }
-        }
-        let call = CallNotes(assistant: assistant, configuration: .init(language: .english, background: "We sell boats"))
-        call.addBackground(" \n")
-        call.addBackground("Rafi leads sales")
-        #expect(call.background == "We sell boats\n\nRafi leads sales")
-        call.answerNow("Who leads sales?")
-        #expect(await eventually { call.answers.first?.state == .done })
-        #expect(prompts.withLock { $0.first?.contains("Rafi leads sales") } == true)
-        call.cancel()
-    }
 }

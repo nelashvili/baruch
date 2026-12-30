@@ -231,8 +231,6 @@ public struct CallSetup: Equatable, Sendable {
     public var language: LanguageSetting
     /// Helps tell questions for the user from questions for someone else.
     public var userName: String
-    /// As typed: names separated by commas.
-    public var participants: String
     public var background: String
     /// Whether Baruch may look things up during calls, and also on the web. Remembered; what the user changes during a call
     /// is for that call only.
@@ -247,9 +245,9 @@ public struct CallSetup: Equatable, Sendable {
     public var model: String?
 
     public init(appID: String? = nil, microphoneOnly: Bool = false, windowID: String? = nil, language: LanguageSetting = .english, userName: String = "",
-                participants: String = "", background: String = "") {
+                background: String = "") {
         (self.appID, self.microphoneOnly, self.windowID, self.language) = (appID, microphoneOnly, windowID, language)
-        (self.userName, self.participants, self.background) = (userName, participants, background)
+        (self.userName, self.background) = (userName, background)
     }
 }
 
@@ -495,8 +493,6 @@ public struct LiveCall: Equatable, Sendable {
     public var looksThingsUp = true, searchesWeb = true
     /// The AI of this call is the host's own.
     public var usesHostAssistant = false
-    /// What the host's own AI found that helps now, as Markdown. Nobody on the call said it.
-    public var help = ""
     /// What the user gave for this call. They are used also when lookups are off.
     public var files: [AttachedFile] = []
     public var translation = LiveTranslation()
@@ -552,37 +548,9 @@ public struct ActionItem: Identifiable, Equatable, Sendable {
     }
 }
 
-/// A question the user asked about a finished call, where the host answers them.
-public struct CallQuestion: Identifiable, Equatable, Sendable {
-    public enum State: Equatable, Sendable { case writing, done, failed(String) }
-    public var id: Int
-    public var question: String
-    /// Markdown, and while it is written, the words so far.
-    public var answer: String
-    public var state: State
-
-    public init(id: Int, question: String, answer: String = "", state: State = .writing) {
-        (self.id, self.question, self.answer, self.state) = (id, question, answer, state)
-    }
-}
-
 public struct CallReport: Identifiable, Equatable, Sendable {
-    /// The notes in another language, where the host translates them. While `isShown`, the report has the translated ones.
-    public struct Translation: Equatable, Sendable {
-        /// Such as "en".
-        public var languageCode: String
-        public var isShown, isWriting: Bool
-        public var failure: String?
-
-        public init(languageCode: String, isShown: Bool = false, isWriting: Bool = false, failure: String? = nil) {
-            (self.languageCode, self.isShown, self.isWriting, self.failure) = (languageCode, isShown, isWriting, failure)
-        }
-    }
-
     public enum State: Equatable, Sendable {
         case writing, ready, failed(Problem)
-        /// Known from the list only; the rest is on its way.
-        case loading
         /// The call ended without final notes, for example because the app quit.
         case notWritten
     }
@@ -591,8 +559,7 @@ public struct CallReport: Identifiable, Equatable, Sendable {
     public var title: String
     public var appName: String
     public var date: Date
-    /// Nil when it isn't known, as `appName` can be empty.
-    public var duration: TimeInterval?
+    public var duration: TimeInterval
     public var state: State
     /// What went wrong while recording, such as the meeting app quitting.
     public var problem: Problem?
@@ -601,12 +568,6 @@ public struct CallReport: Identifiable, Equatable, Sendable {
     public var decisions: [String]
     public var actionItems: [ActionItem]
     public var transcript: [TranscriptLine]
-    /// Notes that a host keeps as Markdown, shown in place of `summary`, `decisions` and `actionItems`.
-    public var markdown: String?
-    /// How far the writing is, in place of the usual words.
-    public var progress: String?
-    public var translation: Translation?
-    public var questions: [CallQuestion] = []
     /// What was found during the call.
     public var lookups: [LookedUp] = []
     /// The names of the files the user gave.
@@ -614,7 +575,7 @@ public struct CallReport: Identifiable, Equatable, Sendable {
 
     var hasTranslation: Bool { transcript.contains { $0.translation != nil && TranscriptLine.isSurelyAnotherLanguage($0.text) } }
 
-    public init(id: UUID = UUID(), title: String, appName: String, date: Date, duration: TimeInterval?,
+    public init(id: UUID = UUID(), title: String, appName: String, date: Date, duration: TimeInterval,
                 state: State = .ready, problem: Problem? = nil, summary: String = "", decisions: [String] = [], actionItems: [ActionItem] = [], transcript: [TranscriptLine] = []) {
         self.id = id
         self.title = title
@@ -637,13 +598,13 @@ public struct PastCall: Identifiable, Equatable, Sendable {
     public var title: String
     public var appName: String
     public var date: Date
-    public var duration: TimeInterval?
+    public var duration: TimeInterval
     /// Where the search text was found, if it wasn't the title.
     public var snippet: String?
     /// What the list says about its notes, if they aren't finished.
     public var status: String?
 
-    public init(id: UUID = UUID(), title: String, appName: String, date: Date, duration: TimeInterval?, snippet: String? = nil, status: String? = nil) {
+    public init(id: UUID = UUID(), title: String, appName: String, date: Date, duration: TimeInterval, snippet: String? = nil, status: String? = nil) {
         (self.id, self.title, self.appName, self.date, self.duration) = (id, title, appName, date, duration)
         (self.snippet, self.status) = (snippet, status)
     }

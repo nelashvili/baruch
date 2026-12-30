@@ -72,7 +72,7 @@ struct FileShelfTests {
         #expect(model.preCall.files.map(\.name) == ["a.txt"] && model.preCall.typedFiles == [TypedFile(name: "a.txt")])
         model.typeBackground("Look at \(a) and \"\(b)\"")
         #expect(await eventually { model.session.files.map(\.name) == ["a.txt", "b b.txt"] })
-        model.addFiles([URL(filePath: a)])  // There already.
+        model.shelf.add([URL(filePath: a)])  // There already.
         #expect(model.preCall.files.count == 2)
     }
 
@@ -102,15 +102,15 @@ struct FileShelfTests {
         #expect(await eventually { model.session.files.count == 1 })
     }
 
-    @Test func textFromTheHostOpensNothing() async {
+    @Test func textThatNobodyTypedOpensNothing() async {
         let model = make()
-        model.suggest(participants: [], background: "Agenda: \(a)")
+        model.setup.background = "Agenda: \(a)"
         model.shelf.check(model.setup.background)
         await settle()
         #expect(model.preCall.files.isEmpty)
         model.typeBackground("Agenda: \(a)\nand \(b)")  // The user adds to it.
         #expect(await eventually { model.session.files.map(\.name) == ["b b.txt"] })
-        model.suggest(moreBackground: "Also \(folder.path)/gone.txt")
+        model.setup.background += "\nAlso \(folder.path)/gone.txt"
         model.shelf.check(model.setup.background)
         await settle()
         #expect(model.session.files.map(\.name) == ["b b.txt"] && model.preCall.typedFiles.map(\.name) == ["b b.txt"])
@@ -141,7 +141,7 @@ struct FileShelfTests {
             try "words".write(to: url, atomically: true, encoding: .utf8)
             return url
         }
-        model.addFiles(urls)
+        model.shelf.add(urls)
         #expect(await eventually { model.session.files.count == CallFile.maximumCount })
         guard case .failed = model.preCall.files.last?.state else { Issue.record("The last one should say why."); return }
     }
@@ -155,17 +155,17 @@ struct FileShelfTests {
                 : request.jsonSchema == nil ? "Let me see." : #"{"title":"T","summary":"S","decisions":[],"followUps":[],"actionItems":[],"corrections":[]}"#
             return AsyncThrowingStream { $0.yield(text); $0.finish() }
         }), session = model.session
-        model.addFiles([URL(filePath: a)])
+        model.shelf.add([URL(filePath: a)])
         #expect(await eventually { session.files.count == 1 })
+        session.background = b
         session.beginCall()
         let id = try #require(session.callID)
         #expect(await eventually { session.notes != nil })
-        // Words with a path, from the call or the host, open nothing.
-        session.addBackground(b)
+        // Words with a path, said on the call or in what was kept from the form, open nothing.
         session.apply(.init(text: "What does \(b) say about the notice period?", isFinal: true, began: Date(), language: .english), from: .them)
         #expect(await eventually { model.liveCall?.lookups.last?.state == .found })
         #expect(model.liveCall?.lookups.last?.place == .files && model.liveCall?.lookups.last?.facts.first?.source == "a.txt")
-        model.addFiles([URL(filePath: b)])  // During the call.
+        model.shelf.add([URL(filePath: b)])  // During the call.
         #expect(await eventually { session.notes?.files.count == 2 })
         #expect(model.liveCall?.files.map(\.name) == ["a.txt", "b b.txt"])
         await model.stop()

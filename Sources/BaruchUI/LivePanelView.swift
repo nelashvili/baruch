@@ -18,8 +18,6 @@ public struct LiveCallActions {
     public var setLooksThingsUp, setSearchesWeb: (@MainActor (Bool) -> Void)?
     /// Gives a speaker another name, for the rest of the call too.
     public var renameSpeaker: RenameSpeaker?
-    /// The user put the host's help away. What is in it now shouldn't come back.
-    public var hideHelp: (@MainActor () -> Void)?
     /// Translates this call to another language, or stops with nil.
     public var translate: (@MainActor (LanguageSetting?) -> Void)?
     /// The languages that `LiveTranslation.State.needsDownload` asked for are there now.
@@ -114,11 +112,7 @@ public struct LivePanelView: View {
                             }
                         }
                         if showsLookup, let lookup = call.lookups.last {
-                            LookupCard(lookup: lookup, maxHeight: height * (showsHelp ? 0.16 : 0.3)) { hiddenLookup = lookup.id }
-                                .padding(.horizontal, 12).padding(.bottom, 12)
-                        }
-                        if showsHelp {
-                            HelpCard(text: call.help, maxHeight: height * (showsLookup ? 0.16 : 0.3), hide: actions.hideHelp)
+                            LookupCard(lookup: lookup, maxHeight: height * 0.3) { hiddenLookup = lookup.id }
                                 .padding(.horizontal, 12).padding(.bottom, 12)
                         }
                         if !call.notes.followUps.isEmpty { FollowUps(items: Array(call.notes.followUps.prefix(2)), translations: call.translation.questions) }
@@ -147,7 +141,6 @@ public struct LivePanelView: View {
             .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: answerIndex)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: foldedAnswer)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: call.lookups.last?.id)
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: showsHelp)
             footer
         }
         .frame(minWidth: 320, idealWidth: 360, minHeight: 340, idealHeight: 740)
@@ -171,7 +164,6 @@ public struct LivePanelView: View {
     private var currentIndex: Int? { call.answers.firstIndex { $0.id == call.currentAnswerID } ?? call.answers.indices.last }
     private var answerIndex: Int? { call.answers.firstIndex { $0.id == heldAnswer } ?? currentIndex }
     private var showsLookup: Bool { call.lookups.last.map { $0.id != hiddenLookup } ?? false }
-    private var showsHelp: Bool { !call.help.isEmpty }
     private var canAsk: Bool { call.status == .listening && call.hasClaude }
     /// Not once the call is over: the files go with it.
     private var takesFiles: Bool { ![.preparing, .finishing].contains(call.status) }
@@ -593,29 +585,6 @@ private struct LookupCard: View {
             Text(reason).font(.system(size: 13)).foregroundStyle(Theme.redText).fixedSize(horizontal: false, vertical: true)
         case .found: LookedUpFacts(facts: lookup.facts)
         }
-    }
-}
-
-/// What the host's own AI found. It looks like what Baruch looked up, under that AI's name.
-private struct HelpCard: View {
-    let text: String
-    let maxHeight: CGFloat
-    let hide: (@MainActor () -> Void)?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                SectionLabel(verbatim: Brand.current.assistantName ?? Brand.current.name).lineLimit(1)
-                Spacer(minLength: 0)
-                if let hide { Button("Hide", systemImage: "xmark", action: hide).buttonStyle(IconButtonStyle()).help("Hide this") }
-            }
-            .frame(minHeight: 28)
-            FadingScroll(maxHeight: maxHeight) { NotesMarkdownView(text) }
-        }
-        .padding(.leading, 14).padding(.trailing, 8).padding(.top, 4).padding(.bottom, 12)
-        .card()
-        .accessibilityElement(children: .contain)
-        .transition(.opacity)
     }
 }
 
