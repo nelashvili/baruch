@@ -178,10 +178,10 @@ public struct MatterDecision: Decodable, Equatable {
 }
 
 /// Decides from the words alone whether a line may call for a lookup: a question, or someone who will check or find
-/// something. It costs nothing. Like `QuestionDetector` it leans towards yes, because a model decides next.
+/// something. It costs nothing. Like `QuestionFinder` it leans towards yes, because a model decides next.
 public enum LookupCue {
-    public static func isIn(_ text: String, language: NotesLanguage, userName: String = "") -> Bool {
-        if QuestionDetector.mightBeQuestion(text, language: language, userName: userName) || text.contains(ticket) { return true }
+    public static func isIn(_ text: String, language: NotesLanguage, userName: String = "", questions: QuestionFinder) -> Bool {
+        if questions.mightBeQuestion(text, language: language, userName: userName) || text.contains(ticket) { return true }
         let text = text.lowercased().replacingOccurrences(of: "’", with: "'")
         return text.contains(english) || language == .hebrew && text.contains(hebrew)
     }

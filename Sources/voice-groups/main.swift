@@ -9,7 +9,7 @@ import Foundation
 //       [{"line": 3, "seconds": 2.7, "embedding": [...]}, ...], for each span, from that part of AUDIO, made even in
 //       loudness as the app does.
 //   voice-groups group [--join 0.5] [--join-long 0.65] [--merge 0.8] [--shortest 1.0] [--starts 4.0] EMBEDDINGS
-//       Prints JSON {"3": 1, "4": null, ...}: the voice VoiceGroups gives each line, in order, as the app would live.
+//       Prints JSON {"3": 1, "4": null, ...}: the voice CallVoices gives each line, in order, as the app would live.
 
 struct Span: Decodable { var line: Int; var start: Double; var end: Double }
 struct Embedded: Codable { var line: Int; var seconds: Double; var embedding: [Float] }
@@ -87,7 +87,7 @@ case "group":
     if let v = option("--starts", in: &args).flatMap(Double.init) { settings.starts = v }
     guard args.count == 1 else { fail("usage: voice-groups group [--join X] [--merge X] [--shortest S] EMBEDDINGS") }
     let clips = try JSONDecoder().decode([Embedded].self, from: Data(contentsOf: URL(fileURLWithPath: args[0])))
-    var groups = VoiceGroups(settings: settings)
+    let groups = CallVoices(settings: settings)
     var given: [(Int, Int?)] = []
     for clip in clips { given.append((clip.line, groups.add(clip.embedding, seconds: clip.seconds))) }
     // Labels as they stand at the end of the call, after merges.

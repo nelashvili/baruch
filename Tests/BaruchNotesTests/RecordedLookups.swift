@@ -54,7 +54,8 @@ struct RecordedLookups {
         recorded.on("unseen", seen) { given in given.topic.real.unseen(after: given.earlier.map(\.real)).map(Topic.init) }
         recorded.on("remembered", [Topic(query: "Fernway renewal"), Topic(query: "Fernway renewal", web: "Fernway delivery"), Topic(web: "Fernway")]) { $0.real.remembered }
         recorded.on("isRightForWeb", ["WEB: yes", "web: YES\n- A [Gmail: B]", "- A [B]\n  WEB: yes \t", "WEB: yes.", "WEB:yes", "WEB: no", "[nothing]", "", "The line WEB: yes", "WEB: yes\r\n[nothing]", "**WEB: yes**"]) { MatterDecision.isRightForWeb($0) }
-        recorded.on("lookupCue", said()) { LookupCue.isIn($0.text, language: $0.language, userName: $0.userName) }
+        let questions = QuestionFinder()
+        recorded.on("lookupCue", said()) { LookupCue.isIn($0.text, language: $0.language, userName: $0.userName, questions: questions) }
 
         recorded.on("translation", translations.map { Translation(reply: $0.0, original: $0.1) }) { given in
             let assistant = RecordedAssistant { _ in AssistantReply(text: given.reply, usage: .init()) }

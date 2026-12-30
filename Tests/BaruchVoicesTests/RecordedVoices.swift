@@ -1,3 +1,5 @@
+import BaruchBlood
+import CBaruchCore
 import Foundation
 import Testing
 @testable import BaruchVoices
@@ -41,6 +43,12 @@ struct RecordedVoices {
             play()
         }
 
+        func expectSame(from voices: CallVoices, _ what: Comment) {
+            #expect(clips.map { voices.add($0.embedding, seconds: $0.seconds) } == clips.map(\.voice), what)
+            #expect(voices.voices.map { Voice(id: $0.id, seconds: $0.seconds, direction: $0.direction) } == self.voices, what)
+            #expect(current.allSatisfy { voices.current(Int($0)!) == $1 }, what)
+        }
+
         /// Fills in what `VoiceGroups` makes of the clips.
         mutating func play() {
             var groups = VoiceGroups(settings: settings.real)
@@ -53,12 +61,15 @@ struct RecordedVoices {
     private static let file = URL(filePath: #filePath).deletingLastPathComponent()
         .appending(path: "../../core/fixtures/voice-groups.jsonl").standardized
 
-    @Test func recordedScenariosStillHold() throws {
-        if ProcessInfo.processInfo.environment["RECORD_FIXTURES"] != nil { try record() }
+    private static func recorded() throws -> [Scenario] {
         let decoder = JSONDecoder()
         decoder.nonConformingFloatDecodingStrategy = .convertFromString(positiveInfinity: "inf", negativeInfinity: "-inf", nan: "nan")
-        let recorded = try String(contentsOf: Self.file, encoding: .utf8).split(separator: "\n")
-            .map { try decoder.decode(Scenario.self, from: Data($0.utf8)) }
+        return try String(contentsOf: file, encoding: .utf8).split(separator: "\n").map { try decoder.decode(Scenario.self, from: Data($0.utf8)) }
+    }
+
+    @Test func recordedScenariosStillHold() throws {
+        if ProcessInfo.processInfo.environment["RECORD_FIXTURES"] != nil { try record() }
+        let recorded = try Self.recorded()
         #expect(recorded.count > 50)
         for (number, scenario) in recorded.enumerated() {
             var now = scenario
@@ -66,7 +77,56 @@ struct RecordedVoices {
             #expect(now.clips.map(\.voice) == scenario.clips.map(\.voice), "scenario \(number + 1)")
             #expect(now.voices == scenario.voices, "scenario \(number + 1)")
             #expect(now.current == scenario.current, "scenario \(number + 1)")
+            let inApp = CallVoices(settings: scenario.settings.real)
+            scenario.expectSame(from: inApp, "in the app, scenario \(number + 1)")
+            #expect(inApp.isOnBlood == usesBlood)
         }
+    }
+
+    /// Lines already have their voice then, and their names go by it.
+    @Test func voicesKeepTheirIDsWhenTheCoreFails() throws {
+        // Not the two longest, which take seconds.
+        for (number, scenario) in try Self.recorded().enumerated().dropFirst(2) {
+            for left in Set([0, scenario.clips.count / 2]) {
+                let failing = CallVoices(settings: scenario.settings.real, blood: try FailingVoices(scenario.settings, after: left))
+                scenario.expectSame(from: failing, "scenario \(number + 1), after \(left) clips")
+                #expect(!failing.isOnBlood)
+            }
+        }
+    }
+
+    /// The core fails while it is asked about voices, not only on a new clip.
+    @Test func aFailureBetweenClipsLosesNothing() throws {
+        for scenario in try Self.recorded()[2..<20] {
+            for asksForAll in [true, false] {
+                let blood = try FailingVoices(scenario.settings, after: .max)
+                let voices = CallVoices(settings: scenario.settings.real, blood: blood)
+                #expect(scenario.clips.map { voices.add($0.embedding, seconds: $0.seconds) } == scenario.clips.map(\.voice))
+                blood.left = 0
+                if asksForAll { #expect(voices.voices.map(\.id) == scenario.voices.map(\.id)) }
+                #expect(scenario.current.allSatisfy { voices.current(Int($0)!) == $1 })
+                #expect(voices.voices.map(\.direction) == scenario.voices.map(\.direction))
+                #expect(!voices.isOnBlood)
+            }
+        }
+    }
+
+    /// After so many clips every call traps, really: the core refuses a list that is nowhere but isn't empty.
+    private final class FailingVoices: BloodVoices {
+        var left: Int
+        init(_ settings: Settings, after left: Int) throws {
+            self.left = left
+            let real = settings.real
+            try super.init(joinAt: real.joinAt, joinLongAt: real.joinLongAt, shortest: real.shortest, starts: real.starts, mergeAt: real.mergeAt, most: real.most)
+        }
+        private func trap() throws { if left <= 0 { _ = try checked { baruch_voices_add(handle, nil, 5, 5) } } }
+        override func add(_ embedding: [Float], seconds: Double) throws -> Int? {
+            try trap()
+            left -= 1
+            return try super.add(embedding, seconds: seconds)
+        }
+        override func current(_ id: Int) throws -> Int { try trap(); return try super.current(id) }
+        override func voices() throws -> [Voice] { try trap(); return try super.voices() }
     }
 
     private func record() throws {

@@ -41,7 +41,7 @@ struct SpeakerLabels {
             self.seconds = seconds
         }
 
-        init(_ voice: VoiceGroups.Voice) { self.init(id: voice.id, direction: voice.direction, seconds: voice.seconds) }
+        init(_ voice: CallVoices.Voice) { self.init(id: voice.id, direction: voice.direction, seconds: voice.seconds) }
     }
 
     var lines: [LineFacts]

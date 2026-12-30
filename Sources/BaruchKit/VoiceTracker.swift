@@ -8,7 +8,7 @@ import os
 /// microphone, which can hear people in the room with the user.
 ///
 /// It gets one side's audio beside the transcriber, cuts it into clips at pauses, describes each clip's voice
-/// with a small model and sorts the clips into voices (`VoiceGroups`). Lines then ask which voice spoke during their
+/// with a small model and sorts the clips into voices (`CallVoices`). Lines then ask which voice spoke during their
 /// time. Audio stays in memory only. Without the model (not downloaded yet, no network) lines just have no voice.
 final class VoiceTracker: @unchecked Sendable {
     struct Span { let began: Date; let ended: Date; let voice: Int }
@@ -16,7 +16,7 @@ final class VoiceTracker: @unchecked Sendable {
     private let feed = ClipFeed()
     private let lock = NSLock()
     private var spans: [Span] = []
-    private var groups = VoiceGroups()
+    private let groups = CallVoices()
     private var work: Task<Void, Never>?
 
     /// Set from the loading task; read under `lock`.
@@ -98,7 +98,7 @@ final class VoiceTracker: @unchecked Sendable {
     func current(_ voice: Int) -> Int { lock.withLock { groups.current(voice) } }
 
     /// The voices heard so far, after merges.
-    var heard: [VoiceGroups.Voice] { lock.withLock { groups.voices } }
+    var heard: [CallVoices.Voice] { lock.withLock { groups.voices } }
 }
 
 /// When one side was making sound, in tenths of a second, for the last few minutes.

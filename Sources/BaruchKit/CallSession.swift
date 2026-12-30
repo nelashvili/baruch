@@ -180,6 +180,7 @@ public final class CallSession {
     private var sharedNames: [Line.ID: String] = [:]
     /// Tells people in the room with the user from the user, on the microphone.
     private var myVoices: VoiceTracker?
+    private var questions: QuestionFinder?
     /// The voices of both sides as last looked at. They outlive the trackers, for the names in the finished call.
     private var heardVoices: [SpeakerLabels.Side: [SpeakerLabels.VoiceFacts]] = [:]
     /// The number each voice is shown with. They never change during a call: notes already say "Speaker 3 will…".
@@ -316,6 +317,7 @@ public final class CallSession {
             try await startEngine(for: languageChoice)
         }
         try Task.checkCancellation()
+        questions = QuestionFinder()
         let sinks = transcribers
         let voices = tellsVoicesApart && microphoneOnly == nil ? VoiceTracker() : nil
         self.voices = voices
@@ -590,6 +592,7 @@ public final class CallSession {
                 configuration.spokenLanguage = spokenLanguage
                 configuration.lookups = lookupKinds
                 configuration.files = files
+                configuration.questions = questions
                 configuration.earlierCalls = { [library, callID] in
                     Array(library.calls.lazy.filter { $0.id != callID }.compactMap(EarlierCall.init).prefix(EarlierCall.most))
                 }

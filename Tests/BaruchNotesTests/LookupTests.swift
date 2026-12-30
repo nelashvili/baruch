@@ -119,11 +119,11 @@ struct LookupTests {
         ("I don’t remember when that was.", true), ("We should look that up.", true),
         ("Thanks, that works for me.", false), ("We moved the standup to nine thirty.", false), ("I think the new layout is cleaner.", false),
     ]) func noticesWhatMayNeedALookup(text: String, expected: Bool) {
-        #expect(LookupCue.isIn(text, language: .english) == expected)
+        #expect(LookupCue.isIn(text, language: .english, questions: QuestionFinder()) == expected)
     }
 
     @Test(arguments: [("רגע, אני אבדוק את זה", true), ("אני לא זוכרת מתי זה היה", true), ("איפה החוזה", true), ("קבענו להיפגש ביום שלישי", false)])
-    func noticesInHebrew(text: String, expected: Bool) { #expect(LookupCue.isIn(text, language: .hebrew) == expected) }
+    func noticesInHebrew(text: String, expected: Bool) { #expect(LookupCue.isIn(text, language: .hebrew, questions: QuestionFinder()) == expected) }
 
     // MARK: Finding
 

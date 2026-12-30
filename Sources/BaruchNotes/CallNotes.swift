@@ -33,6 +33,8 @@ public final class CallNotes {
         /// Earlier calls, newest first, for a call that continues one. The first `EarlierCall.most` are used, and only with `.accounts`.
         /// Asked for each time, so one that is deleted during the call is gone.
         public var earlierCalls: @MainActor @Sendable () -> [EarlierCall] = { [] }
+        /// Made before the call, so that nothing waits for it. Without one the call makes its own.
+        public var questions: QuestionFinder?
 
         public init(language: NotesLanguage, background: String = "", userName: String = "",
                     participants: [String] = [], interval: Duration = .seconds(120), answersAutomatically: Bool = true, keepsClaudeReady: Bool = false,
@@ -95,6 +97,7 @@ public final class CallNotes {
     /// The AI is left alone for now, except for what the user asks for. The lines wait, and the notes catch up.
     public private(set) var pause: AssistantPause?
     private var configuration: Configuration
+    private let questions: QuestionFinder
     /// Kept separate from `configuration.background` so private pre-call briefing facts never enter web-search query builders.
     private var briefing = ""
     /// What the notes are written in. It may differ from what is spoken, and can change during the call.
@@ -161,9 +164,10 @@ public final class CallNotes {
         let assistant = PausingAssistant(assistant) { Task { @MainActor in changed.tell() } }
         self.assistant = assistant
         self.configuration = configuration
+        questions = configuration.questions ?? QuestionFinder()
         interval = configuration.interval
         answersAutomatically = configuration.answersAutomatically
-        lookups = CallLookups(assistant: assistant, allowed: configuration.lookups)
+        lookups = CallLookups(assistant: assistant, allowed: configuration.lookups, questions: questions)
         lookups.files = CallFiles(files: configuration.files)
         lookups.earlierCalls = configuration.earlierCalls
         lookups.conversation = { [weak self] in
@@ -442,14 +446,14 @@ public final class CallNotes {
 
     private func heardThem(_ line: TranscriptLine) {
         if isLate(line) || assistant.isPaused(.answer) { return }
-        let question = QuestionDetector.question(in: line.text, language: spoken(in: line.text), userName: configuration.userName)
+        let question = questions.question(in: line.text, language: spoken(in: line.text), userName: configuration.userName)
         if var latest, !latest.meSpoke, latest.runsInto(line), ContinuousClock.now - latest.began < .seconds(15),
            latest.wasSkipped ? question == nil && latest.isMidSentence : question != nil || latest.isMidSentence {
             // The question goes on, so answer all of it. An answer already on screen stays until the new one is whole.
             latest.heard += " " + line.text
             latest.lastLine = line
-            latest.answer.question = QuestionDetector.question(in: latest.heard, language: spoken(in: latest.heard),
-                                                               userName: configuration.userName) ?? latest.heard
+            latest.answer.question = questions.question(in: latest.heard, language: spoken(in: latest.heard),
+                                                       userName: configuration.userName) ?? latest.heard
             latest.answer.askedAt = Date()
             run(latest)
         } else if let question {

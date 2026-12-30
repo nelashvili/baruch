@@ -100,7 +100,8 @@ final class PhoneCall {
     @ObservationIgnored private var pickedLanguage: NotesLanguage?
     @ObservationIgnored private var participants: [String] = []
     @ObservationIgnored private var background = ""
-    @ObservationIgnored private var groups: [SpeakerLabels.Side: VoiceGroups] = [:]
+    @ObservationIgnored private var groups: [SpeakerLabels.Side: CallVoices] = [:]
+    @ObservationIgnored private var questions: QuestionFinder?
     @ObservationIgnored private var voiceNumbers: [SpeakerLabels.Key: Int] = [:]
     @ObservationIgnored private var myVoice: MyVoice?
     @ObservationIgnored private var spoken = SpokenNames()
@@ -128,7 +129,8 @@ final class PhoneCall {
         guard state == .idle else { return }
         tally = CallTally()
         Usage.forgetProblems()
-        (lines, speakerNames, foundNames, sharedNames, spokenNames, voiceNumbers, groups) = ([], [:], [:], [:], [:], [:], [:])
+        (lines, speakerNames, foundNames, sharedNames, spokenNames, voiceNumbers) = ([], [:], [:], [:], [:], [:])
+        (groups, questions) = ([.me: CallVoices(), .them: CallVoices()], QuestionFinder())
         spoken.cancel()
         (spoken, given, heldBack, setupError, briefing) = (SpokenNames(), GivenNames(), [], nil, nil)
         (appName, participants, background, microphoneOnly) = (start.appName, start.participants, start.background, start.microphoneOnly)
@@ -156,6 +158,7 @@ final class PhoneCall {
         configuration.spokenLanguage = language
         configuration.lookups = lookupKinds
         configuration.files = files
+        configuration.questions = questions
         configuration.earlierCalls = { [library, callID] in
             Array(library.calls.lazy.filter { $0.id != callID }.compactMap(EarlierCall.init).prefix(EarlierCall.most))
         }
@@ -300,7 +303,7 @@ final class PhoneCall {
         guard text.contains(where: { $0.isLetter || $0.isNumber }) else { return }
         var line = Line(side: side, time: Date(timeIntervalSince1970: heard.began), text: text, language: heard.language)
         if settings.tellsVoicesApart, let voice = heard.voice {
-            line.voice = groups[side, default: VoiceGroups()].add(voice, seconds: heard.ended - heard.began)
+            line.voice = groups[side]?.add(voice, seconds: heard.ended - heard.began)
         }
         if heard.language != language { language = heard.language }
         // The microphone can hear the other side from the speaker, a moment before or after their own line comes, so the

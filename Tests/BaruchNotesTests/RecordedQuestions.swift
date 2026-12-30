@@ -1,3 +1,4 @@
+import BaruchBlood
 import Foundation
 import Testing
 @testable import BaruchNotes
@@ -33,11 +34,15 @@ struct RecordedQuestions {
         let recorded = try String(contentsOf: Self.file, encoding: .utf8).split(separator: "\n")
             .map { try JSONDecoder().decode(Case.self, from: Data($0.utf8)) }
         #expect(recorded.count > 1_000)
+        let finder = QuestionFinder()  // What the apps use.
         for item in recorded {
             let now = Case(item.text, item.language, item.userName).question
             // By scalars, because == takes é and e + ◌́ as the same.
             #expect(now.map { Array($0.unicodeScalars) } == item.question.map { Array($0.unicodeScalars) }, "\(item.text)")
+            let found = finder.question(in: item.text, language: item.language, userName: item.userName)
+            #expect(found.map { Array($0.unicodeScalars) } == item.question.map { Array($0.unicodeScalars) }, "in the app: \(item.text)")
         }
+        #expect(finder.isOnBlood == usesBlood)
     }
 
     private func record() throws {

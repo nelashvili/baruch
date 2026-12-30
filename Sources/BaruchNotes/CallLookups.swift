@@ -138,6 +138,7 @@ public final class CallLookups {
     @ObservationIgnored var onUsage: (ClaudeUsage) -> Void = { _ in }
 
     @ObservationIgnored private let assistant: PausingAssistant
+    @ObservationIgnored private let questions: QuestionFinder
     @ObservationIgnored private var run: (id: UUID, task: Task<Void, Never>, kind: LookupKind?)?
     /// Talk about a file isn't always a question, so it counts as a reason to look, but not on every line.
     @ObservationIgnored private var lastTouch: Date?
@@ -173,8 +174,9 @@ public final class CallLookups {
     /// The one being looked into.
     @ObservationIgnored private var currentMatter: MatterDecision.Topic?
 
-    init(assistant: PausingAssistant, allowed: Set<LookupKind>) {
+    init(assistant: PausingAssistant, allowed: Set<LookupKind>, questions: QuestionFinder) {
         self.assistant = assistant
+        self.questions = questions
         choice = allowed.intersection(assistant.lookups)
     }
 
@@ -183,7 +185,7 @@ public final class CallLookups {
         guard !isQuiet else { return }
         followMatter(after: line)
         guard !isLate, !isOver, !kinds.isEmpty, automaticCount < Self.maximum, !isPaused() else { return }
-        if !LookupCue.isIn(line.text, language: language, userName: userName) {
+        if !LookupCue.isIn(line.text, language: language, userName: userName, questions: questions) {
             guard lastTouch.map({ Date().timeIntervalSince($0) >= touchInterval }) ?? true, files.isTouched(by: line.text) else { return }
             lastTouch = Date()
         }
