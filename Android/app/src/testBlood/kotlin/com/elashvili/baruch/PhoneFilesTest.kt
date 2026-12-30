@@ -100,6 +100,20 @@ class PhoneFilesTest {
         }
     }
 
+    @Test fun aCallThatStaysUnsavedIsToldOnce() {
+        TestPhone().use { phone ->
+            fun times() = phone.told.count { it.kind == "usage" && it.json.getJSONObject("values").optString("code") == "call_not_saved" }
+            phone.load(); phone.calls.mkdirs(); phone.mayWrite(false)
+            phone.start(); phone.say("One."); phone.perform("stop", "text" to "user"); phone.rest(100_000)
+            assertEquals(1, times())
+            // What failed counts again from here, but this is still the same failure.
+            phone.start("AAAAAAAA-0000-4000-8000-000000000002"); phone.rest(100_000)
+            assertEquals(1, times())
+            phone.say("Two."); phone.rest(100_000)
+            assertEquals(2, times())
+        }
+    }
+
     @Test fun openingItTriesAtOnceAndOtherCallsDoNotHideTheProblem() {
         val good = examples.last { it.reads }
         TestPhone(mapOf(name(good.id) to good.written, "calls/broken.json" to "{ no call")).use { phone ->

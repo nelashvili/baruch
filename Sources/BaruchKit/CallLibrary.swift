@@ -70,9 +70,9 @@ final class CallLibrary {
             isSettled(call.id)
             if unsaved.isEmpty { problem = nil }
         } catch {
-            Usage.problem(.saving, .callNotSaved)
+            // Told once until it is saved, not at every try.
+            if unsaved.insert(call.id).inserted { Usage.problem(.saving, .callNotSaved) }
             problem = String(localized: "This call couldn't be saved: \(error.localizedDescription)")
-            unsaved.insert(call.id)
             saveAgainLater()
         }
     }

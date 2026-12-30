@@ -19,6 +19,29 @@ struct UsageTests {
         return all
     }
 
+    /// Every write fails.
+    private struct FullStore: CallStore {
+        struct Full: Error {}
+        func load() async -> (calls: [SavedCall], problem: String?) { ([], nil) }
+        func save(_ call: SavedCall) throws { throw Full() }
+        func delete(_ id: UUID) throws {}
+    }
+
+    @Test func aCallThatStaysUnsavedIsToldOnce() {
+        let library = CallLibrary(store: FullStore()) { throw ClaudeError.notInstalled }
+        func save(at seconds: Double) { library.save(SavedCall(id: UUID(), title: "A", appName: "Zoom", began: Date(timeIntervalSince1970: seconds), duration: 60, isHebrew: false)) }
+        let events = told {
+            save(at: 1)
+            library.saveAgain()
+            Usage.forgetProblems()  // As the next call begins.
+            library.saveAgain()
+            #expect(Usage.problemCount == 0)
+            save(at: 2)
+            library.saveAgain()
+        }
+        #expect(events.map { $0.values[.code] } == [.name(UsageCode.callNotSaved), .name(UsageCode.callNotSaved)])
+    }
+
     @Test func anErrorIsItsCodeAndNotItsWords() {
         let secret = "/Users/dana/Plan for Maya.docx"
         let errors: [any Error] = [

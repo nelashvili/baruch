@@ -87,9 +87,11 @@ pub fn World.loaded(mut w: World) {
 pub fn World.wrote(mut w: World, place: str, why_not: Option<str>) {
     let id = call_in(place)
     if id.len() == 0 { return }
+    let was_unsaved = w.is_unsaved(id)
     w.unsaved.retain { u => u != id }
     if why_not is .Some(why) {
-        w.trouble(.Saving, .CallNotSaved, true)
+        // Told once until it is saved, not at every try.
+        if !was_unsaved { w.trouble(.Saving, .CallNotSaved, true) }
         w.problem = .Some("This call couldn't be saved: $why")
         if w.has_call(id) { w.unsaved.push(id) }
     } else if w.unsaved.is_empty() { w.problem = .None }
