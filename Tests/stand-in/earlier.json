@@ -1,0 +1,4 @@
+{"id": "A0A0A0A0-0000-4000-8000-000000000001", "isHebrew": false, "language": "english", "title": "Norwind sync", "appName": "Zoom", "userName": "Sam", "participants": ["Dana"], "background": "",
+ "began": 819000000, "duration": 600, "notes": {"summary": "", "decisions": [], "followUps": []},
+ "final": {"summary": "Dana and Sam went over the PASTLYNX offer.", "decisions": ["The PASTLYNX offer stays open until March."], "actionItems": [{"task": "Send the PASTLYNX offer", "owner": "Sam", "due": null}]},
+ "transcript": [{"id": "A0A0A0A0-0000-4000-8000-000000000002", "isMe": false, "name": "Dana", "time": 819000005, "text": "The word I will only say here is PASTGECKO, for the Norwind discount."}]}

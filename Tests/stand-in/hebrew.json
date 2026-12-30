@@ -1,0 +1,41 @@
+{
+  "about": "A call in Hebrew, read in English: answers, notes that come in the wrong format once, and final notes that fail once because the connection is gone.",
+  "userName": "Noa", "start": {"participants": "דנה", "background": ""},
+  "language": "automatic", "shows": true, "delete": false, "end": 88,
+  "translate": {"after": 6, "to": "english"},
+  "lines": [
+    {"after": 3, "me": false, "text": "שלום נועה, כאן דנה. אני רוצה לדבר היום על התקציב של הפרויקט.", "seconds": 5, "voice": 1, "language": "HEBREW"},
+    {"after": 10, "me": true, "text": "שלום דנה, בשמחה, אפשר להתחיל.", "seconds": 3, "language": "HEBREW"},
+    {"after": 18, "me": false, "text": "מתי אתם יכולים לשלוח לנו את המסמך?", "seconds": 4, "voice": 1, "language": "HEBREW"},
+    {"after": 28, "me": true, "text": "אנחנו נשלח את המסמך מחר בבוקר.", "seconds": 3, "language": "HEBREW"},
+    {"after": 38, "me": false, "text": "מצוין. סיכמנו שהתקציב נשאר כמו שהוא, וזה סופי.", "seconds": 4, "voice": 1, "language": "HEBREW"},
+    {"after": 58, "me": false, "text": "כמה אנשים עובדים אצלכם על הפרויקט?", "seconds": 4, "voice": 1, "language": "HEBREW"},
+    {"after": 72, "me": true, "text": "עובדים עליו חמישה אנשים, ותודה רבה על השיחה.", "seconds": 4, "language": "HEBREW"}
+  ],
+  "does": [{"after": 54, "do": "updateNotes"}, {"after": 66, "do": "answerNow"}],
+  "then": [{"after": 1, "do": "search", "text": "התקציב"}, {"after": 3, "do": "search", "text": ""}, {"after": 4, "do": "open"}],
+  "replies": [
+    {"kind": "translation", "has": "כאן דנה", "reply": "Hi Noa, this is Dana. I want to talk about the project's budget today."},
+    {"kind": "translation", "has": "בשמחה", "reply": "Hi Dana, gladly, we can start."},
+    {"kind": "translation", "has": "מתי אתם", "reply": "When can you send us the document?"},
+    {"kind": "translation", "has": "מחר בבוקר", "reply": "We'll send the document tomorrow morning."},
+    {"kind": "translation", "has": "סיכמנו", "reply": "Great. We agreed that the budget stays as it is, and that's final."},
+    {"kind": "translation", "has": "כמה אנשים", "reply": "How many people work on the project on your side?"},
+    {"kind": "translation", "has": "חמישה", "reply": "Five people work on it, and thank you for the call."},
+    {"kind": "translation", "reply": "A line without a planned translation"},
+    {"kind": "names", "names": {"דנה": "כאן דנה"}},
+    {"kind": "answer", "in": "question", "has": "מתי אתם", "reply": "נשלח לכם את המסמך מחר בבוקר."},
+    {"kind": "answer", "in": "question", "has": "כמה אנשים", "reply": "[skip]"},
+    {"kind": "answer", "has": "The user asked for help now", "reply": "עובדים אצלנו חמישה אנשים על הפרויקט."},
+    {"kind": "notes", "fail": "badJSON", "times": 1},
+    {"kind": "notes", "reply": {"summary": "- תקציב: נשאר כמו שהוא", "decisions": ["התקציב נשאר כמו שהוא."], "followUps": ["מי מאשר את התקציב?"], "memory": ["המסמך נשלח מחר בבוקר."]}},
+    {"kind": "final_notes", "fail": "offline", "times": 1},
+    {"kind": "final_notes", "reply": {"title": "תקציב הפרויקט עם דנה", "summary": "נועה ודנה סיכמו שהתקציב נשאר כמו שהוא.", "decisions": ["התקציב נשאר כמו שהוא."], "actionItems": [{"task": "לשלוח את המסמך", "owner": "נועה", "due": "מחר"}], "corrections": []}}
+  ],
+  "expects": {
+    "requests": {"translation": 6, "answer": 2, "notes": 2, "final_notes": 2},
+    "shown": ["נשלח לכם את המסמך מחר בבוקר.", "עובדים אצלנו חמישה אנשים", "התקציב נשאר כמו שהוא", "When can you send us the document?"],
+    "saved": ["תקציב הפרויקט עם דנה", "לשלוח את המסמך", "tomorrow morning", "stays as it is", "thank you for the call"],
+    "found": {"התקציב": 1}
+  }
+}

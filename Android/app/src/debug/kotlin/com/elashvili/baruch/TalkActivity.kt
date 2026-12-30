@@ -9,17 +9,20 @@ import java.io.File
 
 /**
  * Plays a made-up talk through the shared code and Claude, without sound. files/talk.json has "start", "lines" (each with
- * "after" seconds) and "end" seconds, and "shows" to see it on the live screen, for pictures, "language" picked for the call, and "translate" with "after" and "to"; news goes to files/talk-news.txt. files/test-key, if there, becomes the key and is removed.
+ * "after" seconds) and "end" seconds, and "shows" to see it on the live screen, for pictures, "language" picked for the call, and "translate" with "after" and "to"; news goes to files/talk-news.txt. files/test-key, if there, becomes the key and is removed; an empty one takes the key away.
+ * With "stand-in" as the key, see StandIn, nothing gets to Claude. "does" is what the user does meanwhile, each with "after" and "do", and "then" the same once the final notes are there: see `act`.
  */
 class TalkActivity : Activity() {
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         val baruch = app.baruch; val main = Handler(Looper.getMainLooper())
-        File(filesDir, "test-key").let { if (it.exists()) { baruch.setKey(it.readText().trim()); it.delete() } }
+        File(filesDir, "test-key").let { if (it.exists()) { baruch.setKey(it.readText().trim().ifEmpty { null }); it.delete() } }
         val talk = JSONObject(File(filesDir, "talk.json").also { if (!it.exists()) return finish() }.readText())
         val news = File(filesDir, "talk-news.txt").apply { writeText("") }
+        if (baruch.secrets["claude"] == StandIn.KEY) app.standIn.startOver()
         val began = System.currentTimeMillis()
         fun write(kind: String, json: String) = news.appendText("%.1f %s %s\n".format((System.currentTimeMillis() - began) / 1000.0, kind, json))
+        write("start", "${began / 1000.0}")
         baruch.spy = { kind, json -> write(kind, json.toString()) }
         talk.optJSONObject("start")?.let { baruch.participants = it.optString("participants"); baruch.background = it.optString("background") }
         val nameBefore = baruch.choices.userName
@@ -27,9 +30,28 @@ class TalkActivity : Activity() {
         val languageBefore = baruch.choices.language
         if (talk.has("language")) baruch.choices.language = talk.getString("language")
         for (path in talk.texts("files")) baruch.addFile(Documents.read(this, android.net.Uri.fromFile(File(filesDir, path))))
-        baruch.begin(java.util.UUID.randomUUID().toString().uppercase(), talk.optString("app", "Zoom"), UsageApp.OTHER, talk.optBoolean("microphoneOnly"))
+        val call = java.util.UUID.randomUUID().toString().uppercase()
+        baruch.begin(call, talk.optString("app", "Zoom"), UsageApp.OTHER, talk.optBoolean("microphoneOnly"))
         baruch.choices.language = languageBefore
         talk.optJSONObject("translate")?.let { main.postDelayed({ baruch.translate(it.text("to")) }, (it.getDouble("after") * 1000).toLong()) }
+        /** What the user can do, by the names of what is in `Baruch`. */
+        fun act(what: JSONObject) {
+            write("does", what.toString())
+            when (what.getString("do")) {
+                "answerNow" -> baruch.answerNow()
+                "updateNotes" -> baruch.updateNotes()
+                "lookUp" -> baruch.lookUp()
+                "quiet" -> baruch.forThisCall(baruch.inCall.copy(isProactive = !what.getBoolean("on")))
+                "rename" -> baruch.renameSpeaker(call, what.getString("was"), what.getString("name"))
+                "translate" -> baruch.translate(what.text("to"))
+                "search" -> baruch.search(what.getString("text"))
+                "open" -> baruch.open(call)
+                "close" -> baruch.open(null)
+                "writeNotes" -> baruch.writeNotes(call)
+                else -> error("There is no ${what.getString("do")}")
+            }
+        }
+        for (what in talk.list("does") { it }) main.postDelayed({ act(what) }, (what.getDouble("after") * 1000).toLong())
         if (talk.optBoolean("shows")) {
             baruch.listening = Baruch.Listening(Baruch.Listening.State.ON); baruch.myLevel = 0.15f; baruch.theirLevel = 0.7f
             startActivity(android.content.Intent(this, MainActivity::class.java))
@@ -41,7 +63,12 @@ class TalkActivity : Activity() {
         }, (line.getDouble("after") * 1000).toLong())
         baruch.onDone = { id, _, isWritten ->
             write("finished", "$isWritten, ${baruch.spending.spent} dollars this month")
-            baruch.export(id) { write("export", it.toString()); if (talk.optBoolean("delete", true)) baruch.delete(listOf(id)); write("over", ""); baruch.spy = { _, _ -> }; finish() }
+            baruch.onDone = { _, _, isWritten -> write("written", "$isWritten") }  // Asked for again.
+            val then = talk.list("then") { it }
+            for (what in then) main.postDelayed({ act(what) }, (what.getDouble("after") * 1000).toLong())
+            main.postDelayed({
+                baruch.export(id) { write("export", it.toString()); if (talk.optBoolean("delete", true)) baruch.delete(listOf(id)); write("over", ""); baruch.spy = { _, _ -> }; baruch.onDone = { _, _, _ -> }; finish() }
+            }, ((then.maxOfOrNull { it.getDouble("after") + 2 } ?: 0.0) * 1000).toLong())
         }
         main.postDelayed({ baruch.listening = Baruch.Listening(); baruch.choices.userName = nameBefore; baruch.end(Baruch.Ending.USER) }, (talk.getDouble("end") * 1000).toLong())
     }

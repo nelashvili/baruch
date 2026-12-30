@@ -1,0 +1,4 @@
+<!-- The stand-in for Claude is in the app itself. Everything else still needs https. -->
+<network-security-config>
+    <domain-config cleartextTrafficPermitted="true"><domain>127.0.0.1</domain></domain-config>
+</network-security-config>
