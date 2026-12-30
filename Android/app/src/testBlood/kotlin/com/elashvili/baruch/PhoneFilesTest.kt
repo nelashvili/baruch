@@ -73,6 +73,32 @@ class PhoneFilesTest {
         }
     }
 
+    /** Not every failure of a file is an IOException. Here the path itself is refused. */
+    @Test fun whateverGoesWrongWithAFileIsToldAndTheCallGoesOn() {
+        val told = mutableListOf<Pair<String, JSONObject>>()
+        val temporary = Files.createTempDirectory("phone").toFile()
+        var ms = 1_000_000L
+        val core = PhoneCore(File(temporary, "not\u0000allowed"), TestPhone.settings(), temporary, { ms }, { 1_790_000_000 + ms / 1000.0 }, warn = {}) { kind, _, body -> told += kind to JSONObject(String(body)) }
+        fun perform(command: JSONObject) = core.perform(command.toString().toByteArray())
+        fun rest() = repeat(10) { ms += 500; core.pass() }
+        try {
+            while (core.load()) { /* there is none */ }
+            perform(JSONObject().put("kind", "start").put("start", JSONObject().put("id", TestPhone.CALL).put("appName", "Zoom").put("participants", JSONArray()).put("background", "").put("microphoneOnly", false)))
+            for (text in listOf("One.", "Two.")) {
+                perform(JSONObject().put("kind", "line").put("line", JSONObject().put("isMe", false).put("text", text).put("began", 1_790_000_000 + ms / 1000.0).put("ended", 1_790_000_001 + ms / 1000.0).put("language", "english")))
+                rest()
+            }
+            assertTrue(told.last { it.first == "calls" }.second.getString("problem").startsWith("This call couldn't be saved: "))
+            assertEquals(2, told.last { it.first == "lines" }.second.getJSONArray("lines").length())
+            perform(JSONObject().put("kind", "stop").put("text", "user")); rest()
+            perform(JSONObject().put("kind", "delete").put("ids", JSONArray(listOf(TestPhone.CALL)))); rest()
+            assertEquals("What can't be deleted stays", 1, told.last { it.first == "calls" }.second.getJSONArray("calls").length())
+        } finally {
+            core.close()
+            temporary.deleteRecursively()
+        }
+    }
+
     @Test fun anyTextComesThroughUnchanged() {
         val texts = listOf("🙂👩🏽‍🚀 and 𝒳", "שלום, \"מה\" קורה?", "a\\b/c\u2028d", "nul \u0001 tab\t.", "é e\u0301 İ ß", "<script>&amp;</script>")
         TestPhone().use { phone ->

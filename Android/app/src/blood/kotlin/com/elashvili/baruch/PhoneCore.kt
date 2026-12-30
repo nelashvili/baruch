@@ -5,7 +5,6 @@ import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
-import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.file.Files
@@ -135,7 +134,7 @@ class PhoneCore(
     private fun result(kind: Kind, name: String, work: () -> Unit): Event = try {
         work()
         Event(kind, name = name)
-    } catch (e: IOException) {
+    } catch (e: Exception) {  // Not only an IOException: whatever it is, it must not end the app in the middle of a call.
         // Often in brackets at the end, after the path. The user knows neither.
         val why = generateSequence<Throwable>(e) { it.cause }.last().message ?: e.toString()
         Event(kind, 1, name, why.substringAfterLast('(').substringBefore(')').toByteArray())
@@ -152,7 +151,7 @@ class PhoneCore(
             Files.createFile(part.toPath(), PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))
             FileOutputStream(part).use { it.write(body); it.fd.sync() }
             Files.move(part.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
-        } catch (e: IOException) {
+        } catch (e: Exception) {
             part.delete()
             throw e
         }
