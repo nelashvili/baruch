@@ -162,6 +162,7 @@ priv fn Session.do_flow(mut s: Session, mut w: World, action: baruch_core.notes_
         .TakeNotes { request, renamed } => s.take_notes(request, renamed),
         .NotesFailed { request } => s.notes_error = s.flow_failure(request),
         .UpdateEnded => s.is_updating = false,
+        .NothingSaid if w.has_lines(s.key) => w.final_failed(s.key, wrong_format()),  // Then the notes don't cover what was said.
         .FinalDone { .. } | .NothingSaid => {
             s.final_ask = .None
             let notes = std.mem.replace(mut s.summary, .None) ?? FinalNotes { summary: "", decisions: [], items: [], corrections: .None }
@@ -215,6 +216,16 @@ priv fn Session.show_answer(mut s: Session, mut w: World, shown: baruch_core.not
         return
     }
     s.answers.push(entry)
+}
+
+/// After traps: nothing comes of it any more.
+pub fn Session.forget_run(mut s: Session, w: World, request: i64) {
+    s.flow.forget(request, w.ms)
+    if [0u64 for u in s.updates if u.request == request].len() > 0 { s.is_updating = false }
+    if s.asking_for(request) is .Some(asking) && !asking.is_hints {
+        for i in 0..s.answers.len() { if s.answers[i].number == asking.answer && s.answers[i].state is .Writing { s.answers[i].state = .Failed(wrong_format()) } }
+    }
+    s.forget(request)
 }
 
 // MARK: Requests

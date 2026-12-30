@@ -48,7 +48,7 @@ pub fn Session.stop_lookups(mut s: Session, mut w: World) {
 
 /// The user added or took away a file. What was found in one that is gone goes too: a file added by mistake should leave nothing behind.
 pub fn Session.files_changed(mut s: Session, mut w: World, gone: Option<str>) {
-    s.tell_lookups(mut w, .Files { has_any: s.files.len() > 0, lost_any: gone is .Some(_) }, .None)
+    if !w.is_careful { s.tell_lookups(mut w, .Files { has_any: s.files.len() > 0, lost_any: gone is .Some(_) }, .None) }
     let .Some(id) = gone else { return }
     let left: Vec<Card> = []
     for card in s.shown {
@@ -65,6 +65,7 @@ pub fn Session.files_changed(mut s: Session, mut w: World, gone: Option<str>) {
         if facts.len() == 0 && one.facts.len() > 0 { emptied.push(one.request) } else { brought.push(Brought { facts, ..one.clone() }) }
     }
     s.brought = brought
+    if w.is_careful { return }
     for request in emptied { s.tell_lookups(mut w, .FactsGone { request }, .None) }
 }
 
@@ -122,6 +123,9 @@ priv fn Session.do_lookup(mut s: Session, mut w: World, action: baruch_core.look
             })
             s.send(mut w, .Lookup { request }, ask, .None)
         }
+        // After a trap it may not know yet what was turned off.
+        .SearchAccounts { request, .. } if !s.allows_accounts => w.later(s.key, .Held { purpose: .Lookup { request } }),
+        .SearchWeb { request, .. } if !s.allows_web => w.later(s.key, .Held { purpose: .Lookup { request } }),
         .SearchAccounts { request, query, is_by_hand, by, .. } =>
             s.send(mut w, .Lookup { request }, asks.Ask.accounts(query, s.lookup_language, w.now(), s.people(), s.tools(), w.seconds_until(by), is_by_hand), .None),
         .SearchWeb { request, query, is_by_hand, by } =>
@@ -200,7 +204,9 @@ pub fn Session.lookup_came(mut s: Session, mut w: World, request: u64, what: Cam
     let facts: Vec<CardFact> = []
     if s.lookups.is_in_files(request) {
         for found in baruch_core.replies.facts_from_files(baruch_core.replies.Reply { text: reply.text.clone(), most: 3 }, s.excerpts.len()) {
-            facts.push(CardFact { text: found.text.clone(), ..s.excerpts[found.excerpt].clone() })
+            let from = s.excerpts[found.excerpt].clone()
+            // The user may have taken it away meanwhile.
+            if [0u64 for f in s.files if from.file == .Some(f.id.clone())].len() > 0 { facts.push(CardFact { text: found.text.clone(), ..from }) }
         }
     } else {
         facts = card_facts(baruch_core.replies.facts(baruch_core.replies.Reply { text: reply.text.clone(), most: 3 }))
@@ -293,6 +299,8 @@ priv fn Session.do_topic(mut s: Session, mut w: World, action: baruch_core.topic
             s.send(mut w, .Topic { request }, ask, .None)
         }
         .ListTools { request, .. } => w.later(s.key, .Listed { purpose: .Topic { request } }),
+        .ReadAccounts { request, .. } if !s.allows_accounts => w.later(s.key, .Held { purpose: .Topic { request } }),
+        .SearchWeb { request, .. } if !s.allows_web => w.later(s.key, .Held { purpose: .Topic { request } }),
         .ReadAccounts { request, topic, by, .. } => s.read_accounts(mut w, request, topic, by),
         .SearchWeb { request, query, by } =>
             s.send(mut w, .Topic { request }, asks.Ask.web(query, s.notes_language, w.zone.day(w.date + EPOCH), .Topic, w.seconds_until(by), false), .None),

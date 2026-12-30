@@ -308,6 +308,20 @@ pub fn Flow.step(mut f: Flow, event: Event, now: Moment) -> Vec<Action> {
     out
 }
 
+/// Only on the phone, after traps: nothing comes of this request any more. Swift goes on by itself then.
+pub fn Flow.forget(mut f: Flow, request: i64, ms: i64) {
+    if f.notes_run is .Some(run) && run.request == request {
+        f.notes_run = .None
+        if f.timer == .Running { f.timer = .Due(ms + f.settings.interval) }
+    }
+    if f.followed is .Some(followed) && followed.run is .Asking { request: asked, .. } && asked == request { f.followed = .None }
+    for run in f.answer_runs {
+        if run.request != request { continue }
+        for i in 0..f.answers.len() { if f.answers[i].answer == run.answer && f.answers[i].state == .Writing { f.answers[i].state = .Failed } }
+    }
+    f.answer_runs.retain { run => run.request != request }
+}
+
 priv fn Flow.new_id(mut f: Flow) -> i64 {
     let id = f.next_id
     f.next_id += 1
