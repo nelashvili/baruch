@@ -36,6 +36,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,7 +49,7 @@ import kotlin.concurrent.thread
 
 @Composable fun ReportScreen(id: String, close: () -> Unit) {
     val context = LocalContext.current; val baruch = context.app.baruch
-    var picked by remember { mutableStateOf(Tab.SUMMARY) }
+    var picked by rememberSaveable { mutableStateOf(Tab.SUMMARY) }
     var isRenaming by remember { mutableStateOf(false) }
     var isDeletingSound by remember { mutableStateOf(false) }
     var isDeleting by remember { mutableStateOf(false) }

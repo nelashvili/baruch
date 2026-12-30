@@ -45,6 +45,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -66,7 +67,7 @@ enum class Tab(val label: String) { SUMMARY("Summary"), TRANSCRIPT("Transcript")
 @Composable fun LiveScreen() {
     val context = LocalContext.current; val baruch = context.app.baruch
     val live = baruch.live ?: return
-    var picked by remember { mutableStateOf(Tab.SUMMARY) }
+    var picked by rememberSaveable { mutableStateOf(Tab.SUMMARY) }
     // The translation can go away, as when the user stops it.
     val tab = if (picked == Tab.TRANSLATION && !live.showsTranslation) Tab.TRANSCRIPT else picked
     Column(Modifier.fillMaxSize().background(theme.window).safeDrawingPadding().padding(horizontal = 16.dp), Arrangement.spacedBy(12.dp)) {
@@ -116,9 +117,9 @@ fun beforeSummary(hasKey: Boolean, isProactive: Boolean, isUnsaved: Boolean) = w
 
 @Composable fun LiveHelp(live: Live) {
     val current = live.answers.find { it.id == live.currentAnswer } ?: live.answers.lastOrNull()
-    var held by remember { mutableStateOf<String?>(null) }
-    var hidden by remember { mutableStateOf<String?>(null) }
-    var folded by remember { mutableStateOf<String?>(null) }
+    var held by rememberSaveable { mutableStateOf<String?>(null) }
+    var hidden by rememberSaveable { mutableStateOf<String?>(null) }
+    var folded by rememberSaveable { mutableStateOf<String?>(null) }
     val shown = live.answers.find { it.id == held } ?: current
     if (shown != null) {
         // The user may still be reading it out, so it waits a little after they start talking.

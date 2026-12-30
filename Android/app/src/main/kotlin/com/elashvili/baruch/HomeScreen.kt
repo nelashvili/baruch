@@ -55,6 +55,7 @@ import java.time.format.FormatStyle
 @Composable fun HomeScreen(missing: SetupStep?, repair: () -> Unit, openSettings: () -> Unit, openCall: (String) -> Unit) {
     val context = LocalContext.current; val baruch = context.app.baruch
     var search by rememberSaveable { mutableStateOf("") }
+    LaunchedEffect(Unit) { baruch.search(search) }  // Android can bring back the words in a new Baruch, which hasn't searched for them.
     var chosen by remember { mutableStateOf(setOf<String>()) }
     var isDeleting by remember { mutableStateOf(false) }
     LazyColumn(Modifier.fillMaxSize().background(theme.window).safeDrawingPadding().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {

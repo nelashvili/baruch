@@ -17,6 +17,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,17 +51,19 @@ class MainActivity : ComponentActivity() {
                 }
                 // Pairing ends in a notification, and the models arrive on their own.
                 LaunchedEffect(step) { while (step != null) { delay(1_000); look() } }
+                // What was searched for, and how far down, when the user comes back from a call or Settings.
+                val screens = rememberSaveableStateHolder()
                 Box(Modifier.fillMaxSize()) {
                     val now = step
                     val isLive = baruch.listening.state == Listening.State.ON || baruch.listening.state == Listening.State.ENDING && baruch.live?.isOn == true
-                    // A call that begins goes before whatever was open.
-                    LaunchedEffect(isLive) { if (isLive) { showsSettings = false; close() } }
+                    // A call that begins goes before whatever was open, and the next one starts with a new form.
+                    LaunchedEffect(isLive) { if (isLive) { showsSettings = false; close(); screens.removeState("home") } }
                     when {
                         now != null && !isLive && (repairs || !baruch.choices.wasReady) -> { BackHandler(repairs) { repairs = false }; SetupScreen(now, ::look) }
                         opened != null -> { BackHandler { close() }; ReportScreen(opened!!, ::close) }
                         showsSettings -> { BackHandler { showsSettings = false }; SettingsScreen { showsSettings = false } }
                         isLive -> LiveScreen()
-                        else -> HomeScreen(now, { look(); repairs = step != null }, { showsSettings = true }) { open(it) }
+                        else -> screens.SaveableStateProvider("home") { HomeScreen(now, { look(); repairs = step != null }, { showsSettings = true }) { open(it) } }
                     }
                     LossDialog()
                     SnackbarHost(messages, Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(8.dp))
