@@ -156,13 +156,17 @@ public final class CallSession {
     private var briefingRun: Task<Void, Never>?
     private var startBriefingAgain: (() -> Void)?
     /// The user's lines that wait to be checked for echoes.
-    private var heldBack: Set<Line.ID> = []
+    private(set) var heldBack: Set<Line.ID> = []
     /// Tells which of them can't be echoes. Nil in tests that make no sound, where they all wait.
     @ObservationIgnored var echoes: EchoCheck?
 
     /// Off in tests, which play a file as "me" instead.
     package var usesMicrophone = true
-    private var microphonePlayback: Task<Void, any Error>?
+    /// On in tests that play a file as "them" too, so no app is recorded and no permission is needed.
+    var playsThem = false
+    private var playback: [Task<Void, any Error>] = []
+    /// Where all sound goes, set while a call runs.
+    private var onAudio: (@Sendable (Speaker, AVAudioPCMBuffer) -> Void)?
 
     private var quitWatch: Task<Void, Never>?
     private var capture: CallCapture?
@@ -306,7 +310,7 @@ public final class CallSession {
             appName = String(localized: "Microphone only")
         } else if let appID {
             appName = NSRunningApplication.runningApplications(withBundleIdentifier: appID).first?.localizedName ?? String(localized: "Meeting")
-            guard CGPreflightScreenCaptureAccess() else { throw SessionError(.noRecordingPermission, Self.needsRecordingPermission) }
+            guard playsThem || CGPreflightScreenCaptureAccess() else { throw SessionError(.noRecordingPermission, Self.needsRecordingPermission) }
         }
         let hasMicrophone = usesMicrophone ? await AVCaptureDevice.requestAccess(for: .audio) : true
         guard hasMicrophone else {
@@ -359,6 +363,8 @@ public final class CallSession {
                 }
             }
         }
+        self.onAudio = onAudio
+        if playsThem { return beginCall() }
         if microphoneOnly != nil {
             if usesMicrophone {
                 let microphone = MicrophoneCapture(onAudio: { onAudio(.me, $0) }, onMissing: { [weak self] isMissing in
@@ -921,8 +927,9 @@ public final class CallSession {
         tileLooks = nil
         quitWatch?.cancel()
         quitWatch = nil
-        microphonePlayback?.cancel()
-        microphonePlayback = nil
+        playback.forEach { $0.cancel() }
+        playback = []
+        onAudio = nil
         await capture?.stop()
         capture = nil
         await microphone?.stop()
@@ -1072,23 +1079,20 @@ public final class CallSession {
         return Double(mine.filter(theirs.contains).count) / Double(mine.count) >= 0.8
     }
 
-    /// Test mode: feeds a file in real time.
-    package func play(_ url: URL, as speaker: Speaker, at begin: Date) {
-        guard let transcriber = transcribers[speaker] else { return }
-        let tracker = speaker == .me ? myVoices : voices, echoes = echoes
-        microphonePlayback = Task.detached {
+    /// Test mode: feeds a file in real time, as if it was recorded. `onLate` hears of sound that comes over a second too late.
+    package func play(_ url: URL, as speaker: Speaker, at begin: Date, onLate: (@Sendable (Double) -> Void)? = nil) {
+        guard let onAudio else { return }
+        playback.append(Task.detached {
             let file = try AVAudioFile(forReading: url)
             let rate = file.processingFormat.sampleRate
             while file.framePosition < file.length {
                 let due = begin.addingTimeInterval(Double(file.framePosition) / rate).timeIntervalSinceNow
-                if due > 0 { try await Task.sleep(for: .seconds(due)) }
+                if due > 0 { try await Task.sleep(for: .seconds(due)) } else if due < -1 { onLate?(-due) }
                 guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(rate / 10)) else { return }
                 try file.read(into: buffer)
-                tracker?.feed(buffer)
-                echoes?.heard(speaker, seconds: Double(buffer.frameLength) / rate, level: Self.rms(buffer))
-                try transcriber.feed(buffer)
+                onAudio(speaker, buffer)
             }
-        }
+        })
     }
 
     nonisolated private static var silence: AVAudioPCMBuffer? {
