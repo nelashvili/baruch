@@ -155,6 +155,8 @@ public final class CallSession {
     private var startBriefingAgain: (() -> Void)?
     /// The user's lines that wait to be checked for echoes.
     private var heldBack: Set<Line.ID> = []
+    /// Tells which of them can't be echoes. Nil in tests that make no sound, where they all wait.
+    @ObservationIgnored var echoes: EchoCheck?
 
     /// Off in tests, which play a file as "me" instead.
     package var usesMicrophone = true
@@ -256,6 +258,7 @@ public final class CallSession {
         Usage.forgetProblems()
         lines = []
         heldBack = []
+        echoes = nil
         translator.start(into: nil)
         callTranslator.use(nil)
         notes = nil
@@ -327,8 +330,11 @@ public final class CallSession {
         self.myVoices = myVoices
         learnsMyVoice = true
         myVoice = tellsVoicesApart ? myVoiceFile.flatMap { MyVoice.load(from: $0) } : nil
+        let echoes = EchoCheck()
+        self.echoes = echoes
         let onAudio: @Sendable (Speaker, AVAudioPCMBuffer) -> Void = { [weak self] speaker, buffer in
             let level = Self.rms(buffer)
+            echoes.heard(speaker, seconds: Double(buffer.frameLength) / buffer.format.sampleRate, level: level)
             if speaker == .them {
                 voices?.feed(buffer)
                 if level > 0.002 { theirSound.mark(Double(buffer.frameLength) / buffer.format.sampleRate) }
@@ -964,15 +970,30 @@ public final class CallSession {
 
     /// Hands on a finished line. The microphone can hear the other side from the speakers, a moment before or after
     /// their own recording does, so the user's lines wait a little: an echo must not look like the user answering.
+    /// If the other side was silent, there is nothing to wait for.
     private func share(_ line: Line) {
         guard line.speaker == .me else { return handOn(line) }
         guard !isEcho(line) else { return lines.removeAll { $0.id == line.id } }
         heldBack.insert(line.id)
+        let finished = Date()
+        if microphoneOnly == nil, waits(for: line, finished: finished) == nil { return release(line.id) }
         Task { [weak self] in
-            let end = ContinuousClock.now + .seconds(3)
-            // With only the microphone there are no echoes, and the line waits for its voice instead.
-            while ContinuousClock.now < end, self?.isVoiceKnown(line.id) != true { try? await Task.sleep(for: .milliseconds(300)) }
+            let end = ContinuousClock.now + .seconds(EchoCheck.hold)
+            while ContinuousClock.now < end, let wait = self?.waits(for: line, finished: finished) {
+                try? await Task.sleep(until: min(end, .now + wait))
+            }
             self?.release(line.id)
+        }
+    }
+
+    /// How long until it is worth asking again whether a line can be handed on. Nil if it can.
+    private func waits(for line: Line, finished: Date) -> Duration? {
+        // With only the microphone there are no echoes, and the line waits for its voice instead.
+        if microphoneOnly != nil { return isVoiceKnown(line.id) ? nil : .milliseconds(300) }
+        guard let echoes else { return .seconds(EchoCheck.hold) }
+        return switch echoes.verdict(spoken: line.spokenDuring, finished: finished) {
+        case .handOn: nil
+        case .askAgain(let date): .seconds(max(date.timeIntervalSinceNow, 0.05))
         }
     }
 
@@ -1030,7 +1051,7 @@ public final class CallSession {
     /// Test mode: feeds a file in real time.
     package func play(_ url: URL, as speaker: Speaker, at begin: Date) {
         guard let transcriber = transcribers[speaker] else { return }
-        let tracker = speaker == .me ? myVoices : voices
+        let tracker = speaker == .me ? myVoices : voices, echoes = echoes
         microphonePlayback = Task.detached {
             let file = try AVAudioFile(forReading: url)
             let rate = file.processingFormat.sampleRate
@@ -1040,6 +1061,7 @@ public final class CallSession {
                 guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(rate / 10)) else { return }
                 try file.read(into: buffer)
                 tracker?.feed(buffer)
+                echoes?.heard(speaker, seconds: Double(buffer.frameLength) / rate, level: Self.rms(buffer))
                 try transcriber.feed(buffer)
             }
         }

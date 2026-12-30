@@ -16,7 +16,7 @@ public final class BloodDrafts {
         public init(text: String, start: Double?, confidence: Double?) { (self.text, self.start, self.confidence) = (text, start, confidence) }
     }
 
-    public enum Settled { case wasNotShown, replaced, removed }
+    public enum Settled: Sendable { case wasNotShown, replaced, removed }
 
     private let handle: UInt64
 

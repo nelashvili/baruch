@@ -30,6 +30,8 @@ With Copilot, if your plan doesn't offer GPT-6 Luna, as on Copilot Free, `auto` 
 
 To test with a sample transcript, run `core/build.sh mac` once and then `swift run notes-demo transcript.txt --provider codex`, `--provider agy` or `--provider copilot`. Codex answers appear when complete; the others stream answers as they arrive.
 
+If you listen on speakers, your microphone hears the others too. So a line of yours goes to the notes, the answers and the translation only after 3 seconds, in which it can still turn out to be theirs. If nobody else made a sound around it, it goes there at once.
+
 ### When the AI can't answer
 
 Baruch goes on transcribing, and leaves the AI alone instead of failing over and over:

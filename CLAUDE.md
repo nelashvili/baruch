@@ -10,3 +10,7 @@
 A local build has the same ID as the app in `/Applications`, so both use the same settings. To try one without touching those, give a copy its own ID and sign it again.
 
 To go back to Swift for what is ported, set `usesBlood` to false in `core/swift/Sources/BaruchBlood/BaruchBlood.swift`. The old Swift stays for one release.
+
+What is new with the core has switches of its own:
+
+- **The user's lines without the 3 second wait:** `EchoCheck.isOn` in `Sources/BaruchKit/EchoCheck.swift`.

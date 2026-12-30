@@ -2,7 +2,7 @@ import CBaruchCore
 
 /// `ClipCutter`, in Blood, with a word in advance when a clip may be about to end. Any thread may use it, one at a time.
 public final class BloodClips {
-    public enum Event: Equatable {
+    public enum Event: Equatable, Sendable {
         /// The clip so far, which may end here. It will have `whole` samples if nobody speaks again.
         case mayEnd(start: Int, samples: [Float], whole: Int)
         /// Speech went on: drop what was made of the last `mayEnd`.
