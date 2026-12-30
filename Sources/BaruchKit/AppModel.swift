@@ -678,6 +678,7 @@ public final class AppModel {
             .init(id: lookup.id, query: lookup.query, place: lookup.isAboutCall == true ? .call : lookup.isFile == true ? .files : lookup.isWeb ? .web : .accounts, facts: lookup.facts.map { .init(text: $0.text, source: $0.source) })
         }
         report.files = call.files ?? []
+        report.isUnsaved = library.isUnsaved(id)
         return report
     }
 

@@ -142,9 +142,11 @@ struct CallTests {
         store.isBroken.withLock { $0 = true }
         library.save(lost)
         #expect(model.hasUnsaved && !model.isBusy)
+        #expect(model.report(lost.id)?.isUnsaved == true)
         #expect(model.saveAll()?.contains("the store is locked") == true)
         store.isBroken.withLock { $0 = false }
         #expect(model.saveAll() == nil && !model.hasUnsaved)
+        #expect(model.report(lost.id)?.isUnsaved == false)
         #expect(store.saved.withLock { $0[lost.id] } == lost)
     }
 

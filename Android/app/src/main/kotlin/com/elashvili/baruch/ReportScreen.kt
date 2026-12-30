@@ -107,7 +107,7 @@ import kotlin.concurrent.thread
         val tab = if (picked == Tab.TRANSLATION && !report.hasTranslation) Tab.TRANSCRIPT else picked
         Tabs(Tab.entries.filter { it != Tab.TRANSLATION || report.hasTranslation }.map { it.label to it }, tab) { picked = it }
         if (tab != Tab.SUMMARY) key(tab) { Transcript(report.lines, Modifier.weight(1f), id, isTranslated = tab == Tab.TRANSLATION) }
-        else SelectionContainer(Modifier.weight(1f)) { Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(12.dp)) { Notes(report) { baruch.writeNotes(id) } } }
+        else SelectionContainer(Modifier.weight(1f)) { Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(12.dp)) { Notes(report, id in baruch.unsaved) { baruch.writeNotes(id) } } }
         if (isRenaming) NameDialog("Rename the call", report.title, null, { isRenaming = false }) { baruch.rename(id, it) }
     }
     if (isDeletingSound) AlertDialog({ isDeletingSound = false }, title = { Text("Delete the recording?") }, text = { Text("It is gone for good. The notes and the transcript stay.") }, containerColor = theme.card,
@@ -115,9 +115,9 @@ import kotlin.concurrent.thread
     if (isDeleting) DeleteDialog(1, { isDeleting = false }) { close(); baruch.delete(listOf(id)) }
 }
 
-@Composable private fun Notes(report: Report, write: () -> Unit) {
+@Composable private fun Notes(report: Report, isUnsaved: Boolean, write: () -> Unit) {
     when (report.state) {
-        "writing" -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) { Busy(); Note("Writing up the call. The transcript is already saved.") }
+        "writing" -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) { Busy(); Note("Writing up the call. " + if (isUnsaved) "The transcript isn't saved yet." else "The transcript is already saved.") }
         "failed" -> Banner("The notes couldn't be written", report.error?.sentence(), "Try again", write)
         "missing" -> Banner("This call ended before its final notes were written", null, "Write them now", write)
     }
