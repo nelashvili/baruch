@@ -1,7 +1,7 @@
 import Foundation
 import Synchronization
 
-/// Where the optional Hebrew engine's files are. A host sets this once, before any call.
+/// Where the optional Hebrew engine's files are. The app sets this once, before any call.
 public enum Engines {
     struct Files: Sendable {
         var modelFolder = URL.applicationSupportDirectory.appending(path: "Baruch")

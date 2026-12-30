@@ -1,6 +1,5 @@
 import FluidAudio
 import Foundation
-import Synchronization
 
 /// Turns a clip of speech (16 kHz mono) into a speaker embedding. Runs on the Mac; nothing leaves it.
 public protocol VoiceModel: Sendable {
@@ -17,11 +16,8 @@ public enum VoiceModelKind: String, Sendable, CaseIterable {
 
 /// Loads a voice model, downloading it from Hugging Face (FluidInference) the first time.
 public enum VoiceModels {
-    private static let folder = Mutex(URL.applicationSupportDirectory.appending(path: "FluidAudio/Models"))
-    static var modelFolder: URL { folder.withLock { $0 } }
-
-    /// Where the models are kept, one folder each. A host sets this once, before any call; the default is FluidAudio's.
-    public static func configure(modelFolder: URL) { folder.withLock { $0 = modelFolder } }
+    /// Where the models are kept, one folder each. It is FluidAudio's own.
+    static let modelFolder = URL.applicationSupportDirectory.appending(path: "FluidAudio/Models")
 
     public static func load(_ kind: VoiceModelKind = .campPlus) async throws -> any VoiceModel {
         switch kind {

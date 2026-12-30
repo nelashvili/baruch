@@ -1,10 +1,8 @@
 import AppKit
-import SwiftUI
+import Observation
 
 /// Keeps the app's own windows out of screen sharing, recordings and screenshots, so what is suggested or looked up during a
 /// call isn't seen by the people on it. The user can turn it off.
-///
-/// It covers every window of the process, so only one whose windows are all Baruch's starts it. Otherwise no window is touched.
 @MainActor @Observable public final class ScreenPrivacy {
     public static let shared = ScreenPrivacy()
     var isStarted: Bool { watch != nil }
@@ -27,9 +25,6 @@ import SwiftUI
         withMutation(keyPath: \.needsExplaining) { WindowPlace.defaults.set(true, forKey: Self.explainedKey) }
     }
 
-    /// For an app that shows `SettingsView`: then the "…" menus open that instead. It has to be the app's `Settings` scene.
-    public var isInSettings = false
-
     private var watch: (any NSObjectProtocol)?
 
     /// From now on, for every window of this app: also dialogs, menus and tips, which can hold words from the call.
@@ -50,20 +45,5 @@ import SwiftUI
     func stop() {
         watch.map(NotificationCenter.default.removeObserver)
         watch = nil
-    }
-}
-
-/// The choice in the window's own menu, or the way to it in an app with settings.
-struct ScreenPrivacyToggle: View {
-    @Bindable private var privacy = ScreenPrivacy.shared
-
-    var body: some View {
-        if privacy.isInSettings {
-            Divider()
-            SettingsLink { Text("Settings…") }
-        } else if privacy.isStarted {
-            Divider()
-            Toggle("Show in Screen Sharing and Screenshots", isOn: $privacy.isShown)
-        }
     }
 }

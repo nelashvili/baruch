@@ -2,36 +2,28 @@ import SwiftUI
 import Testing
 @testable import BaruchUI
 
-/// One at a time, since they change the brand everyone shares.
-@Suite(.serialized) struct BrandTests {
-    private func with<T>(_ brand: Brand, _ body: () throws -> T) rethrows -> T {
-        let before = Brand.current
-        Brand.current = brand
-        defer { Brand.current = before }
-        return try body()
-    }
-
-    @Test func wordsCanBeReadInAnyAccent() {
-        // Every corner and middle of the colour cube, in both modes.
-        let steps: [UInt32] = [0x00, 0x55, 0xAA, 0xFF]
-        for r in steps { for g in steps { for b in steps {
-            let hex = r << 16 | g << 8 | b
-            let p = Palette(.init(light: hex, dark: hex))
-            let name = String(format: "%06X", hex)
-            #expect(Palette.contrast(p.brand.light, 0xFFFFFF) >= 4.5 && Palette.contrast(p.brand.dark, 0xFFFFFF) >= 4.5, "button \(name)")
-            #expect(Palette.contrast(p.pressed.light, 0xFFFFFF) >= 4.5 && Palette.contrast(p.pressed.dark, 0xFFFFFF) >= 4.5, "pressed \(name)")
-            for (light, dark) in [p.tint, p.wash, Theme.cardHex, Theme.windowHex] {
-                #expect(Palette.contrast(p.text.light, light) >= 4.5 && Palette.contrast(p.text.dark, dark) >= 4.5, "text \(name)")
-                #expect(Palette.contrast(Theme.mutedHex.light, light) >= 4.5 && Palette.contrast(Theme.mutedHex.dark, dark) >= 4.5, "muted \(name)")
+struct BrandTests {
+    /// As WCAG measures it.
+    private func contrast(_ a: UInt32, _ b: UInt32) -> Double {
+        func luminance(_ hex: UInt32) -> Double {
+            zip([16, 8, 0], [0.2126, 0.7152, 0.0722]).reduce(0) { sum, part in
+                let c = Double(hex >> part.0 & 0xFF) / 255
+                return sum + part.1 * (c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4))
             }
-        } } }
+        }
+        let (x, y) = (luminance(a), luminance(b))
+        return (max(x, y) + 0.05) / (min(x, y) + 0.05)
     }
 
-    @Test func accentCanBeChangedLater() {
-        var brand = Brand()
-        #expect(brand.palette.tint == (0xE3F6F3, 0x122B2A))
-        brand.accent = .init(light: 0x4F46E5, dark: 0x818CF8)
-        #expect(brand.palette.brand.light == 0x4F46E5)
+    @Test func wordsCanBeRead() {
+        for button in [Theme.brandHex, Theme.brandPressedHex] {
+            #expect(contrast(button.light, 0xFFFFFF) >= 4.5 && contrast(button.dark, 0xFFFFFF) >= 4.5)
+        }
+        for words in [Theme.brandTextHex, Theme.mutedHex] {
+            for (light, dark) in [Theme.brandTintHex, Theme.brandWashHex, Theme.cardHex, Theme.windowHex] {
+                #expect(contrast(words.light, light) >= 4.5 && contrast(words.dark, dark) >= 4.5)
+            }
+        }
     }
 
     @Test func aStoredChoiceCountsWhileItIsOffered() {

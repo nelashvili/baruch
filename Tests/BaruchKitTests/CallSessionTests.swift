@@ -268,11 +268,13 @@ final class CallSessionTests {
 
     /// Left there by a version that could show the AI of another app.
     @Test func aStoredChoiceThatIsNoLongerOfferedIsTheDefault() throws {
-        let keys = ["provider", "useCodex"], stored = keys.map { HostSettings.defaults.object(forKey: $0) }
+        let keys = ["provider", "useCodex", "language"], stored = keys.map { HostSettings.defaults.object(forKey: $0) }
         defer { for (key, value) in zip(keys, stored) { HostSettings.defaults.set(value, forKey: key) } }
         HostSettings.defaults.set("host", forKey: "provider")
+        HostSettings.defaults.set("german", forKey: "language")
         HostSettings.defaults.removeObject(forKey: "useCodex")
         let (session, library) = try make(), model = AppModel(session: session, library: library)
+        #expect(model.setup.language == .automatic)
         #expect(model.setup.provider == .claude && model.models.usedName == "Sonnet 5.6")
         model.setup.provider = .codex
         #expect(HostSettings.defaults.string(forKey: "provider") == "codex")

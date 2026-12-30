@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// For the Baruch app only. A host sets neither, and its users see nothing of this.
+/// What the app says at its start.
 extension EnvironmentValues {
     /// Offered on the screen before a call. Nil while there is no update, or something would be lost.
     @Entry public var updateOnStart: UpdateOnStart?
@@ -31,7 +31,7 @@ struct StartNotices: View {
         if explainsPrivacy, privacy.needsExplaining {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Image(systemName: "eye.slash").accessibilityHidden(true)
-                Text("\(Brand.current.name)'s windows don't show in screenshots or screen sharing, so others can't see your notes and answers.")
+                Text("\(Brand.name)'s windows don't show in screenshots or screen sharing, so others can't see your notes and answers.")
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Button("Settings…") { privacy.explained(); openSettings() }.buttonStyle(PillButtonStyle())

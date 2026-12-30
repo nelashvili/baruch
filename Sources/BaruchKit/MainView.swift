@@ -19,7 +19,6 @@ public struct MainView: View {
                 Text(verbatim: model.consequence(of: calls.ids.count))
             }
             .task { if !model.isUnattended { await model.open() } }
-            .defaultAppStorage(HostSettings.defaults)
     }
 
     private var question: LocalizedStringKey {

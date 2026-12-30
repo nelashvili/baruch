@@ -1,33 +1,39 @@
 import AppKit
 import SwiftUI
 
-/// Colours, radii and type, taken from Meridian: zinc neutrals, soft tints for status, and one accent, which is teal unless the host has its own.
+/// Colours, radii and type, taken from Meridian: zinc neutrals, soft tints for status, and one accent, teal.
 enum Theme {
-    static let windowHex: Palette.Shade = (0xFAFAFA, 0x09090B)
+    /// Light and dark hex.
+    typealias Shade = (light: UInt32, dark: UInt32)
+
+    static let windowHex: Shade = (0xFAFAFA, 0x09090B)
     static let window = dynamic(windowHex.light, windowHex.dark)
-    static let cardHex: Palette.Shade = (0xFFFFFF, 0x18181B)
+    static let cardHex: Shade = (0xFFFFFF, 0x18181B)
     static let card = dynamic(cardHex.light, cardHex.dark)
-    static let fillHex: Palette.Shade = (0xF4F4F5, 0x27272A)
-    static let fill = dynamic(fillHex.light, fillHex.dark)
+    static let fill = dynamic(0xF4F4F5, 0x27272A)
     /// The selected pill, on top of `fill`.
     static let raised = dynamic(0xFFFFFF, 0x3F3F46)
     static let border = dynamic(0xE4E4E7, 0x2E2E33)
     static let text = dynamic(0x18181B, 0xF4F4F5)
     static let body = dynamic(0x3F3F46, 0xD4D4D8)
     /// The lightest text used anywhere; still 4.5:1 on cards and fills.
-    static let mutedHex: Palette.Shade = (0x6B6B74, 0xA1A1AA)
+    static let mutedHex: Shade = (0x6B6B74, 0xA1A1AA)
     static let muted = dynamic(mutedHex.light, mutedHex.dark)
 
-    // The shades of the accent. See `Palette`.
-    static let brand = branded { $0.brand }
-    static let accent = branded { $0.accent }
-    /// Baruch's, also inside a host with an accent of its own.
-    static let ownAccent = dynamic(Brand.Accent.baruch.light, Brand.Accent.baruch.dark)
-    static let brandPressed = branded { $0.pressed }
-    static let brandText = branded { $0.text }
-    static let brandTint = branded { $0.tint }
-    static let brandWash = branded { $0.wash }
-    static let brandBorder = branded { $0.border }
+    /// Behind white words, so it is about as dark in both.
+    static let brandHex: Shade = (0x0F766E, 0x0F766E)
+    static let brand = dynamic(brandHex.light, brandHex.dark)
+    /// For thin or small things (progress, carets), where the button colour is too dark on black.
+    static let accent = dynamic(0x0F766E, 0x2DD4BF)
+    static let brandPressedHex: Shade = (0x115E59, 0x0B5F59)
+    static let brandPressed = dynamic(brandPressedHex.light, brandPressedHex.dark)
+    static let brandTextHex: Shade = (0x115E59, 0x5EEAD4)
+    static let brandText = dynamic(brandTextHex.light, brandTextHex.dark)
+    static let brandTintHex: Shade = (0xE3F6F3, 0x122B2A)
+    static let brandTint = dynamic(brandTintHex.light, brandTintHex.dark)
+    static let brandWashHex: Shade = (0xF4FBFA, 0x131F1F)
+    static let brandWash = dynamic(brandWashHex.light, brandWashHex.dark)
+    static let brandBorder = dynamic(0xB9E3DD, 0x21504C)
 
     static let recording = dynamic(0xE11D48, 0xFB5D7C)
     static let amberText = dynamic(0x92400E, 0xFCD34D)
@@ -43,14 +49,9 @@ enum Theme {
     static let innerRadius: CGFloat = 12
     static let sheetRadius: CGFloat = 24
 
-    private static func dynamic(_ light: UInt32, _ dark: UInt32) -> Color { dynamic { (light, dark) } }
-
-    private static func branded(_ shade: @escaping @Sendable (Palette) -> Palette.Shade) -> Color { dynamic { shade(Brand.current.palette) } }
-
-    /// Asked again each time it is drawn.
-    private static func dynamic(_ shade: @escaping @Sendable () -> Palette.Shade) -> Color {
+    private static func dynamic(_ light: UInt32, _ dark: UInt32) -> Color {
         Color(nsColor: NSColor(name: nil) { appearance in
-            rgb(appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? shade().dark : shade().light)
+            rgb(appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? dark : light)
         })
     }
 

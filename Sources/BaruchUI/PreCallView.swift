@@ -22,7 +22,6 @@ public struct PreCallView: View {
     @Binding var setup: CallSetup
     let actions: PreCallActions
     @State private var showsDetails: Bool
-    @State private var isOnCredit = false
     @State private var isPicking = false
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.explainsScreenPrivacy) private var explainsPrivacy
@@ -42,7 +41,6 @@ public struct PreCallView: View {
                     startButton
                     sourceMenu
                 }
-                if Brand.current.name != Self.ownName { credit }
                 StartNotices()
             }
             .frame(maxWidth: 480)
@@ -65,22 +63,6 @@ public struct PreCallView: View {
                 .accessibilityAddTraits(.isHeader)
                 .padding(.top, 14)
         }
-    }
-
-    private static let ownName = "Baruch"
-
-    /// In another app only. Its mark keeps its own teal there.
-    private var credit: some View {
-        Link(destination: URL(string: "https://github.com/nelashvili/baruch")!) {
-            HStack(spacing: 5) {
-                BaruchGlyph().frame(width: 12, height: 12)
-                Text("Powered by \(Self.ownName)").font(.system(size: 11)).foregroundStyle(Theme.muted).underline(isOnCredit)
-            }
-            .contentShape(.rect)
-        }
-        .buttonStyle(.plain)
-        .pointerStyle(.link)
-        .onHover { isOnCredit = $0 }
     }
 
     // MARK: Form
@@ -118,11 +100,7 @@ public struct PreCallView: View {
                         .buttonStyle(PillButtonStyle(kind: .quiet))
                         .help("Download a more accurate Hebrew model")
                 }
-                if model.languages.count > 3 {
-                    Picker("Language", selection: $setup.language) { ForEach(model.languages) { Text($0.label).tag($0) } }.labelsHidden()
-                } else {
-                    PillTabs(title: "Language", options: model.languages.map { ($0.label, $0) }, selection: $setup.language)
-                }
+                PillTabs(title: "Language", options: LanguageSetting.allCases.map { ($0.label, $0) }, selection: $setup.language)
             }
             Divider().overlay(Theme.border)
             Button { showsDetails.toggle() } label: {
@@ -133,17 +111,17 @@ public struct PreCallView: View {
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
-            .help("Optional. Helps \(Brand.current.name) suggest better answers.")
+            .help("Optional. Helps \(Brand.name) suggest better answers.")
             .accessibilityLabel("Your name and background").accessibilityValue(showsDetails ? "Expanded" : "Collapsed")
             if showsDetails {
                 Divider().overlay(Theme.border)
-                row("Your name") { field("Your name", prompt: "So \(Brand.current.name) knows when they ask you", text: $setup.userName) }
+                row("Your name") { field("Your name", prompt: "So \(Brand.name) knows when they ask you", text: $setup.userName) }
                 Divider().overlay(Theme.border)
                 background
             }
             if let files = actions.files {
                 Divider().overlay(Theme.border)
-                row("Files", detail: setup.isProactive ? Text("\(Brand.current.name) looks in them when the talk needs it.") : Text("\(Brand.current.name) looks in them when you ask.")) {
+                row("Files", detail: setup.isProactive ? Text("\(Brand.name) looks in them when the talk needs it.") : Text("\(Brand.name) looks in them when you ask.")) {
                     Button("Add…") { isPicking = true }.buttonStyle(PillButtonStyle()).accessibilityLabel("Add files…")
                         .help("PDF, Word, RTF, Markdown or text. You can also drop files here, or write their path in the background notes.")
                 }

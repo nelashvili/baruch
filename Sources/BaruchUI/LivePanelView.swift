@@ -259,7 +259,7 @@ public struct LivePanelView: View {
             if actions.files != nil {
                 Button("Add files…", systemImage: "paperclip") { isPicking = true }
                     .buttonStyle(IconButtonStyle()).disabled(!takesFiles)
-                    .help("Add files that \(Brand.current.name) looks in during the call. You can also drop them here.")
+                    .help("Add files that \(Brand.name) looks in during the call. You can also drop them here.")
             }
             menu
         }
@@ -295,10 +295,10 @@ public struct LivePanelView: View {
                 Group {
                     switch reason {
                     case .chosen: Text("You chose this for people in one room. No app is recorded.")
-                    case .noPermission: Text("\(Brand.current.name) isn't allowed to record the sound of apps, so others on a call may be missing.")
+                    case .noPermission: Text("\(Brand.name) isn't allowed to record the sound of apps, so others on a call may be missing.")
                     }
                     if !call.knowsUserVoice, call.answersAutomatically, call.hasClaude {
-                        Text("\(Brand.current.name) doesn't know your voice yet, so suggested answers only come when you ask for one.")
+                        Text("\(Brand.name) doesn't know your voice yet, so suggested answers only come when you ask for one.")
                     }
                 }
                 .font(.system(size: 11)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
@@ -328,7 +328,7 @@ public struct LivePanelView: View {
             }
             if let setLanguage = actions.setLanguage {
                 Picker("Language", selection: Binding { call.language } set: { setLanguage($0) }) {
-                    ForEach(LanguageSetting.own) { option in
+                    ForEach(LanguageSetting.allCases) { option in
                         Text(option == .automatic ? call.detectedLanguage.map { String(localized: "Automatic (\($0.label) now)") } ?? option.label : option.label).tag(option)
                     }
                 }
@@ -346,7 +346,8 @@ public struct LivePanelView: View {
                     Section("Displays") { sources(.display) }
                 }
             }
-            ScreenPrivacyToggle()
+            Divider()
+            SettingsLink { Text("Settings…") }
         } label: {
             Label("More", systemImage: "ellipsis")
         }

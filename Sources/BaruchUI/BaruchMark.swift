@@ -160,25 +160,17 @@ public struct MenuBarIcon: View {
     }
 
     private var label: String {
-        let name = Brand.current.name
+        let name = Brand.name
         if let status { return "\(name), \(status.label)" }
         return callDetected ? String(localized: "\(name), call detected") : name
     }
 
     private var image: NSImage {
         let badge = status != nil || callDetected
-        let mark = Brand.current.mark
         let image = NSImage(size: NSSize(width: badge ? 26 : 18, height: 18), flipped: true) { _ in
             NSColor.black.set()
             let box = CGRect(x: 0, y: 0, width: 18, height: 18)
-            if let mark {
-                let scale = min(box.width / mark.size.width, box.height / mark.size.height)
-                let size = CGSize(width: mark.size.width * scale, height: mark.size.height * scale)
-                mark.draw(in: CGRect(x: box.midX - size.width / 2, y: box.midY - size.height / 2, width: size.width, height: size.height),
-                          from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
-            } else {
-                NSBezierPath(cgPath: Art100(ReedArt.glyph).path(in: box).cgPath).fill()
-            }
+            NSBezierPath(cgPath: Art100(ReedArt.glyph).path(in: box).cgPath).fill()
             switch status {
             case nil where callDetected:
                 let ring = NSBezierPath(ovalIn: NSRect(x: 20.75, y: 6.75, width: 4.5, height: 4.5))
@@ -201,20 +193,13 @@ struct MarkTile: View {
     var size: CGFloat = 48
 
     var body: some View {
-        Group {
-            if let mark = Brand.current.mark { Image(nsImage: mark).resizable().scaledToFit() } else { Art100(ReedArt.glyph) }
-        }
+        Art100(ReedArt.glyph)
         .foregroundStyle(Theme.brandText)
         .padding(size * 0.2)
         .frame(width: size, height: size)
         .background(Theme.brandTint, in: .rect(cornerRadius: size / 3, style: .continuous))
         .accessibilityHidden(true)
     }
-}
-
-/// Baruch's own mark in Baruch's own teal, whatever the host's brand.
-struct BaruchGlyph: View {
-    var body: some View { Art100(ReedArt.glyph).fill(Theme.ownAccent).accessibilityHidden(true) }
 }
 
 extension CallStatus {

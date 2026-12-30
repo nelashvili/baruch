@@ -12,7 +12,7 @@ extension WindowPlaceTests {
         func update() { NotificationCenter.default.post(name: NSApplication.didUpdateNotification, object: NSApp) }
         let first = window(), privacy = ScreenPrivacy.shared, usual = first.sharingType
         update()
-        #expect(first.sharingType == usual && usual != .none)  // A host's window: not touched.
+        #expect(first.sharingType == usual && usual != .none)  // Not started: not touched.
 
         privacy.start()
         defer { privacy.stop() }

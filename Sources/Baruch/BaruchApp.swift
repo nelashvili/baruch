@@ -22,7 +22,6 @@ struct BaruchApp: App {
         let model = AppModel(store: AutomatedRun.isRequested ? nil : FolderStore())
         model.isUnattended = AutomatedRun.isRequested
         _model = State(initialValue: model)
-        ScreenPrivacy.shared.isInSettings = true
         let session = model.session
         session.readsAnyTab = AutomatedRun.readsAnyTab
         CleanExit.willQuit = { model.willQuit() }

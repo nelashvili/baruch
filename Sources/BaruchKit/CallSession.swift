@@ -71,7 +71,7 @@ public final class CallSession {
     package var notesLanguage: NotesLanguage { NotesLanguage(rawValue: (languageChoice.fixed ?? mainLanguage).rawValue) ?? .english }
     /// What to listen for. A language other than these two can't be told apart, so it has to be the one picked.
     var spokenChoice: LanguageChoice {
-        [.english, .hebrew].contains(languageChoice) && HostSettings.languages.contains(.hebrew) ? .automatic : languageChoice
+        [.english, .hebrew].contains(languageChoice) ? .automatic : languageChoice
     }
     /// What most of the call is in, by the number of words, so notes don't change language with every speaker.
     private var mainLanguage: CallLanguage {
@@ -226,7 +226,7 @@ public final class CallSession {
     }
 
     private static var needsRecordingPermission: String {
-        String(localized: "\(permissionName) needs Screen & System Audio Recording permission. Turn it on in System Settings > Privacy & Security, then reopen the app.")
+        String(localized: "\(productName) needs Screen & System Audio Recording permission. Turn it on in System Settings > Privacy & Security, then reopen the app.")
     }
 
     func refreshApps() async {
@@ -301,10 +301,9 @@ public final class CallSession {
             appName = NSRunningApplication.runningApplications(withBundleIdentifier: appID).first?.localizedName ?? String(localized: "Meeting")
             guard CGPreflightScreenCaptureAccess() else { throw SessionError(.noRecordingPermission, Self.needsRecordingPermission) }
         }
-        if HostSettings.microphoneFile != nil { usesMicrophone = false }
         let hasMicrophone = usesMicrophone ? await AVCaptureDevice.requestAccess(for: .audio) : true
         guard hasMicrophone else {
-            throw SessionError(.noMicrophonePermission, String(localized: "\(permissionName) needs Microphone permission. Turn it on in System Settings > Privacy & Security."))
+            throw SessionError(.noMicrophonePermission, String(localized: "\(productName) needs Microphone permission. Turn it on in System Settings > Privacy & Security."))
         }
         try Task.checkCancellation()
         language = languageChoice.fixed ?? .english
@@ -407,7 +406,6 @@ public final class CallSession {
         keepSaving()
         if takesNotes { startNotes() }
         onBegin()
-        if let file = HostSettings.microphoneFile { play(file, as: .me, at: Date()) }
     }
 
     /// Ends the call, or gives up one that is still getting ready. That one leaves nothing behind, and `state` is `idle` when
@@ -1040,11 +1038,6 @@ public final class CallSession {
                 try file.read(into: buffer)
                 tracker?.feed(buffer)
                 try transcriber.feed(buffer)
-            }
-            // A microphone doesn't end: the last sentence is over once it is quiet.
-            while HostSettings.microphoneFile != nil, let silence = Self.silence {
-                try await Task.sleep(for: .milliseconds(100))
-                try transcriber.feed(silence)
             }
         }
     }

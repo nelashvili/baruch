@@ -138,7 +138,8 @@ public struct CallReportView: View {
     private var more: some View {
         Menu {
             Button("Save with Transcript as Markdown…", action: actions.exportMarkdown).keyboardShortcut("e")
-            ScreenPrivacyToggle()
+            Divider()
+            SettingsLink { Text("Settings…") }
             Divider()
             Button("Delete…", role: .destructive, action: actions.delete)
         } label: { Label("More", systemImage: "ellipsis") }
@@ -213,7 +214,7 @@ public struct CallReportView: View {
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                none("\(Brand.current.name) found these. Nobody said them on the call, and they aren't in what you email, copy or share.")
+                none("\(Brand.name) found these. Nobody said them on the call, and they aren't in what you email, copy or share.")
             }
         }
     }

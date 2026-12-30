@@ -118,9 +118,8 @@ public final class AppModel {
         self.unlocking = unlocking
         (self.session, self.library) = (session, library)
         let defaults = HostSettings.defaults
-        WindowPlace.defaults = defaults
         // Whole before it is assigned: a later change would be saved as the user's choice, also when it came from a launch argument.
-        var setup = CallSetup(language: defaults.string(forKey: Key.language).flatMap(LanguageSetting.init).flatMap { HostSettings.languages.contains($0) ? $0 : nil } ?? HostSettings.languages.first ?? .automatic,
+        var setup = CallSetup(language: defaults.string(forKey: Key.language).flatMap(LanguageSetting.init) ?? .automatic,
                           userName: defaults.string(forKey: Key.userName) ?? NSFullUserName())
         setup.provider = Self.picked
         setup.model = Self.storedModel(of: setup.provider)
@@ -264,7 +263,7 @@ public final class AppModel {
 
     func open() async {
         // Whoever isn't asked isn't marked as asked either, so a Hebrew keyboard added later brings the question.
-        showsHebrewSetup = HostSettings.offersHebrewAtFirst && !defaults.bool(forKey: Key.setupDone) && HebrewUse.isLikely
+        showsHebrewSetup = !defaults.bool(forKey: Key.setupDone) && HebrewUse.isLikely
         await library.load()
         isLoaded = true
         tellOpened()
@@ -369,7 +368,7 @@ public final class AppModel {
         var form = PreCall(apps: session.apps.map { app in
             MeetingApp(id: app.bundleIdentifier, name: app.applicationName,
                        icon: NSRunningApplication(processIdentifier: app.processID)?.icon)
-        }, automaticApp: automaticApp, account: account, problems: problems, hebrewModelReady: hebrew.hasWhisper && hebrew.download == .done, heardHebrew: heardHebrew, languages: HostSettings.languages, isStarting: session.state == .preparing, isWaiting: isWaiting)
+        }, automaticApp: automaticApp, account: account, problems: problems, hebrewModelReady: hebrew.hasWhisper && hebrew.download == .done, heardHebrew: heardHebrew, isStarting: session.state == .preparing, isWaiting: isWaiting)
         if !isLive { (form.files, form.typedFiles) = (shelf.shown, shelf.typed) }  // Then they are those of the call.
         return form
     }
@@ -503,7 +502,7 @@ public final class AppModel {
         call.files = shelf.shown
         call.translation = LiveTranslation(
             language: session.translator.into.flatMap { LanguageSetting(rawValue: $0.rawValue) }, isShown: session.showsTranslation,
-            choices: session.languageChoice == .automatic && HostSettings.languages.contains(.hebrew) ? [.hebrew, .english] : [],
+            choices: session.languageChoice == .automatic ? [.hebrew, .english] : [],
             // Claude may make the download needless, so nobody is asked for it before that is known.
             state: (callProvider == .claude && session.mayGetTranslator ? nil : session.translator.neededDownload).map { .needsDownload(from: $0.from, to: $0.to) } ?? .ready,
             questions: session.translator.questions)
@@ -539,7 +538,6 @@ public final class AppModel {
         callProvider = setup.provider
         Usage.provider = setup.provider.usage
         isCallTold = true
-        WindowPlace.callBegan()
     }
 
     /// Of the call going on, whatever is picked for the next.
@@ -572,7 +570,6 @@ public final class AppModel {
         shelf.clear(notes: setup.background)
         for (path, value) in usual { session[keyPath: path] = value }
         usual = [:]
-        WindowPlace.callEnded()
         // A line or two may be English that was misheard.
         if !heardHebrew, session.lines.count(where: { $0.isFinal && $0.language == .hebrew }) > 2 {
             heardHebrew = true

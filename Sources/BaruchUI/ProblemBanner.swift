@@ -67,7 +67,7 @@ public struct ProblemBanner: View {
 
     /// Settings has the model that Claude writes with.
     private var pointsToModels: Bool {
-        guard provider == .claude, ScreenPrivacy.shared.isInSettings, case .usageLimit(_, let limit) = problem else { return false }
+        guard provider == .claude, case .usageLimit(_, let limit) = problem else { return false }
         return limit != .spending
     }
 
@@ -92,8 +92,8 @@ public struct ProblemBanner: View {
 
     private var title: String {
         switch problem {
-        case .microphonePermission: String(localized: "\(Brand.current.name) can't use the microphone")
-        case .screenRecordingPermission: String(localized: "\(Brand.current.name) can't hear the meeting")
+        case .microphonePermission: String(localized: "\(Brand.name) can't use the microphone")
+        case .screenRecordingPermission: String(localized: "\(Brand.name) can't hear the meeting")
         case .claudeNotInstalled: String(localized: "\(provider.label) isn't installed")
         case .claudeNotLoggedIn: String(localized: "\(provider.label) isn't logged in")
         case .usageLimit(_, .fiveHour): String(localized: "\(aiName)'s five-hour limit is reached")
@@ -115,12 +115,12 @@ public struct ProblemBanner: View {
     }
 
     private var message: String {
-        let name = Brand.current.name, listed = Brand.current.permissionName ?? name
+        let name = Brand.name
         switch problem {
         case .microphonePermission:
-            return String(localized: "Without it, your side of the call is missing. Turn on \(listed) under Microphone in System Settings.")
+            return String(localized: "Without it, your side of the call is missing. Turn on \(name) under Microphone in System Settings.")
         case .screenRecordingPermission:
-            return String(localized: "Meeting sound comes through Screen & System Audio Recording. Turn on \(listed) there, then reopen the app.")
+            return String(localized: "Meeting sound comes through Screen & System Audio Recording. Turn on \(name) there, then reopen the app.")
         case .claudeNotInstalled where provider == .codex:
             return String(localized: "Install Codex CLI, then run “codex login” in Terminal to enable notes and answers.")
         case .claudeNotLoggedIn where provider == .codex:

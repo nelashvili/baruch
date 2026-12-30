@@ -27,7 +27,7 @@ import Testing
         try Data().write(to: folder.appending(path: "ggml-ivrit-turbo.bin"))
         #expect(HebrewModel.isReady)
 
-        // Homebrew's must not step in for a host's own that is missing.
+        // Homebrew's must not step in for the app's own that is missing.
         Engines.configure(modelFolder: folder, whisperServer: folder.appending(path: "missing"))
         #expect(!HebrewModel.hasWhisper)
     }
@@ -61,7 +61,7 @@ import Testing
             for i in 0..<200 {
                 group.addTask {
                     if i.isMultiple(of: 2) { Engines.configure(modelFolder: URL(filePath: "/a"), whisperServer: URL(filePath: "/a/server")) }
-                    // Never one host's folder with another's server.
+                    // Never one setting's folder with another's server.
                     let files = Engines.files
                     #expect((files.modelFolder.path == "/a") == (files.whisperServer != nil))
                 }
