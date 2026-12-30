@@ -48,6 +48,7 @@ priv fn Session.is_late(s: Session, w: World, time: f64) -> bool { if s.answers_
 /// Lines may come slightly out of order. One that may be the user's own gets no answer by itself, and doesn't count as a reply either.
 pub fn Session.note(mut s: Session, mut w: World, line: NoteLine, may_be_user: bool) {
     if s.is_over || line.text.len() == 0 { return }
+    s.pauses_before = .Some(s.pauses.clone())
     let place = 0u64
     for i in 0..s.note_lines.len() { if s.note_lines[i].time <= line.time { place = i + 1 } }
     let _ = try s.note_lines.insert(place, line.clone())
@@ -62,6 +63,7 @@ pub fn Session.note(mut s: Session, mut w: World, line: NoteLine, may_be_user: b
         words: baruch_core.text.word_count(line.text).to_i64(), asks, is_whole: last == b"." || last == b"?" || last == b"!",
     }))
     s.lookups_hear(mut w, line, s.spoken_in(line.text), s.is_late(w, line.time))
+    s.pauses_before = .None
 }
 
 /// Who said which lines, by their number.

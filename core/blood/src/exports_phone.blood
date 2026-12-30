@@ -57,6 +57,7 @@ pub fn phone_step(handle: u64, input: [u8], level: i32) -> i64 {
     phone.world.finders = std.hot.try_box_take<baruch_core.phone.Finders>(finders) ?? baruch_core.phone.Finders.new()
     let care = std.num.max(level, 0).to_u64()
     let failed: Option<str> = if came.id != 0 { .Some(baruch_core.text.text_of(came.body)) } else { .None }
+    phone.world.level = care
     match came.kind {
         0 => phone.step(.Perform { json: came.body }, care),
         1 => phone.step(.Reply { id: came.id, json: came.body }, care),

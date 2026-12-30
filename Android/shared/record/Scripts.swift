@@ -32,9 +32,9 @@ func voice(_ who: Int, _ chance: inout Chance) -> [Double] { (0..<12).map { i in
 
 extension Case {
     /// Heard just now.
-    func say(_ text: String, me: Bool = false, language: String = "english", voice: [Double]? = nil, late: Double = 0) {
+    func say(_ text: String, me: Bool = false, language: String = "english", voice: [Double]? = nil, late: Double = 0, long: Double = 5) {
         let end = 1_790_000_000 + Double(millisecond) / 1000 - late
-        var line: [String: Any] = ["isMe": me, "text": text, "began": end - 3.5, "ended": end, "language": language]
+        var line: [String: Any] = ["isMe": me, "text": text, "began": end - long, "ended": end, "language": language]
         if let voice { line["voice"] = voice }
         tell("line", ["line": line])
     }

@@ -165,7 +165,8 @@ priv fn Session.listed(mut s: Session, mut w: World, purpose: Purpose) {
 
 /// Whether a request that nobody asked for wouldn't be sent now.
 pub fn Session.is_paused(s: Session, w: World, model: asks.Model, uses_tools: bool) -> bool {
-    s.pauses.is_paused(baruch_core.pauses.Key { model: model.name(), uses_tools }, w.date)
+    let key = baruch_core.pauses.Key { model: model.name(), uses_tools }
+    if s.pauses_before is .Some(before) { before.is_paused(key, w.date) } else { s.pauses.is_paused(key, w.date) }
 }
 
 pub struct Pause {

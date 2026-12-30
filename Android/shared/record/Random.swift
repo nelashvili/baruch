@@ -69,7 +69,7 @@ private func run(_ c: Case, _ given: Chance) {
                 let language = chance.happens(other) ? (main == "english" ? "hebrew" : "english") : main
                 let isMe = microphone || chance.happens(35), who = isMe && !microphone ? (chance.happens(85) ? 0 : 3) : chance.below(people) + (microphone ? 0 : 1)
                 let text = chance.one(language == "hebrew" ? Talk.hebrew : Talk.english)
-                c.say(text, me: isMe, language: language, voice: chance.happens(85) ? voice(who, &chance) : nil, late: chance.one([0, 0, 0, 2, 10, 70]))
+                c.say(text, me: isMe, language: language, voice: chance.happens(85) ? voice(who, &chance) : nil, late: chance.one([0, 0, 0, 2, 10, 70]), long: chance.one([0.5, 2, 3.5, 5, 9, 14, 25]))
                 if !microphone, chance.happens(10) { c.say(text, me: !isMe, language: language, late: 1) }  // The microphone hears the speaker.
             case 70..<74: c.tell("answerNow", chance.happens(40) ? ["text": chance.one(Talk.english)] : [:])
             case 74..<77: c.tell("lookUp")

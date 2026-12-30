@@ -258,6 +258,13 @@ pub fn Session.stop_naming(mut s: Session, mut w: World) {
     s.cancel(mut w, .Names)
 }
 
+/// Another call begins. The last look at this one, if it waited for the one under way, need not wait any longer.
+pub fn Session.leave_naming(mut s: Session, mut w: World) {
+    let waits = s.is_naming && s.last_look is .Some(_)
+    s.stop_naming(mut w)
+    if waits { s.look_again(mut w) }
+}
+
 priv fn Session.look_again(mut s: Session, mut w: World) {
     let .Some(look) = s.last_look.clone() else { return }
     if s.is_last_look { return w.later(s.key, .Named) }

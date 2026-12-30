@@ -477,6 +477,8 @@ pub struct Session {
     // The AI of this call.
     pub account_tools: Vec<str> = []
     pub pauses: baruch_core.pauses.Pauses
+    /// While a line is taken in: as they were before it. What one part asks because of it must not hold up another.
+    pub pauses_before: Option<baruch_core.pauses.Pauses> = .None
     /// By their number in `pauses`.
     pub pause_failures: Vec<Failure> = []
     pub is_counted: bool = false

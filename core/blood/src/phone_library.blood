@@ -163,7 +163,13 @@ pub fn World.failure(w: World, id: str) -> Option<Failure> {
     .None
 }
 
-pub fn World.names_done(mut w: World, session: u64) { for i in 0..w.writings.len() { if w.writings[i].names_of == session && w.writings[i].session == 0 { w.writings[i].is_ready = true } } }
+pub fn World.names_done(mut w: World, session: u64) {
+    for i in 0..w.writings.len() {
+        if w.writings[i].names_of != session || w.writings[i].session != 0 { continue }
+        w.writings[i].is_ready = true
+        w.writings[i].began = w.ms
+    }
+}
 
 priv fn World.writing_by(w: World, session: u64) -> Option<u64> {
     for i in 0..w.writings.len() { if w.writings[i].session == session && w.writings[i].is_written is .None { return .Some(i) } }

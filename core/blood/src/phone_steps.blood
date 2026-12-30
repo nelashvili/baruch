@@ -44,7 +44,6 @@ pub fn Phone.new(up: SetUp, ms: i64, date: f64) -> Phone {
 }
 
 pub fn Phone.step(mut p: Phone, event: Event, level: u64) {
-    p.world.level = level
     p.world.is_careful = level >= CAREFUL
     match event {
         .Perform { json } => p.perform(json),
@@ -177,10 +176,11 @@ priv fn sooner(mut best: Option<(i64, Due)>, at: Option<i64>, due: Due) {
 
 priv fn Phone.next_due(p: Phone) -> Option<(i64, Due)> {
     let best: Option<(i64, Due)> = .None
-    // Of what is due at the same time, what was asked for longest ago comes first. Keeping up tells of the rest.
+    // Of what is due at the same time, what was asked for longest ago comes first.
     for i in 0..p.world.open.len() { sooner(mut best, .Some(p.world.open[i].by), .Request { place: i }) }
     for i in 0..p.sessions.len() {
         let s: view Session = p.sessions[i]
+        sooner(mut best, s.keeps_up_at, .KeepUp { session: s.key })
         sooner(mut best, s.first_notes_at, .FirstNotes { session: s.key })
         for line in s.lines { sooner(mut best, line.held_until, .Held { session: s.key, line: line.n }) }
         if s.has_notes && (!s.is_left || i == p.sessions.len() - 1) {
@@ -190,7 +190,6 @@ priv fn Phone.next_due(p: Phone) -> Option<(i64, Due)> {
         }
         sooner(mut best, s.translations.wake_at(), .Translation { session: s.key })
         sooner(mut best, if s.last_look is .Some(look) { .Some(look.by) } else { .None }, .Names { session: s.key })
-        sooner(mut best, s.keeps_up_at, .KeepUp { session: s.key })
         sooner(mut best, s.translates_until, .LastWords)
     }
     best
@@ -387,7 +386,7 @@ priv fn Phone.do_command(mut p: Phone, c: Command) {
         let .Some(start) = c.start else { return }
         if p.sessions[last].stage != .Idle { return }
         // A last look for the names of the call before goes on, but no other.
-        if !is_careful && !p.sessions[last].is_last_look { p.sessions[last].stop_naming(mut p.world) }
+        if !is_careful && !p.sessions[last].is_last_look { p.sessions[last].leave_naming(mut p.world) }
         let s = Session.new(mut p.world, start.id)
         p.world.current = s.key
         // Files that were given before the call are for it.

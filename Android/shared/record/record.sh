@@ -45,7 +45,8 @@ if [ $# = 3 ]; then
     seq $((1000 + $2)) $((1000 + $3)) | xargs -P 6 -I{} bash -c 'one {}'
     file=$1
 else
-    (seq 0 $(($("$out/.build/release/Recorder" list) - 1)); seq 1000 1009) | xargs -P 6 -I{} bash -c 'one {}'
+    # In 1847 a limit ends with a line that calls for both a topic check and a lookup.
+    (seq 0 $(($("$out/.build/release/Recorder" list) - 1)); seq 1000 1009; echo 1847) | xargs -P 6 -I{} bash -c 'one {}'
     file=$root/core/fixtures/phone-calls.jsonl
 fi
 ls "$out/said" | sort -n | sed "s#^#$out/said/#" | xargs cat > "$file"
