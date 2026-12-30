@@ -6,7 +6,16 @@ import Testing
 
 /// Holds what is shown, found and shared of saved calls in Blood to the Swift it was ported from, on made-up calls.
 @Suite struct SavedCallInBothLanguages {
-    /// Few of them, because other tests wait fixed times and need the processor. All with THOROUGH=1.
+    /// In a process of its own and one after the other: together they would keep the other tests, some of which wait fixed times, from running.
+    @Test func bothLanguagesAgree() async {
+        await #expect(processExitsWith: .success) {
+            let all = SavedCallInBothLanguages()
+            all.callsAreTheSame()
+            all.searchFindsTheSame()
+        }
+    }
+
+    /// All of them with THOROUGH=1.
     static func rounds(_ count: Int) -> Int { ProcessInfo.processInfo.environment["THOROUGH"] == nil ? count / 20 : count }
 
     private static let pieces = ["Maya", "maya", "the plan", " ", " ", " ", "\n", "\n- ", "\r\n", "- ", "](", "][", "]:", "[[", "<", ">", "&", "é", "e\u{301}", "É", "Straße", "SS", "İ", "i", "שלום", "שָׁלוֹם", "ﬁ", "fi", "Σ", "ς", "👍🏽", "👍", "ä", "a",
@@ -35,7 +44,7 @@ import Testing
 
     private static func same(_ a: String?, _ b: String?) -> Bool { a.map { Array($0.utf8) } == b.map { Array($0.utf8) } }
 
-    @Test func callsAreTheSame() {
+    func callsAreTheSame() {
         var random = SystemRandomNumberGenerator()
         for _ in 0..<Self.rounds(3_000) {
             let call = Self.call(&random)
@@ -49,7 +58,7 @@ import Testing
         }
     }
 
-    @Test func searchFindsTheSame() {
+    func searchFindsTheSame() {
         var random = SystemRandomNumberGenerator()
         for _ in 0..<Self.rounds(20_000) {
             var call = SavedCall(id: UUID(), title: "", appName: "Zoom", began: Date(timeIntervalSinceReferenceDate: 0), duration: 0, isHebrew: false)

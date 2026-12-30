@@ -6,7 +6,30 @@ import Testing
 /// Holds what moved to Blood to the Swift it was ported from, on made-up text with letters of every kind. Not on marks
 /// without a letter before them, where Foundation and Blood differ in ways that no real text shows.
 struct BothLanguages {
-    /// Few of them, because other tests wait fixed times and need the processor. All with THOROUGH=1.
+    /// In a process of its own and one after the other: together they would keep the other tests, some of which wait fixed times, from running.
+    @Test func bothLanguagesAgree() async {
+        await #expect(processExitsWith: .success) {
+            let all = BothLanguages()
+            all.wordsAreTheSame()
+            all.namesMatchTheSame()
+            all.renamingIsTheSame()
+            all.repliesAreReadTheSame()
+            all.correctionsAreTheSame()
+            all.memoryIsTheSame()
+            all.jsonIsFoundTheSame()
+            all.promptsAreTheSame()
+            all.factsAreTheSame()
+            all.queriesAreJudgedTheSame()
+            try all.cuesAreTheSame()
+            all.limitsAreTheSame()
+            all.modelsArePickedTheSame()
+            all.pausesAreTheSame()
+            try all.filesAreReadTheSame()
+            try all.wordsOfFilesAreFoundTheSame()
+        }
+    }
+
+    /// All of them with THOROUGH=1.
     static func rounds(_ count: Int) -> Int { ProcessInfo.processInfo.environment["THOROUGH"] == nil ? count / 20 : count }
 
     static let alphabets = [
@@ -26,7 +49,7 @@ struct BothLanguages {
     /// The same bytes, not only equal texts.
     static func same(_ a: [String], _ b: [String]) -> Bool { a.map { Array($0.utf8) } == b.map { Array($0.utf8) } }
 
-    @Test func wordsAreTheSame() {
+    func wordsAreTheSame() {
         var random = SystemRandomNumberGenerator()
         for _ in 0..<Self.rounds(3_000) {
             let text = Self.text(&random), blood = SpeakerNamer.words(text), swift = SpeakerNamesInSwift.words(text)
@@ -35,7 +58,7 @@ struct BothLanguages {
         }
     }
 
-    @Test func namesMatchTheSame() {
+    func namesMatchTheSame() {
         var random = SystemRandomNumberGenerator()
         for _ in 0..<Self.rounds(3_000) {
             let (a, b, others) = (Self.text(&random, 8), Self.text(&random, 8), Bool.random())
@@ -43,7 +66,7 @@ struct BothLanguages {
         }
     }
 
-    @Test func renamingIsTheSame() {
+    func renamingIsTheSame() {
         var random = SystemRandomNumberGenerator()
         for _ in 0..<Self.rounds(3_000) {
             let was = Self.text(&random, 4), more = [Self.text(&random, 3) + was, was + Self.text(&random, 3), Self.text(&random, 5)]
@@ -53,7 +76,7 @@ struct BothLanguages {
         }
     }
 
-    @Test func repliesAreReadTheSame() {
+    func repliesAreReadTheSame() {
         var random = SystemRandomNumberGenerator()
         for _ in 0..<Self.rounds(3_000) {
             let text = Self.text(&random, 40), marked = Self.text(&random, 6) + ["- ", "+ ", "\n- ", "\n + ", "<line>", "</line>", "“", "”", "\"", "\n\n", " ["].randomElement(using: &random)! + text
@@ -68,7 +91,7 @@ struct BothLanguages {
         }
     }
 
-    @Test func correctionsAreTheSame() {
+    func correctionsAreTheSame() {
         var random = SystemRandomNumberGenerator()
         for _ in 0..<Self.rounds(3_000) {
             // A carriage return that ends up before a line feed is one character with it, and Swift then skips one.
@@ -80,7 +103,7 @@ struct BothLanguages {
         }
     }
 
-    @Test func memoryIsTheSame() {
+    func memoryIsTheSame() {
         var random = SystemRandomNumberGenerator()
         for _ in 0..<300 {
             var memory = CallMemory(), swift = CallMemoryInSwift(facts: [])
@@ -96,7 +119,7 @@ struct BothLanguages {
         }
     }
 
-    @Test func jsonIsFoundTheSame() {
+    func jsonIsFoundTheSame() {
         var random = SystemRandomNumberGenerator()
         let pieces = ["{", "}", "{", "}", "[", "]", ",", ":", "\"a\"", "\"", "\\", "\\\"", " ", "\n", "1", "-2.5e3", "0", "true", "null", "\"\\u05d0\"", "é", "{\"a\":", "\"b\":[", "x"]
         for _ in 0..<Self.rounds(20_000) {
@@ -105,7 +128,7 @@ struct BothLanguages {
         }
     }
 
-    @Test func promptsAreTheSame() {
+    func promptsAreTheSame() {
         var random = SystemRandomNumberGenerator()
         for _ in 0..<Self.rounds(1_000) {
             let texts = (0..<8).map { _ in Self.text(&random, 40) }, name = Bool.random() ? texts[0] : nil
@@ -124,7 +147,7 @@ struct BothLanguages {
         (0..<Int.random(in: 0...most, using: &random)).map { _ in Int.random(in: 0..<8, using: &random) == 0 ? text(&random, 3) : pieces.randomElement(using: &random)! }.joined()
     }
 
-    @Test func factsAreTheSame() {
+    func factsAreTheSame() {
         var random = SystemRandomNumberGenerator()
         let pieces = ["- ", "-", "• ", "* ", " ", "  ", "[", "]", "[", "]", ".", "\n", "\n- ", "A", "the price", "Gmail: ", "12", "3", "1", "٣", "[nothing]"]
         let files = (0..<12).map { CallFiles.Excerpt(file: Recorded.id($0), source: "\($0).pdf", text: "") }
@@ -136,7 +159,7 @@ struct BothLanguages {
         }
     }
 
-    @Test func queriesAreJudgedTheSame() {
+    func queriesAreJudgedTheSame() {
         var random = SystemRandomNumberGenerator()
         let numbers = ["2026", "19", "20", "1", "12", "-", "-", " ", "16", "3", "٣", "５", "2026-12-16", "16-12-2026", "x"]
         let words = ["@", "a", " ", ".", ":", "http", "HTTPS", "://", "www", "site", "ext", "InTitle", "cache", "_", "'", "é", "ש", "1", "-", "\"", "/"]
@@ -154,7 +177,7 @@ struct BothLanguages {
         }
     }
 
-    @Test func cuesAreTheSame() throws {
+    func cuesAreTheSame() throws {
         var random = SystemRandomNumberGenerator()
         let cues = try BloodCues()
         let pieces = ["let me ", "I’ll ", "i'm gonna ", "check", "look ", "for", "that ", "up", "the ", "sales ", "deck ", "about", "not sure ", "what", "can't ", "really ", "recall", "where's ", "my",
@@ -165,7 +188,7 @@ struct BothLanguages {
         }
     }
 
-    @Test func limitsAreTheSame() {
+    func limitsAreTheSame() {
         var random = SystemRandomNumberGenerator()
         let pieces = ["usage limit", "Session limit", "weekly LIMIT", "opus limit", "x", "sonnet", " limit", " ", "spend limit", " unavailable", "hit your limit", "credit balance", "usage credits", " required", "quota", "rate limit",
                       "timed out", "network", "overloaded", "model", " is not available", "api error: 5", "api error: 4", "ECONNRESET", "\n", "é", "'", "."]
@@ -184,7 +207,7 @@ struct BothLanguages {
         }
     }
 
-    @Test func modelsArePickedTheSame() {
+    func modelsArePickedTheSame() {
         var random = SystemRandomNumberGenerator()
         for _ in 0..<Self.rounds(3_000) {
             let models = (0..<Int.random(in: 0...6, using: &random)).map { AssistantModel(Self.text(&random, of: ["gemini", "opus", "-", "-", "4", "5.6", ".", "2x", "é", "٤"], most: 5), "\($0)") }
@@ -199,7 +222,7 @@ struct BothLanguages {
     }
 
     /// Requests that overlap and end in any way, against the same in Swift after every step.
-    @Test func pausesAreTheSame() {
+    func pausesAreTheSame() {
         var random = SystemRandomNumberGenerator()
         let keys = [RequestPauses.Key(model: "claude-opus-5-6"), .init(model: "haiku"), .init(model: "claude-opus-5-6", usesTools: true), .init(model: "main")]
         for _ in 0..<Self.rounds(150) {
@@ -230,7 +253,7 @@ struct BothLanguages {
         }
     }
 
-    @Test func filesAreReadTheSame() throws {
+    func filesAreReadTheSame() throws {
         var random = SystemRandomNumberGenerator()
         let pieces = ["# ", "#", "## A", "```", "\n", "\n", "\n\n", "\r\n", "\r", "\t", " ", " ", ". ", "word", "Some longer words here. ", "\u{2028}", "é", "חוזה ", "x\u{301}", String(repeating: "abc ", count: 80), String(repeating: "x", count: 301)]
         func described(_ parts: [CallFile.Part]) -> [String] { parts.map { "\($0.page ?? 0)|\($0.heading ?? "-")|\($0.line ?? 0)|\($0.length)|\($0.text)" } }
@@ -240,7 +263,7 @@ struct BothLanguages {
         }
     }
 
-    @Test func wordsOfFilesAreFoundTheSame() throws {
+    func wordsOfFilesAreFoundTheSame() throws {
         var random = SystemRandomNumberGenerator()
         let pieces = ["price", "Prices", "payment", "s", "ing", "ies", "e", "60", "½", " ", " ", " ", "-", "'", "\"", "חוזה", "החוזים", "ובמחיר", "ים", "ם", "ש", "\u{05B8}", "\u{05BE}", "about", "their", "é", "İ", "한국", "\u{1112}\u{1161}\u{11AB}", "_", "."]
         for number in 0..<Self.rounds(2_000) {

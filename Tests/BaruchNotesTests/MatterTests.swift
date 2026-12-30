@@ -50,6 +50,7 @@ struct MatterTests {
         let call = call(fake)
         say(call)
         #expect(await eventually { call.lookups.shown.count == 1 })
+        #expect(await eventually { !fake.runs(.web).isEmpty })  // It is asked for right after the card is shown.
         #expect(fake.runs(.accounts).isEmpty && fake.runs(.sideAgent).count == 1 && fake.runs(.web).count == 1)
         guard let run = fake.runs(.sideAgent).first else { return }
         // Web search runs separately so nothing read from accounts can leave in a query.
