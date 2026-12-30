@@ -6,7 +6,7 @@ import Testing
 @MainActor
 struct RecordedFiles {
     @Test func recordedFilesStillHold() async {
-        await #expect(processExitsWith: .success) { @MainActor in try await RecordedFiles.all().check("files.jsonl", atLeast: 200) }
+        await #expect(processExitsWith: .success) { @MainActor in try await RecordedFiles.all().check("files.jsonl", atLeast: 200, ported: ["words", "forms", "index", "parts", "excerpts", "isTouched", "overview"]) }
     }
 
     /// `text`, or for a PDF the `pages` as read from it.
@@ -42,9 +42,9 @@ struct RecordedFiles {
         var recorded = Recorded()
         recorded.on("words", words) { FileIndex.words($0) }
         recorded.on("forms", forms) { FileIndex.forms($0) }
-        recorded.on("common", [0]) { _ in FileIndex.common.sorted { Array($0.unicodeScalars.map(\.value)).lexicographicallyPrecedes(Array($1.unicodeScalars.map(\.value))) } }
+        recorded.on("common", [0]) { _ in FileIndexInSwift.common.sorted { Array($0.unicodeScalars.map(\.value)).lexicographicallyPrecedes(Array($1.unicodeScalars.map(\.value))) } }
         recorded.on("index", indexes) { given in
-            let index = FileIndex(given.texts)
+            let index = FileIndex { given.texts }
             let scores = index.scores(given.words).map { (String($0.key), ($0.value * 1e9).rounded() / 1e9) }
             return Found(scores: Dictionary(uniqueKeysWithValues: scores), telling: given.words.filter(index.isTelling), together: index.together(Set(given.words)))
         }

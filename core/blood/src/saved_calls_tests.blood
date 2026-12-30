@@ -1,0 +1,43 @@
+namespace baruch_core.calls
+
+priv fn line(time: f64, text: str, translation: Option<str>) -> Line { Line { is_me: false, name: .None, time, text: text.clone(), translation: translation.clone() } }
+
+priv fn call(summary: str) -> Call {
+    Call {
+        language: .English, is_right_to_left: false, title: "Plan", app_name: "Zoom", user_name: "Noa", participants: [], summary: summary.clone(), decisions: [],
+        items: .Some([Item { task: "Send [it](https://x.example)", owner: .Some("Me"), due: .None }]), files: [], lookups: [],
+    }
+}
+
+test "lines are joined until there is a pause or another language" {
+    let all = readable(Transcript { lines: [line(0.0, "a", .None), line(11.9, "b", .None), line(24.0, "c", .None), line(25.0, "d", .Some("D"))], fixes: [] })
+    assert [j.text.clone() for j in all] == ["a b", "c", "d"]
+    assert all[1].first == 2
+}
+
+test "a call is found without case and accents" {
+    let nothing = Transcript { lines: [], fixes: [] }
+    let search = Search { query: "CAFE", title: "Plan", before: ["at the Café"], transcript: nothing, after: [] }
+    assert found(search) == .Some("at the Café")
+    assert found(Search { query: "plan", title: "Plan", before: [], transcript: Transcript { lines: [], fixes: [] }, after: [] }) == .Some("")
+    assert found(Search { query: "x", title: "Plan", before: [], transcript: Transcript { lines: [], fixes: [] }, after: [] }) is .None
+}
+
+test "nothing said becomes a link or HTML" {
+    let shared = Shared { call: call("<b>hi</b> & bye"), date: "16 December" }
+    assert !baruch_core.text.contains(html(shared), "<b>")
+    let text = markdown(Document { call: call("<img src=x>"), began: "", length: "", lines: [] })
+    assert !baruch_core.text.contains(text, "](") && !baruch_core.text.contains(text, "<")
+    assert email(Mail { title: "a&cc=x@y.example", text: "b" }) == "mailto:?subject=a%26cc%3Dx%40y%2Eexample&body=b"
+}
+
+test "whoever gets the notes reads the user's name and not Me" {
+    assert baruch_core.text.contains(plain_text(Shared { call: call("s"), date: "d" }), "(Noa)")
+}
+
+test "a long summary leaves room for what was decided" {
+    let long = ""
+    for _ in 0..500 { long.push("word ") }
+    let text = described(Earlier { time: "t", title: "Plan", people: [], summary: long, decisions: ["Ship it"], open_items: [], path: .None })
+    assert baruch_core.text.contains(text, "Decided: Ship it") && baruch_core.text.count(text) < 1300
+}

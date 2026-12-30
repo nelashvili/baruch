@@ -17,7 +17,7 @@ public struct CoreFunction: Sendable {
                                      orSwift swift: () throws(Failure) -> Answer) throws(Failure) -> Answer {
         guard usesBlood, Self.mode.isBlood else { return try swift() }
         do {
-            let answer = try ask(room: room, write, read)
+            let answer = try Self.ask(room: room, write, read) { call($0, $1, $2, $3) }
             Self.mode.count(failed: false)
             return answer
         } catch {
@@ -46,8 +46,10 @@ public struct CoreFunction: Sendable {
         }
     }
 
-    private func ask<Answer>(room: Int, _ write: (inout Packer) -> Void, _ read: (inout Unpacker) throws -> Answer) throws -> Answer {
-        if Self.mode.isBroken { throw CoreError.unreadable }
+    /// The same for a function that needs more than the input, such as a handle.
+    static func ask<Answer>(room: Int, _ write: (inout Packer) -> Void, _ read: (inout Unpacker) throws -> Answer,
+                            _ call: (UnsafePointer<UInt8>?, Int, UnsafeMutablePointer<UInt8>?, Int) -> Int64) throws -> Answer {
+        if mode.isBroken { throw CoreError.unreadable }
         var input = Packer()
         write(&input)
         func attempt(_ room: Int) throws -> (needed: Int, answer: Answer?) {
@@ -158,4 +160,27 @@ extension CoreFunction {
     public static let usageStep = CoreFunction("usage", baruch_usage_step)
     public static let usageCall = CoreFunction("usage", baruch_usage_call)
     public static let usageProblem = CoreFunction("usage", baruch_usage_problem)
+}
+
+// Saved calls: exports_calls.blood.
+extension CoreFunction {
+    public static let readable = CoreFunction("saved calls", baruch_call_readable)
+    public static let findInCall = CoreFunction("saved calls", baruch_call_find)
+    public static let namesInText = CoreFunction("saved calls", baruch_call_names_in_text)
+    public static let markdown = CoreFunction("saved calls", baruch_call_markdown)
+    public static let withoutLinks = CoreFunction("saved calls", baruch_call_without_links)
+    public static let plainText = CoreFunction("saved calls", baruch_call_plain_text)
+    public static let html = CoreFunction("saved calls", baruch_call_html)
+    public static let email = CoreFunction("saved calls", baruch_call_email)
+    public static let callFileName = CoreFunction("saved calls", baruch_call_file_name)
+    public static let earlierCall = CoreFunction("saved calls", baruch_call_described)
+}
+
+// The files of a call: exports_files.blood. `BloodFileIndex` has the ones with a handle.
+extension CoreFunction {
+    public static let fileParts = CoreFunction("files", baruch_file_parts)
+    public static let fileWords = CoreFunction("files", baruch_file_words)
+    public static let fileSearchWords = CoreFunction("files", baruch_file_search_words)
+    public static let fileForms = CoreFunction("files", baruch_file_forms)
+    public static let chooseParts = CoreFunction("files", baruch_file_choose)
 }

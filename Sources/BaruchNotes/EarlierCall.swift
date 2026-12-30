@@ -1,3 +1,4 @@
+import BaruchBlood
 import Foundation
 
 /// An earlier call of the user's, for one that continues it. Whoever keeps the calls gives them in `CallNotes.Configuration`.
@@ -18,18 +19,19 @@ public struct EarlierCall: Sendable {
 
     /// How many go along, the latest ones.
     public static let most = 20
-    private static let length = 1_200
 
     /// The notes as the side agent gets them, cut to a length that leaves room for the others.
     func described(at path: String?) -> String {
-        func list(_ name: String, _ items: [String]) -> String? { items.isEmpty ? nil : "\(name): " + items.joined(separator: "; ") }
         let time = began.formatted(Date.ISO8601FormatStyle(timeZone: .current).year().month().day().dateSeparator(.dash).time(includingFractionalSeconds: false))
-        func line(_ text: String?, _ length: Int) -> String? { text.map { String($0.split(whereSeparator: \.isNewline).joined(separator: " ").prefix(length)) } }
-        // The summary gets what the rest leaves, so that a long one doesn't cut off what was decided.
-        let with = line(list("With", people), 200), decided = line(list("Decided", decisions), 400), open = line(list("Open", openItems), 300)
-        let left = Self.length - [with, decided, open].reduce(0) { $0 + ($1?.count ?? 0) }
-        let heading = line(title, 200) ?? ""
-        return ["## \(time), \(heading)", with, line("Summary: " + summary, left), decided, open, path.map { "Transcript: \($0)" }].compactMap { $0 }.joined(separator: "\n")
+        return CoreFunction.earlierCall.ask(room: 8192) {
+            $0.put(time)
+            $0.put(title)
+            $0.put(people)
+            $0.put(summary)
+            $0.put(decisions)
+            $0.put(openItems)
+            $0.put(path)
+        } read: { try $0.text() } orSwift: { describedInSwift(at: path, time: time) }
     }
 }
 

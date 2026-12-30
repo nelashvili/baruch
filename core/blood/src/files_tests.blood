@@ -1,0 +1,41 @@
+namespace baruch_core.files
+
+test "a heading says where a part is, and code has none" {
+    let all = parts(.Text { text: "intro\n# Goals ##\nvans\n```\n# not one\n```\n####### no", is_markdown: true })
+    assert all.len() == 2
+    assert all[0].line == .Some(1) && all[0].heading is .None
+    assert all[1].heading == .Some("Goals") && all[1].line is .None
+}
+
+test "a long text is cut after a sentence, and none of it is lost" {
+    let text = ""
+    for _ in 0..70 { text.push("This sentence is about forty letters. ") }
+    let all = parts(.Text { text, is_markdown: false })
+    let length = 0u64
+    for part in all {
+        assert part.length <= 1200
+        assert baruch_core.text.ends_with(part.text, ".")
+        length += part.length
+    }
+    // All but the spaces at the cuts.
+    assert length == 70 * 38 - all.len()
+}
+
+test "a word is found in its other forms" {
+    assert forms("prices") == forms("price")
+    assert forms("שבחוזה")[2] == "חוז"
+    assert words("דו״ח בית־ספר don't") == ["דוח", "בית", "ספר", "dont"]
+}
+
+test "common words say nothing about a file" {
+    let index = Index.of([COMMON, "the depot"])
+    for word in words(COMMON) { assert !index.is_telling(word) }
+    assert index.is_telling("depot") && !index.is_telling("missing")
+}
+
+test "nothing goes along that doesn't fit" {
+    let wanted = Wanted { lengths: [[100, 100, 100]], scores: [[Score { part: 1, score: 5.0 }]], length: 400, fills: false }
+    let chosen = choose(wanted)
+    assert chosen == [Chosen { file: 0, part: 1 }, Chosen { file: 0, part: 2 }]
+    assert choose(Wanted { lengths: [[100]], scores: [[]], length: 100, fills: true }).len() == 0
+}

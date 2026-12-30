@@ -6,6 +6,9 @@ import Testing
 /// Holds what moved to Blood to the Swift it was ported from, on made-up text with letters of every kind. Not on marks
 /// without a letter before them, where Foundation and Blood differ in ways that no real text shows.
 struct BothLanguages {
+    /// Few of them, because other tests wait fixed times and need the processor. All with THOROUGH=1.
+    static func rounds(_ count: Int) -> Int { ProcessInfo.processInfo.environment["THOROUGH"] == nil ? count / 20 : count }
+
     static let alphabets = [
         "abcdefghiXYZ  ''", "éÉe\u{301}\u{308}ßıİŁøﬁ ", "אבגדהוזלמנרשתש\u{5B0}ב\u{5BC}  ", "ابتمحدم\u{64E}ب\u{651} ", "ДанаЁйї ", "田中さんハナﾊﾅカ\u{3099} ", "김민수\u{1100}\u{1161} ",
         "👩🏽\u{200D}💻👍 ", "①½²٣３1 ", "-.,:!?’׳״…\n\r\t\u{A0}\u{200B}\u{2028}\u{85} ", "हिन्दीกำ็ ", "ＤＡＮＡ ａ",
@@ -25,7 +28,7 @@ struct BothLanguages {
 
     @Test func wordsAreTheSame() {
         var random = SystemRandomNumberGenerator()
-        for _ in 0..<3_000 {
+        for _ in 0..<Self.rounds(3_000) {
             let text = Self.text(&random), blood = SpeakerNamer.words(text), swift = SpeakerNamesInSwift.words(text)
             // How accents that stay are written may differ, for example in another order.
             #expect(blood == swift, "\(text.unicodeScalars.map { String($0.value, radix: 16) })")
@@ -34,7 +37,7 @@ struct BothLanguages {
 
     @Test func namesMatchTheSame() {
         var random = SystemRandomNumberGenerator()
-        for _ in 0..<3_000 {
+        for _ in 0..<Self.rounds(3_000) {
             let (a, b, others) = (Self.text(&random, 8), Self.text(&random, 8), Bool.random())
             #expect(SpeakerNamer.matches(a, b, otherScripts: others) == SpeakerNamesInSwift.matches(a, b, otherScripts: others), "\(a.debugDescription) \(b.debugDescription)")
         }
@@ -42,7 +45,7 @@ struct BothLanguages {
 
     @Test func renamingIsTheSame() {
         var random = SystemRandomNumberGenerator()
-        for _ in 0..<3_000 {
+        for _ in 0..<Self.rounds(3_000) {
             let was = Self.text(&random, 4), more = [Self.text(&random, 3) + was, was + Self.text(&random, 3), Self.text(&random, 5)]
             let text = (0..<Int.random(in: 1...6, using: &random)).map { _ in Bool.random() ? was : Bool.random() ? more.randomElement()! : Self.text(&random, 4) }.joined()
             let renaming = Renaming(was: was, name: Bool.random() ? was + "x" : Self.text(&random, 5), others: more)
@@ -52,7 +55,7 @@ struct BothLanguages {
 
     @Test func repliesAreReadTheSame() {
         var random = SystemRandomNumberGenerator()
-        for _ in 0..<3_000 {
+        for _ in 0..<Self.rounds(3_000) {
             let text = Self.text(&random, 40), marked = Self.text(&random, 6) + ["- ", "+ ", "\n- ", "\n + ", "<line>", "</line>", "“", "”", "\"", "\n\n", " ["].randomElement(using: &random)! + text
             #expect(TranscriptLine(speaker: .me, time: .now, text: text).wordCount == RepliesInSwift.wordCount(of: text), "\(text.debugDescription)")
             #expect(Hint.parse(marked) == RepliesInSwift.hints(in: marked), "\(marked.debugDescription)")
@@ -67,7 +70,7 @@ struct BothLanguages {
 
     @Test func correctionsAreTheSame() {
         var random = SystemRandomNumberGenerator()
-        for _ in 0..<3_000 {
+        for _ in 0..<Self.rounds(3_000) {
             // A carriage return that ends up before a line feed is one character with it, and Swift then skips one.
             let heard = Self.text(&random, 3), meant = Self.text(&random, 4).filter { $0 != "\r" }
             let text = (0..<Int.random(in: 1...6, using: &random)).map { _ in [heard, heard.uppercased(), heard.lowercased(), " ", Self.text(&random, 3)].randomElement(using: &random)! }.joined()
@@ -96,7 +99,7 @@ struct BothLanguages {
     @Test func jsonIsFoundTheSame() {
         var random = SystemRandomNumberGenerator()
         let pieces = ["{", "}", "{", "}", "[", "]", ",", ":", "\"a\"", "\"", "\\", "\\\"", " ", "\n", "1", "-2.5e3", "0", "true", "null", "\"\\u05d0\"", "é", "{\"a\":", "\"b\":[", "x"]
-        for _ in 0..<20_000 {
+        for _ in 0..<Self.rounds(20_000) {
             let text = (0..<Int.random(in: 1...24, using: &random)).map { _ in pieces.randomElement(using: &random)! }.joined()
             #expect(JSONFinder.object(in: text) == JSONFinderInSwift.object(in: text), "\(text.debugDescription)")
         }
@@ -104,7 +107,7 @@ struct BothLanguages {
 
     @Test func promptsAreTheSame() {
         var random = SystemRandomNumberGenerator()
-        for _ in 0..<1_000 {
+        for _ in 0..<Self.rounds(1_000) {
             let texts = (0..<8).map { _ in Self.text(&random, 40) }, name = Bool.random() ? texts[0] : nil
             var notes = LiveNotes(), memory = CallMemory()
             (notes.summary, notes.decisions) = (texts[1], [texts[2], texts[3]])
@@ -125,7 +128,7 @@ struct BothLanguages {
         var random = SystemRandomNumberGenerator()
         let pieces = ["- ", "-", "• ", "* ", " ", "  ", "[", "]", "[", "]", ".", "\n", "\n- ", "A", "the price", "Gmail: ", "12", "3", "1", "٣", "[nothing]"]
         let files = (0..<12).map { CallFiles.Excerpt(file: Recorded.id($0), source: "\($0).pdf", text: "") }
-        for _ in 0..<6_000 {
+        for _ in 0..<Self.rounds(6_000) {
             let reply = "- a" + Self.text(&random, of: pieces, most: 16) + "]", most = Int.random(in: 1...4, using: &random)
             #expect(Lookup.facts(in: reply, most: most) == LookupInSwift.facts(in: reply, most: most), "\(reply.debugDescription)")
             #expect(Lookup.facts(in: reply, from: files) == LookupInSwift.facts(in: reply, from: files), "\(reply.debugDescription)")
@@ -137,7 +140,7 @@ struct BothLanguages {
         var random = SystemRandomNumberGenerator()
         let numbers = ["2026", "19", "20", "1", "12", "-", "-", " ", "16", "3", "٣", "５", "2026-12-16", "16-12-2026", "x"]
         let words = ["@", "a", " ", ".", ":", "http", "HTTPS", "://", "www", "site", "ext", "InTitle", "cache", "_", "'", "é", "ש", "1", "-", "\"", "/"]
-        for _ in 0..<6_000 {
+        for _ in 0..<Self.rounds(6_000) {
             for query in [Self.text(&random, of: numbers), Self.text(&random, of: words), Self.text(&random)] {
                 #expect(LookupDecision.isPrivate(query) == LookupInSwift.isPrivate(query), "\(query.debugDescription)")
                 #expect(Self.same([LookupDecision.line(query, most: 9)], [LookupInSwift.line(query, most: 9)]), "\(query.debugDescription)")
@@ -156,7 +159,7 @@ struct BothLanguages {
         let cues = try BloodCues()
         let pieces = ["let me ", "I’ll ", "i'm gonna ", "check", "look ", "for", "that ", "up", "the ", "sales ", "deck ", "about", "not sure ", "what", "can't ", "really ", "recall", "where's ", "my",
                       "BAR", "-", "12", "A", "ו", "ש", "אבדוק", "לא ", "זוכר", "איפה ה", " ", "_", "é", "ß"]
-        for _ in 0..<6_000 {
+        for _ in 0..<Self.rounds(6_000) {
             let text = Self.text(&random, of: pieces, most: 7), language: NotesLanguage = Bool.random() ? .hebrew : .english
             #expect(try cues.isIn(text, isHebrew: language == .hebrew) == LookupCueInSwift.isIn(text, language: language), "\(text.debugDescription)")
         }
@@ -167,7 +170,7 @@ struct BothLanguages {
         let pieces = ["usage limit", "Session limit", "weekly LIMIT", "opus limit", "x", "sonnet", " limit", " ", "spend limit", " unavailable", "hit your limit", "credit balance", "usage credits", " required", "quota", "rate limit",
                       "timed out", "network", "overloaded", "model", " is not available", "api error: 5", "api error: 4", "ECONNRESET", "\n", "é", "'", "."]
         func maybe<T>(_ items: [T]) -> T? { Bool.random(using: &random) ? items.randomElement(using: &random) : nil }
-        for _ in 0..<6_000 {
+        for _ in 0..<Self.rounds(6_000) {
             let text = Self.text(&random, of: pieces, most: 5), status = maybe([200, 400, 429, 499, 500, 529])
             let info = RateLimitInfo(status: maybe(["rejected", "rejected", "allowed"]) ?? "rejected", resetsAt: maybe([1_797_411_907.25]), rateLimitType: maybe(["five_hour", "seven_day", "seven_day_opus", "seven_day_sonnet", "overage", "new"]),
                                      overageStatus: maybe(["allowed", "rejected"]), overageResetsAt: maybe([5.5]), isUsingOverage: maybe([false, false, true]), overageInUse: maybe([false, false, true]), errorCode: maybe(["credits_required", "x"]))
@@ -183,7 +186,7 @@ struct BothLanguages {
 
     @Test func modelsArePickedTheSame() {
         var random = SystemRandomNumberGenerator()
-        for _ in 0..<3_000 {
+        for _ in 0..<Self.rounds(3_000) {
             let models = (0..<Int.random(in: 0...6, using: &random)).map { AssistantModel(Self.text(&random, of: ["gemini", "opus", "-", "-", "4", "5.6", ".", "2x", "é", "٤"], most: 5), "\($0)") }
             let id = Self.text(&random, of: ["gemini", "opus", "-", "4", "5.6"], most: 4), choice = Bool.random() ? id : nil
             #expect(AssistantModel.newest(models) == AssistantModelInSwift.newest(models), "\(models)")
@@ -199,7 +202,7 @@ struct BothLanguages {
     @Test func pausesAreTheSame() {
         var random = SystemRandomNumberGenerator()
         let keys = [RequestPauses.Key(model: "claude-opus-5-6"), .init(model: "haiku"), .init(model: "claude-opus-5-6", usesTools: true), .init(model: "main")]
-        for _ in 0..<150 {
+        for _ in 0..<Self.rounds(150) {
             var blood = RequestPauses(), swift = RequestPauses(), open: [RequestPauses.Ticket] = [], now = Date(timeIntervalSinceReferenceDate: 800_000_000.123)
             for _ in 0..<60 {
                 now += [0, 0, 0.1, 1, 5, 31, 65, 310].randomElement(using: &random)!
@@ -224,6 +227,41 @@ struct BothLanguages {
                 #expect(blood.pause == swift.pauseInSwift)
                 #expect(keys.map { blood.isPaused($0, now: now) } == keys.map { swift.isPausedInSwift($0, now: now) })
             }
+        }
+    }
+
+    @Test func filesAreReadTheSame() throws {
+        var random = SystemRandomNumberGenerator()
+        let pieces = ["# ", "#", "## A", "```", "\n", "\n", "\n\n", "\r\n", "\r", "\t", " ", " ", ". ", "word", "Some longer words here. ", "\u{2028}", "é", "חוזה ", "x\u{301}", String(repeating: "abc ", count: 80), String(repeating: "x", count: 301)]
+        func described(_ parts: [CallFile.Part]) -> [String] { parts.map { "\($0.page ?? 0)|\($0.heading ?? "-")|\($0.line ?? 0)|\($0.length)|\($0.text)" } }
+        for number in 0..<Self.rounds(3_000) {
+            let text = CallFile.Text.plain(Self.text(&random, of: pieces, most: number % 100 == 0 ? 400 : 30), isMarkdown: Bool.random(using: &random))
+            #expect(Self.same(described(CallFile.parts(text)), described(CallFile.partsInSwift(text))), "\(text)")
+        }
+    }
+
+    @Test func wordsOfFilesAreFoundTheSame() throws {
+        var random = SystemRandomNumberGenerator()
+        let pieces = ["price", "Prices", "payment", "s", "ing", "ies", "e", "60", "½", " ", " ", " ", "-", "'", "\"", "חוזה", "החוזים", "ובמחיר", "ים", "ם", "ש", "\u{05B8}", "\u{05BE}", "about", "their", "é", "İ", "한국", "\u{1112}\u{1161}\u{11AB}", "_", "."]
+        for number in 0..<Self.rounds(2_000) {
+            let texts = (0..<Int.random(in: 0...9, using: &random)).map { _ in Self.text(&random, of: pieces, most: 20) }, line = Self.text(&random, of: pieces, most: 15)
+            #expect(Self.same(FileIndex.words(line), FileIndexInSwift.words(line)), "\(line.debugDescription)")
+            let words = FileIndexInSwift.words(line)
+            for word in words { #expect(Self.same(FileIndex.forms(word), FileIndexInSwift.forms(word)), "\(word.debugDescription)") }
+            let blood = try BloodFileIndex(texts), swift = FileIndexInSwift(texts)
+            func near(_ scores: [Int: Double]) -> [Int: Int] { scores.mapValues { Int(($0 * 1e9).rounded()) } }
+            #expect(near(Dictionary(uniqueKeysWithValues: try blood.scores(words).map { ($0.part, $0.score) })) == near(swift.scores(words)), "\(texts) \(words)")
+            #expect(try blood.together(words) == swift.together(Set(words)), "\(texts) \(words)")
+            for word in words { #expect(try blood.isTelling(word) == swift.isTelling(word), "\(texts) \(word)") }
+            // And the files as a whole.
+            guard number % 4 == 0 else { continue }
+            var made: [CallFile] = []
+            for text in texts.prefix(3) { if let file = try? CallFile(name: Self.text(&random, of: pieces, most: 4) + ".txt", text: text) { made.append(file) } }
+            let files = CallFiles(files: made), length = Int.random(in: 0...400, using: &random), fills = Bool.random(using: &random)
+            let chosen = files.chosenInSwift(for: line, length: length, fills: fills)
+            #expect(files.excerpts(for: line, length: length, fills: fills).map(\.text) == chosen.map { made[$0.file].parts[$0.part].text })
+            #expect(files.isTouched(by: line) == made.contains { $0.isTouchedInSwift(by: line) }, "\(made.map(\.name)) \(line.debugDescription)")
+            #expect(Self.same([files.overview(talk: [line, "price"])], [made.map { $0.overviewInSwift(talk: [line, "price"]) }.joined(separator: "\n")]))
         }
     }
 }

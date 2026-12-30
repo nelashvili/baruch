@@ -1,0 +1,384 @@
+namespace baruch_core.calls
+
+// A saved call as it is shown, searched and shared. Files are read and written by the host, so nothing here can lose one.
+
+// MARK: The transcript as it is shown
+
+@derive(bind.Pack)
+pub struct Line {
+    pub is_me: bool
+    pub name: Option<str>
+    /// In seconds.
+    pub time: f64
+    pub text: str
+    pub translation: Option<str>
+}
+
+/// Words that were misheard.
+@derive(bind.Pack)
+pub struct Fix {
+    pub heard: str
+    pub meant: str
+}
+
+@derive(bind.Pack)
+pub struct Transcript {
+    pub lines: Vec<Line>
+    pub fixes: Vec<Fix>
+}
+
+/// Several lines as one, which is like the first of them in all but these.
+@derive(bind.Pack)
+pub struct Joined {
+    pub first: u64
+    pub text: str
+    pub translation: Option<str>
+}
+
+/// Misheard words put right, and one side's lines joined until it pauses or changes language: a line with a translation is never joined to one
+/// without.
+pub fn readable(t: Transcript) -> Vec<Joined> {
+    let result: Vec<Joined> = []
+    for i in 0..t.lines.len() {
+        let line = t.lines[i]
+        let text = line.text.clone()
+        for fix in t.fixes { text = baruch_core.replies.corrected(baruch_core.replies.Correction { heard: fix.heard.clone(), meant: fix.meant.clone(), text }) }
+        let n = result.len()
+        if n > 0 && goes_on(t.lines[result[n - 1].first], line, line.time - t.lines[i - 1].time, result[n - 1].text) {
+            result[n - 1].text = "${result[n - 1].text} $text"
+            if result[n - 1].translation is .Some(before) && line.translation is .Some(more) { result[n - 1].translation = .Some("$before $more") }
+        } else {
+            result.push(Joined { first: i, text, translation: line.translation.clone() })
+        }
+    }
+    result
+}
+
+priv fn goes_on(first: Line, line: Line, pause: f64, text: str) -> bool {
+    first.is_me == line.is_me && same_name(first.name, line.name) && pause < 12.0 && (first.translation is .None) == (line.translation is .None) && baruch_core.text.count(text) < 350
+}
+
+priv fn same_name(a: Option<str>, b: Option<str>) -> bool {
+    if a is .Some(x) && b is .Some(y) { baruch_core.text.same(x, y) } else { a is .None && b is .None }
+}
+
+// MARK: Search
+
+@derive(bind.Pack)
+pub struct Search {
+    pub query: str
+    pub title: str
+    /// What is searched before the transcript, and after it.
+    pub before: Vec<str>
+    pub transcript: Transcript
+    pub after: Vec<str>
+}
+
+/// Nothing if the call doesn't have it. Otherwise the text it was found in, or "" when that is the title.
+pub fn found(s: Search) -> Option<str> {
+    let query = baruch_core.text.Query.of(s.query)
+    if query.place(s.title) is .Some(_) { return .Some("") }
+    for text in s.before { if query.place(text) is .Some((at, _)) { return .Some(excerpt(text, at)) } }
+    for line in readable(s.transcript) { if query.place(line.text) is .Some((at, _)) { return .Some(excerpt(line.text, at)) } }
+    for text in s.after { if query.place(text) is .Some((at, _)) { return .Some(excerpt(text, at)) } }
+    .None
+}
+
+/// Long text starts shortly before the match, so a two-line snippet shows it.
+priv fn excerpt(text: [u8], at: u64) -> str {
+    if baruch_core.text.count(text[..at]) <= 40 { return baruch_core.text.text_of(text) }
+    let near = at
+    for _ in 0..30 { near = baruch_core.text.character_before(text, near) }
+    let start = near
+    while near < at {
+        let end = baruch_core.text.character_end(text, near)
+        if baruch_core.text.is_white(baruch_core.text.first_of(text, near)) {
+            start = end
+            break
+        }
+        near = end
+    }
+    "…${baruch_core.text.text_of(text[start..])}"
+}
+
+// MARK: New names
+
+@derive(bind.Pack)
+pub struct Renamed {
+    pub was: str
+    /// Of everyone else on the call.
+    pub others: Vec<str>
+}
+
+/// What to look for in text about the call. "Speaker 3 · Board Room" is often just "Speaker 3" there.
+pub fn names_in_text(r: Renamed) -> Vec<str> {
+    let person = person_of(r.was)
+    if baruch_core.text.same(person, r.was) { return [r.was.clone()] }
+    for other in r.others { if baruch_core.text.same(person_of(other), person) { return [r.was.clone()] } }
+    [r.was.clone(), person]
+}
+
+priv fn person_of(name: [u8]) -> str {
+    if baruch_core.text.find(name, " · ", 0) is .Some((start, _)) { baruch_core.text.text_of(name[..start]) } else { baruch_core.text.text_of(name) }
+}
+
+// MARK: Sharing
+
+@derive(bind.Pack)
+pub struct Item {
+    pub task: str
+    pub owner: Option<str>
+    pub due: Option<str>
+}
+
+@derive(bind.Pack)
+pub struct Lookup {
+    pub query: str
+    pub facts: Vec<baruch_core.prompts.Fact>
+}
+
+@derive(bind.Pack)
+pub struct Call {
+    pub language: baruch_core.prompts.Language
+    pub is_right_to_left: bool
+    pub title: str
+    pub app_name: str
+    pub user_name: str
+    pub participants: Vec<str>
+    /// Of the final notes, or without those of the latest from during the call.
+    pub summary: str
+    pub decisions: Vec<str>
+    /// Nothing without final notes.
+    pub items: Option<Vec<Item>>
+    pub files: Vec<str>
+    pub lookups: Vec<Lookup>
+}
+
+/// A line of the readable transcript, with its time as the host writes it.
+@derive(bind.Pack)
+pub struct Said {
+    pub is_me: bool
+    pub name: Option<str>
+    pub time: str
+    pub text: str
+}
+
+@derive(bind.Pack)
+pub struct Document {
+    pub call: Call
+    pub began: str
+    pub length: str
+    pub lines: Vec<Said>
+}
+
+/// Everything about the call as one document, in the language of its notes.
+pub fn markdown(d: Document) -> str {
+    let c = d.call
+    let words = baruch_core.prompts.call_words(c.language)
+    let parts: Vec<str> = ["# ${c.title}", "${d.began} · ${d.length} · ${c.app_name}"]
+    if c.participants.len() > 0 { parts.push("${words[5]}: ${std.text.join(c.participants, ", ")}") }
+    if c.items is .Some(items) {
+        parts.push("## ${words[0]}")
+        parts.push(if c.summary.len() == 0 { words[9].clone() } else { c.summary.clone() })
+        parts.push("## ${words[2]}")
+        parts.push(listed(c.decisions, words[10]))
+        parts.push("## ${words[3]}")
+        parts.push(listed(["[ ] ${item.task}${details(item.owner, item.due)}" for item in items], words[11]))
+    } else if c.summary.len() > 0 {
+        parts.push("## ${words[1]}")
+        parts.push(c.summary.clone())
+        if c.decisions.len() > 0 {
+            parts.push("## ${words[2]}")
+            parts.push(listed(c.decisions, ""))
+        }
+    }
+    if c.files.len() > 0 {
+        parts.push("## ${words[13]}")
+        parts.push(listed(c.files, ""))
+    }
+    if c.lookups.len() > 0 {
+        parts.push("## ${words[12]}")
+        for lookup in c.lookups { parts.push("**${lookup.query}**\n\n${listed(["${fact.text} (${fact.source})" for fact in lookup.facts], "")}") }
+    }
+    parts.push("## ${words[4]}")
+    for line in d.lines {
+        let speaker = if line.name is .Some(name) { if line.is_me { "$name (${words[8]})" } else { name.clone() } } else { words[if line.is_me { 6 } else { 7 }].clone() }
+        parts.push("**$speaker** (${line.time}): ${line.text}")
+    }
+    without_links(std.text.join(parts, "\n\n"))
+}
+
+priv fn listed(items: Vec<str>, none: str) -> str { if items.len() == 0 { none.clone() } else { std.text.join(["- $item" for item in items], "\n") } }
+
+priv fn details(owner: Option<str>, due: Option<str>) -> str {
+    match (owner, due) { (.Some(a), .Some(b)) => " ($a, $b)", (.Some(a), .None) => " ($a)", (.None, .Some(b)) => " ($b)", (.None, .None) => "" }
+}
+
+/// Nothing said on a call may become a link, an image or HTML in the file.
+pub fn without_links(markdown: str) -> str {
+    let text = markdown.clone()
+    for (old, new) in [("](", "] ("), ("][", "] ["), ("]:", "] :"), ("[[", "[ ["), ("<", "&lt;")] { text = replaced(text, old, new) }
+    "$text\n"
+}
+
+/// `old` is ASCII. As Foundation does it, a new line after a \r counts and a mark with an accent on it doesn't.
+priv fn replaced(text: [u8], old: [u8], new: str) -> str {
+    let result: Vec<u8> = Vec.with_capacity(text.len() + 64)
+    let at = 0u64
+    while at < text.len() {
+        let end = at + old.len()
+        if text[at] == old[0] && end <= text.len() && baruch_core.text.bytes(text[at..end]) == old && !baruch_core.text.has_mark_at(text, end) {
+            result.push_bytes(new)
+            at = end
+        } else {
+            result.push(text[at])
+            at += 1
+        }
+    }
+    baruch_core.text.text_of(result)
+}
+
+@derive(bind.Pack)
+pub struct Shared {
+    pub call: Call
+    /// The day, as the host writes it.
+    pub date: str
+}
+
+priv struct Section {
+    title: Option<str>
+    lines: Vec<str>
+}
+
+/// The notes without the transcript: what someone else would want to get.
+priv fn sections(s: Shared) -> Vec<Section> {
+    let c = s.call
+    let words = baruch_core.prompts.call_words(c.language)
+    let tasks: Vec<str> = []
+    if c.items is .Some(items) {
+        for item in items {
+            // "Me" means nothing to whoever gets it.
+            let is_mine = c.user_name.len() > 0 && item.owner is .Some(owner) && (owner == "Me" || owner == "אני")
+            tasks.push("- ${item.task}${details(if is_mine { Option.Some(c.user_name.clone()) } else { item.owner.clone() }, item.due)}")
+        }
+    }
+    let summary = [baruch_core.text.text_of(baruch_core.text.bytes(c.summary)[start..end]) for (start, end) in baruch_core.text.pieces(c.summary, .Newline)]
+    let result: Vec<Section> = [Section { title: .None, lines: [s.date.clone()] }]
+    if summary.len() > 0 { result.push(Section { title: .None, lines: summary }) }
+    if tasks.len() > 0 { result.push(Section { title: .Some(words[3].clone()), lines: tasks }) }
+    if c.decisions.len() > 0 { result.push(Section { title: .Some(words[2].clone()), lines: ["- $d" for d in c.decisions] }) }
+    result
+}
+
+pub fn plain_text(s: Shared) -> str {
+    let parts: Vec<str> = [s.call.title.clone()]
+    for section in sections(s) {
+        let lines = std.text.join(section.lines, "\n")
+        parts.push(if section.title is .Some(title) { "$title\n$lines" } else { lines })
+    }
+    "${replaced(std.text.join(parts, "\n\n"), "\n- ", "\n• ")}\n"
+}
+
+/// The same with headings and lists, for pasting into an email or document.
+pub fn html(s: Shared) -> str {
+    let body = ""
+    for section in sections(s) {
+        if section.title is .Some(title) { body.push("<h3>${safe(title)}</h3>") }
+        let is_list = false
+        for line in section.lines {
+            let point = baruch_core.text.after(line, "- ")
+            let is_point = point is .Some(_)
+            if is_point != is_list { body.push(if is_point { "<ul>" } else { "</ul>" }) }
+            is_list = is_point
+            if point is .Some(rest) { body.push("<li>${safe(rest)}</li>") } else { body.push("<p>${safe(line)}</p>") }
+        }
+        if is_list { body.push("</ul>") }
+    }
+    let direction = if s.call.is_right_to_left { "rtl" } else { "ltr" }
+    "<meta charset=\"utf-8\"><div dir=\"$direction\"><h2>${safe(s.call.title)}</h2>$body</div>"
+}
+
+priv fn safe(text: [u8]) -> str { replaced(replaced(replaced(text, "&", "&amp;"), "<", "&lt;"), ">", "&gt;") }
+
+@derive(bind.Pack)
+pub struct Mail {
+    pub title: str
+    pub text: str
+}
+
+/// A link to a new message. Everything but letters and digits is escaped, so nothing said on a call can add a recipient.
+pub fn email(m: Mail) -> str { "mailto:?subject=${escaped(m.title)}&body=${escaped(replaced(m.text, "\n", "\r\n"))}" }
+
+priv fn escaped(text: [u8]) -> str {
+    let result: Vec<u8> = Vec.with_capacity(text.len() * 3)
+    let digits = b"0123456789ABCDEF"
+    for b in text {
+        if (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') {
+            result.push(b)
+        } else {
+            result.push('%')
+            result.push(digits[(b >> 4).to_u64()])
+            result.push(digits[(b & 15).to_u64()])
+        }
+    }
+    baruch_core.text.text_of(result)
+}
+
+@derive(bind.Pack)
+pub struct Named {
+    pub title: str
+    /// The day, as 2026-12-16.
+    pub date: str
+}
+
+/// A name for the exported file.
+pub fn file_name(n: Named) -> str {
+    let title: [u8] = n.title
+    let safe: Vec<u8> = []
+    let at = 0u64
+    let end = baruch_core.text.end_of(title, 80)
+    while at < end {
+        let next = baruch_core.text.character_end(title, at)
+        let character = title[at..next]
+        if character == b"/" || character == b":" || baruch_core.text.is_newline(baruch_core.text.first_of(title, at)) { safe.push('-') } else { safe.push_bytes(character) }
+        at = next
+    }
+    "${baruch_core.text.text_of(safe)} ${n.date}.md"
+}
+
+// MARK: For a call that continues it
+
+@derive(bind.Pack)
+pub struct Earlier {
+    pub time: str
+    pub title: str
+    pub people: Vec<str>
+    pub summary: str
+    pub decisions: Vec<str>
+    pub open_items: Vec<str>
+    /// Where the transcript is.
+    pub path: Option<str>
+}
+
+/// In characters, which leaves room for the other calls.
+priv const LENGTH: u64 = 1200
+
+/// The notes as the side agent gets them. The summary gets what the rest leaves, so that a long one doesn't cut off what was decided.
+pub fn described(e: Earlier) -> str {
+    let with = entry("With", e.people, 200)
+    let decided = entry("Decided", e.decisions, 400)
+    let open = entry("Open", e.open_items, 300)
+    let left = LENGTH - baruch_core.text.count(with) - baruch_core.text.count(decided) - baruch_core.text.count(open)
+    let parts = ["## ${e.time}, ${one_line(e.title, 200)}", with, one_line("Summary: ${e.summary}", left), decided, open]
+    let kept = [p.clone() for p in parts if p.len() > 0]
+    if e.path is .Some(path) { kept.push("Transcript: $path") }
+    std.text.join(kept, "\n")
+}
+
+/// Empty without any.
+priv fn entry(name: str, items: Vec<str>, most: u64) -> str { if items.len() == 0 { "" } else { one_line("$name: ${std.text.join(items, "; ")}", most) } }
+
+priv fn one_line(text: [u8], most: u64) -> str {
+    let line = baruch_core.text.joined(text, baruch_core.text.pieces(text, .Newline), " ")
+    baruch_core.text.text_of(line[..baruch_core.text.end_of(line, most)])
+}
