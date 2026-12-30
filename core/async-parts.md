@@ -59,12 +59,10 @@ What was checked, for each: the code and the tests as they were on 29 December 2
 - One held back by a pause doesn't count and isn't a failure. A failed choice does count, or it could fail all call long.
 - The transcripts of earlier calls are files only while the run that reads them goes on, also after a crash or quitting. A call deleted meanwhile isn't used.
 
-**Tests:** `LookupTests`, `LookupLockTests`, `MatterTests`, `CallFileTests`, `SlowCallTests`. For the first three rules: `theWebGetsOnlyTheQueryAndTheAccountsOnlyWhatItTakesToFindIt`, `aNameTheAccountsDontConfirmIsNotSearchedFor`, `theTextOfAFileNeverReachesTheOtherRuns`, `whatIsInAFileStaysOutOfTheSideAgent`, `whatWasFoundStaysOutOfTheNextCheck`, `briefingStaysOutOfLookupAndMatterPrompts`.
+**Tests:** `LookupTests`, `LookupTimeTests` (with the time in the test's hands), `LookupLockTests`, `MatterTests`, `CallFileTests`, `SlowCallTests`. For the first three rules: `theWebGetsOnlyTheQueryAndTheAccountsOnlyWhatItTakesToFindIt`, `aNameTheAccountsDontConfirmIsNotSearchedFor`, `theTextOfAFileNeverReachesTheOtherRuns`, `whatIsInAFileStaysOutOfTheSideAgent`, `whatWasFoundStaysOutOfTheNextCheck`, `briefingStaysOutOfLookupAndMatterPrompts`.
 
 **Gaps**
 - One test that puts a different secret in each source (briefing, accounts, file, earlier call, web) and goes through every request of a whole call, to see which reached which. Today each path has its own test, so a new path would have none. **Write this one first.**
-- The 20 s after which a waiting line is too old, and the 10 s and 25 s for the lists of tools.
-- `lookUpNow` while one runs by itself: that the first request is really cancelled. That the new one starts is tested.
 
 ## LineTranslator
 
@@ -78,7 +76,7 @@ What was checked, for each: the code and the tests as they were on 29 December 2
 
 **Must hold:** of answers about a language that overlap, the one asked for last counts. A line that is gone gets no translation. A text that never comes back doesn't hold up the rest.
 
-**Tests:** `LineTranslatorTests`. **Gap:** that `finish` returns at once while only a download is missing.
+**Tests:** `LineTranslatorTests`.
 
 ## CallTranslator
 
@@ -89,7 +87,7 @@ What was checked, for each: the code and the tests as they were on 29 December 2
 
 **Must hold:** the line is tagged as text to translate and can't close its tag. Nothing is made ready for a call that is over. A reply that says more than the line isn't shown.
 
-**Tests:** `CallTranslatorTests`, `LineTranslationTests`. **Gap:** that the AI is asked again after the rest.
+**Tests:** `CallTranslatorTests`, `LineTranslationTests`.
 
 ## PausingAssistant
 

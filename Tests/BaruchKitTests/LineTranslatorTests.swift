@@ -282,6 +282,40 @@ final class LineTranslatorTests {
         #expect(await fake.asked.prefix(2) == ["one", "two"])
     }
 
+    @Test func finishDoesNotWaitForADownload() async {
+        let fake = FakeTranslator(.needsDownload), time = TestClock(), translator = LineTranslator(fake)
+        translator.clock = time.clock
+        translator.start(into: .hebrew)
+        translator.add(UUID(), "one", in: .english)
+        #expect(await eventually { translator.neededDownload != nil })
+        await translator.finish(within: .seconds(5))  // The clock stands still, so it would never come back.
+        #expect(time.now == .zero && translator.lines.isEmpty)
+    }
+
+    @Test func finishWaitsForTheLinesAndNoLongerThanItMay() async {
+        let fake = FakeTranslator(isHeld: true), time = TestClock(), translator = LineTranslator(fake)
+        translator.clock = time.clock
+        translator.patience = .seconds(60)
+        translator.start(into: .hebrew)
+        translator.add(UUID(), "one", in: .english)
+        #expect(await eventually { await fake.asked == ["one"] })
+        let isDone = Mutex(false)
+        let finish = Task {
+            await translator.finish(within: .seconds(5))
+            isDone.withLock { $0 = true }
+        }
+        for _ in 0..<99 {
+            #expect(await eventually { time.next.map { $0 <= time.now + .milliseconds(50) } == true })
+            time.advance(by: .milliseconds(50))
+        }
+        #expect(!isDone.withLock { $0 })
+        #expect(await eventually { time.next.map { $0 <= time.now + .milliseconds(50) } == true })
+        time.advance(by: .milliseconds(50))
+        await finish.value
+        #expect(time.now == .seconds(5) && translator.lines.isEmpty)
+        await fake.letGo()
+    }
+
     @Test func newTalkGoesAheadOfWhatWaitedForADownload() async {
         let fake = FakeTranslator(.needsDownload), translator = LineTranslator(fake)
         translator.start(into: .hebrew)

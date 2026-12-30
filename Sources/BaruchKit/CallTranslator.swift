@@ -12,10 +12,10 @@ final class CallTranslator: Translating {
         var isAllowed = true
         var failures = 0
         /// The AI is left alone until then, so not every line first waits for it to fail.
-        var restsUntil: ContinuousClock.Instant?
+        var restsUntil: Duration?
 
-        var active: (any Assistant)? {
-            guard isAllowed, restsUntil.map({ $0 < .now }) ?? true, let assistant else { return nil }
+        func active(at now: Duration) -> (any Assistant)? {
+            guard isAllowed, restsUntil.map({ $0 < now }) ?? true, let assistant else { return nil }
             return (assistant as? PausingAssistant)?.isPaused(.translation) == true ? nil : assistant
         }
     }
@@ -24,9 +24,10 @@ final class CallTranslator: Translating {
     private let macOS: any Translating
     /// How long the AI is left alone after it failed twice in a row.
     private let pause: Duration
+    private let clock: FlowClock
 
     /// The phone, where nobody else translates Hebrew, gives one that can't translate and a short pause.
-    init(macOS: any Translating, pause: Duration = .seconds(120)) { (self.macOS, self.pause) = (macOS, pause) }
+    init(macOS: any Translating, pause: Duration = .seconds(120), clock: FlowClock = .real) { (self.macOS, self.pause, self.clock) = (macOS, pause, clock) }
 
     /// The AI of the call going on. Nil once it is over.
     func use(_ assistant: (any Assistant)?) {
@@ -39,7 +40,7 @@ final class CallTranslator: Translating {
 
     func allow(_ isAllowed: Bool) { state.withLock { $0.isAllowed = isAllowed } }
 
-    private var active: (any Assistant)? { state.withLock { $0.active } }
+    private var active: (any Assistant)? { state.withLock { $0.active(at: clock.now()) } }
 
     func availability(from: Locale.Language, to: Locale.Language) async -> TranslationAvailability {
         guard let assistant = active, let pair = Self.names(from, to) else { return await macOS.availability(from: from, to: to) }
@@ -71,7 +72,7 @@ final class CallTranslator: Translating {
             case .usageLimit, .notLoggedIn, .notInstalled, .unavailable: .seconds(600)
             default: $0.failures > 1 ? self.pause : nil
             }
-            if let pause { $0.restsUntil = .now + pause }
+            if let pause { $0.restsUntil = clock.now() + pause }
             return pause
         }
         Logger.kit("translation").notice("The AI didn't translate a line, so macOS does\(pause == nil ? "" : ", and the next ones for a while", privacy: .public)")

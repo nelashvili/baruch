@@ -76,6 +76,37 @@ struct CallTranslatorTests {
         #expect(ai.count == 4)  // After twice in a row it is left alone.
     }
 
+    @Test(arguments: [(nil, 120), (20, 20)]) func afterItsRestTheAIIsAskedAgain(pause: Int?, seconds: Int) async throws {
+        let ai = FakeAssistant(failing: .timedOut), time = TestClock()
+        let translator = pause.map { CallTranslator(macOS: FakeTranslator(), pause: .seconds($0), clock: time.clock) } ?? CallTranslator(macOS: FakeTranslator(), clock: time.clock)
+        translator.use(ai)
+        for _ in 0..<2 { _ = try await translate(translator) }
+        time.advance(by: .seconds(seconds))
+        _ = try await translate(translator)
+        #expect(ai.count == 2)
+        time.advance(by: .milliseconds(1))
+        _ = try await translate(translator)
+        #expect(ai.count == 3)
+        // It failed again, so it rests again at once.
+        ai.failure.withLock { $0 = nil }
+        #expect(try await translate(translator) == "he: Hi")
+        time.advance(by: .seconds(seconds) + .milliseconds(1))
+        #expect(try await translate(translator) == "from the AI")
+        #expect(try await translate(translator) == "from the AI")
+    }
+
+    @Test func atALimitItRestsTenMinutes() async throws {
+        let ai = FakeAssistant(failing: .usageLimit(resetsAt: nil)), time = TestClock(), translator = CallTranslator(macOS: FakeTranslator(), pause: .seconds(20), clock: time.clock)
+        translator.use(ai)
+        _ = try await translate(translator)
+        time.advance(by: .seconds(600))
+        _ = try await translate(translator)
+        #expect(ai.count == 1)
+        time.advance(by: .milliseconds(1))
+        _ = try await translate(translator)
+        #expect(ai.count == 2)
+    }
+
     @Test func atTheUsageLimitTheAIIsLeftAloneAtOnce() async throws {
         let ai = FakeAssistant(failing: .usageLimit(resetsAt: nil)), translator = CallTranslator(macOS: FakeTranslator())
         translator.use(ai)

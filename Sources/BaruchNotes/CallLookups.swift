@@ -136,15 +136,16 @@ public final class CallLookups {
     @ObservationIgnored var settling = Duration.seconds(1)
     @ObservationIgnored var conversation: () -> Conversation? = { nil }
     @ObservationIgnored var onUsage: (ClaudeUsage) -> Void = { _ in }
+    @ObservationIgnored var clock = FlowClock.real
 
     @ObservationIgnored private let assistant: PausingAssistant
     @ObservationIgnored private let questions: QuestionFinder
     @ObservationIgnored private var run: (id: UUID, task: Task<Void, Never>, kind: LookupKind?)?
     /// Talk about a file isn't always a question, so it counts as a reason to look, but not on every line.
-    @ObservationIgnored private var lastTouch: Date?
+    @ObservationIgnored private var lastTouch: Duration?
     @ObservationIgnored var touchInterval: TimeInterval = 20
     /// When a line that came during a lookup was heard. Only the latest counts.
-    @ObservationIgnored private var waiting: Date?
+    @ObservationIgnored private var waiting: Duration?
     /// The first line that called for a lookup since the last decision.
     @ObservationIgnored private var cued: TranscriptLine.ID?
     /// The last line there was when something was found. What was said until then has been dealt with. What came to nothing or
@@ -166,7 +167,7 @@ public final class CallLookups {
     @ObservationIgnored private var callSoFar = ""
     /// About eight minutes of talk, for when checks failed or waited for a long lookup.
     private static let unreadLength = 6_000
-    @ObservationIgnored private var lastMatterCheck: Date?
+    @ObservationIgnored private var lastMatterCheck: Duration?
     /// Looked into already. Not in `done`: a question about one of them is still worth its own lookup.
     @ObservationIgnored private var matters: [MatterDecision.Topic] = []
     /// Those that went wrong or were called off. Each gets one more try, at a later check that has nothing new.
@@ -186,11 +187,11 @@ public final class CallLookups {
         followMatter(after: line)
         guard !isLate, !isOver, !kinds.isEmpty, automaticCount < Self.maximum, !isPaused() else { return }
         if !LookupCue.isIn(line.text, language: language, userName: userName, questions: questions) {
-            guard lastTouch.map({ Date().timeIntervalSince($0) >= touchInterval }) ?? true, files.isTouched(by: line.text) else { return }
-            lastTouch = Date()
+            guard lastTouch.map({ (clock.now() - $0).seconds >= touchInterval }) ?? true, files.isTouched(by: line.text) else { return }
+            lastTouch = clock.now()
         }
         trace?(.cue(line.text))
-        waiting = Date()
+        waiting = clock.now()
         cued = cued ?? line.id
         startWaiting()
     }
@@ -237,14 +238,14 @@ public final class CallLookups {
         guard run == nil, !isOver, let heard = waiting else { return }
         waiting = nil
         // The talk has moved on.
-        if Date().timeIntervalSince(heard) < 20 { start(isRequested: false) } else { cued = nil }
+        if clock.now() - heard < .seconds(20) { start(isRequested: false) } else { cued = nil }
     }
 
     private func start(isRequested: Bool) {
         let id = UUID(), lookup = Lookup(isRequested: isRequested)
         if isRequested { shown.append(lookup) }
         let task = Task {
-            if !isRequested { try? await Task.sleep(for: settling) }
+            if !isRequested { try? await clock.sleep(settling) }
             guard !Task.isCancelled else { return }
             await perform(lookup)
             guard run?.id == id else { return }
@@ -279,15 +280,15 @@ public final class CallLookups {
         while length > Self.unreadLength, unread.count > 1 { length -= unread.removeFirst().text.count }
         // With no new topic left to look into, a check can only bring more of an earlier one, so it needn't be asked as often.
         let interval = matters.count < Self.maximumTopics ? matterInterval : 4 * matterInterval
-        guard matterRun == nil, lastMatterCheck.map({ Date().timeIntervalSince($0) >= interval }) ?? true,
+        guard matterRun == nil, lastMatterCheck.map({ (clock.now() - $0).seconds >= interval }) ?? true,
               unread.reduce(0, { $0 + $1.wordCount }) >= matterWords, !isPaused(aboutCall: true) else { return }
-        lastMatterCheck = Date()
+        lastMatterCheck = clock.now()
         follow { [weak self] in await self?.checkMatter() }
     }
 
     /// Asks what the call is about, and looks into it if that is new.
     private func checkMatter() async {
-        let began = ContinuousClock.now
+        let began = clock.now()
         guard let conversation = conversation(), let last = unread.last?.id else { return }
         let decision: MatterDecision
         do {
@@ -309,7 +310,7 @@ public final class CallLookups {
         }
         func tell(_ topic: MatterDecision.Topic?) {
             trace?(.matter(topic?.query, importance: topic?.importance, why: topic?.why ?? decision.why, web: topic?.web ?? "", wantsCV: topic?.wantsCV ?? false,
-                           summary: decision.summary, seconds: (ContinuousClock.now - began).seconds))
+                           summary: decision.summary, seconds: (clock.now() - began).seconds))
         }
         var topic = allowedPart(decision.topic)?.unseen(after: matters)
         // One that only lacks the web waits for it.
@@ -348,9 +349,9 @@ public final class CallLookups {
     }
 
     /// Nobody asked for it, so whatever goes wrong stays unseen.
-    private func lookInto(_ topic: MatterDecision.Topic, isRetry: Bool, since began: ContinuousClock.Instant = .now) async {
-        let end = began + matterLimit
-        func seconds() -> Double { (ContinuousClock.now - began).seconds }
+    private func lookInto(_ topic: MatterDecision.Topic, isRetry: Bool, since start: Duration? = nil) async {
+        let began = start ?? clock.now(), end = began + matterLimit
+        func seconds() -> Double { (clock.now() - began).seconds }
         guard !Task.isCancelled, let conversation = conversation() else { return }
         currentMatter = topic
         var lookup = Lookup(isRequested: false)
@@ -396,10 +397,10 @@ public final class CallLookups {
     }
 
     /// Adds what the web has to the card of a topic whose accounts were looked through. One that fails is tried once more, without them.
-    private func searchWeb(_ topic: MatterDecision.Topic, isRetry: Bool, since began: ContinuousClock.Instant) async {
+    private func searchWeb(_ topic: MatterDecision.Topic, isRetry: Bool, since began: Duration) async {
         guard !Task.isCancelled, let conversation = conversation(), let id = topic.card else { return }
         currentMatter = topic
-        func seconds() -> Double { (ContinuousClock.now - began).seconds }
+        func seconds() -> Double { (clock.now() - began).seconds }
         do {
             guard allowed.contains(.web) else { throw AssistantPaused() }
             let reply = try await assistant.run(AssistantRequest(
@@ -441,8 +442,8 @@ public final class CallLookups {
 
     private func perform(_ start: Lookup) async {
         var lookup = start
-        let began = ContinuousClock.now, end = began + limit
-        func seconds() -> Double { (ContinuousClock.now - began).seconds }
+        let began = clock.now(), end = began + limit
+        func seconds() -> Double { (clock.now() - began).seconds }
         do {
             guard var conversation = conversation() else { return }
             conversation.newCount = newCount(in: conversation.recent, isRequested: lookup.isRequested)
@@ -523,7 +524,7 @@ public final class CallLookups {
         return min(said, new, lines.count)
     }
 
-    private func decide(from conversation: Conversation, isRequested: Bool, before end: ContinuousClock.Instant) async throws -> LookupDecision {
+    private func decide(from conversation: Conversation, isRequested: Bool, before end: Duration) async throws -> LookupDecision {
         let kinds = kinds
         let reply = try await assistant.run(AssistantRequest(
             instructions: Prompts.lookupInstructions(kinds, microphoneOnly: conversation.microphoneOnly),
@@ -541,7 +542,7 @@ public final class CallLookups {
     }
 
     private func fetch(_ kind: LookupKind, _ query: String, _ excerpts: [CallFiles.Excerpt], in conversation: Conversation,
-                       isByHand: Bool, before end: ContinuousClock.Instant) async throws -> AssistantReply {
+                       isByHand: Bool, before end: Duration) async throws -> AssistantReply {
         switch kind {
         case .files:
             return try await assistant.run(AssistantRequest(
@@ -563,8 +564,8 @@ public final class CallLookups {
         }
     }
 
-    private func left(until end: ContinuousClock.Instant) throws -> Duration {
-        let left = end - ContinuousClock.now
+    private func left(until end: Duration) throws -> Duration {
+        let left = end - clock.now()
         guard left > .zero else { throw ClaudeError.timedOut }
         return left
     }

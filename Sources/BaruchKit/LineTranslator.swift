@@ -52,6 +52,7 @@ final class LineTranslator {
     @ObservationIgnored private let translator: any Translating
     /// For one text. The longest took 5 seconds, the first of a session. Shorter in tests.
     @ObservationIgnored var patience = Duration.seconds(20)
+    @ObservationIgnored var clock = FlowClock.real
 
     init(_ translator: any Translating) { self.translator = translator }
 
@@ -152,11 +153,11 @@ final class LineTranslator {
 
     /// Waits until every line is done, at most this long. Returns at once while a download is needed.
     func finish(within limit: Duration) async {
-        let end = ContinuousClock.now + limit
+        let end = clock.now() + limit
         func isLine(_ target: Job.Target?) -> Bool { if case .line = target { true } else { false } }
         while isLine(current) || (newLines + earlierLines).contains(where: { canTry($0) }) {
-            guard ContinuousClock.now < end else { return }
-            do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
+            guard clock.now() < end else { return }
+            do { try await clock.sleep(.milliseconds(50)) } catch { return }
         }
     }
 
@@ -180,8 +181,8 @@ final class LineTranslator {
     private func translate(_ text: String, from: Locale.Language, to: Locale.Language) async -> String? {
         let (results, result) = AsyncStream.makeStream(of: String?.self)
         let work = Task { [translator] in result.yield(try? await translator.translate(text, from: from, to: to)) }
-        let limit = Task { [patience] in
-            try await Task.sleep(for: patience)
+        let limit = Task { [patience, clock] in
+            try await clock.sleep(patience)
             result.yield(nil)
         }
         defer { work.cancel(); limit.cancel() }
