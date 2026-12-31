@@ -33,7 +33,7 @@
     {"kind": "final_notes", "reply": {"title": "Installation at Dana's office", "summary": "Dana, Avi and Sam agreed on the installation.", "decisions": ["The installation starts on Sunday morning."], "actionItems": [{"task": "Bring the equipment", "owner": "Sam", "due": "Sunday"}], "corrections": []}}
   ],
   "expects": {
-    "requests": {"translation": 5, "answer": 2, "notes": 2, "final_notes": 3},
+    "requests": {"translation": 5, "jargon": 1, "answer": 2, "notes": 2, "final_notes": 3},
     "shown": ["אנחנו מתחילים ביום ראשון.", "Three people will come.", "Installation: starts on Sunday morning", "נעים להכיר"],
     "saved": ["Installation at Dana's office", "Bring the equipment", "נעים להכיר", "ונתראה ביום ראשון"],
     "found": {"Sunday": 1}

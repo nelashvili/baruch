@@ -1,5 +1,5 @@
 {
-  "about": "A call in Hebrew, read in English: answers, notes that come in the wrong format once, and final notes that fail once because the connection is gone.",
+  "about": "A call in Hebrew, read in English: answers, a tech word that the AI puts right, notes that come in the wrong format once, and final notes that fail once because the connection is gone.",
   "userName": "Noa", "start": {"participants": "דנה", "background": ""},
   "language": "automatic", "shows": true, "delete": false, "end": 88,
   "translate": {"after": 6, "to": "english"},
@@ -15,6 +15,7 @@
   "does": [{"after": 54, "do": "updateNotes"}, {"after": 66, "do": "answerNow"}],
   "then": [{"after": 1, "do": "search", "text": "התקציב"}, {"after": 3, "do": "search", "text": ""}, {"after": 4, "do": "open"}],
   "replies": [
+    {"kind": "jargon", "in": "new", "has": "מחר בבוקר", "reply": "[{\"line\": 1, \"heard\": \"בבוקר\", \"meant\": \"ב-broker\"}, {\"line\": 2, \"heard\": \"בבוקר\", \"meant\": \"ב-broker\"}, {\"line\": 3, \"heard\": \"בבוקר\", \"meant\": \"ב-broker\"}, {\"line\": 4, \"heard\": \"בבוקר\", \"meant\": \"ב-broker\"}, {\"line\": 3, \"heard\": \"המסמך\", \"meant\": \"the whole contract\"}]"},
     {"kind": "translation", "has": "כאן דנה", "reply": "Hi Noa, this is Dana. I want to talk about the project's budget today."},
     {"kind": "translation", "has": "בשמחה", "reply": "Hi Dana, gladly, we can start."},
     {"kind": "translation", "has": "מתי אתם", "reply": "When can you send us the document?"},
@@ -33,9 +34,9 @@
     {"kind": "final_notes", "reply": {"title": "תקציב הפרויקט עם דנה", "summary": "נועה ודנה סיכמו שהתקציב נשאר כמו שהוא.", "decisions": ["התקציב נשאר כמו שהוא."], "actionItems": [{"task": "לשלוח את המסמך", "owner": "נועה", "due": "מחר"}], "corrections": []}}
   ],
   "expects": {
-    "requests": {"translation": 6, "answer": 2, "notes": 2, "final_notes": 2},
-    "shown": ["נשלח לכם את המסמך מחר בבוקר.", "עובדים אצלנו חמישה אנשים", "התקציב נשאר כמו שהוא", "When can you send us the document?"],
-    "saved": ["תקציב הפרויקט עם דנה", "לשלוח את המסמך", "tomorrow morning", "stays as it is", "thank you for the call"],
+    "requests": {"translation": 6, "jargon": 2, "answer": 2, "notes": 2, "final_notes": 2},
+    "shown": ["נשלח לכם את המסמך מחר בבוקר.", "עובדים אצלנו חמישה אנשים", "התקציב נשאר כמו שהוא", "מחר ב-broker", "When can you send us the document?"],
+    "saved": ["תקציב הפרויקט עם דנה", "לשלוח את המסמך", "tomorrow morning", "מחר ב-broker", "stays as it is", "thank you for the call"],
     "found": {"התקציב": 1}
   }
 }
