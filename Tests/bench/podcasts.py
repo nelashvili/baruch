@@ -21,7 +21,7 @@ it picked too, without the Hebrew model. What was heard is kept in DATA/results,
             spellings are right ("deploy: דיפלוי, דפלוי"); others count as wrong and are listed by --show. A term in
             Hebrew letters is still a wrong word in the first number; "or spelled" counts it as right.
   speakers  words written under someone else, among those heard, when lines are told apart by voice as in a call
-            (only automatic, the only mode in which every line has times). Two people in one line count here too.
+            (only automatic, the only mode in which every line has times). A line that has two people can only be right for one of them.
 """
 import argparse, itertools, json, os, re, subprocess, sys, tempfile
 from collections import Counter, defaultdict
@@ -38,6 +38,7 @@ RUN = 5
 def tokens(text):
     text = re.sub(r"\(\?\)|\[[^\]]*\]", " ", text)
     text = re.sub(r"[\"'״׳”“’‘`]", "", text)
+    text = re.sub(r"%| אחוזים?\b", " percent ", text)
     # A Hebrew prefix or ending belongs to its English word, however it is attached: ה-cache, הcache, pod-ים.
     text = re.sub(r"(?<=[א-ת])[-־–](?=[A-Za-z])|(?<=[A-Za-z])[-־–](?=(ים|ות)\b)", "", text)
     text = re.sub(r"(?<!\S)([ובהלכמש]) (?=[A-Za-z])", r"\1", text)
@@ -77,12 +78,28 @@ def runs(flags):
     return [len(list(group)) for flag, group in itertools.groupby(flags) if flag]
 
 
+def is_listed(word, terms):
+    """How many letters of a Hebrew prefix come before a listed spelling, plus one. 0 if there is none."""
+    return next((n + 1 for n in range(4) if re.fullmatch("[ובהלכמש]*", word[:n]) and word[n:] in terms), 0)
+
+
 def in_latin(word, terms):
-    """The word with a listed spelling written as its English term, so both ways line up: לסטייגינג is לstaging."""
-    for n in range(4):
-        if re.fullmatch("[ובהלכמש]*", word[:n]) and word[n:] in terms:
-            return word[:n] + terms[word[n:]]
-    return word
+    """The word with a listed spelling written as its English term, so both ways line up: לסטייגינג is לstaging. Podים is pods."""
+    if n := is_listed(word, terms):
+        return word[:n - 1] + terms[word[n - 1:]]
+    return re.sub("(?<=[a-z0-9])(ים|ות)$", "s", word)
+
+
+def joined(line, terms):
+    """`line` is (word, whose). A term written as two words, such as דאטה בייס, becomes one, if it is listed."""
+    out = []
+    for word, whose in line:
+        before, by = out[-1] if out else ("", None)
+        if by == whose and not re.fullmatch("[ובהלכמש]+", before) and is_listed(before + word, terms):
+            out[-1] = (before + word, whose)
+        else:
+            out.append((word, whose))
+    return out
 
 
 def score_terms(pairs, said, heard):
@@ -95,7 +112,7 @@ def score_terms(pairs, said, heard):
         h += b is not None
     used, out = set(), []
     for k, (word, there, _) in enumerate(places):
-        term = latin(word or "")
+        term = latin(word or "") and latin(pairs[k][0])
         if len(term) < 2:
             continue
         found = next((i for i in (k, k - 1, k + 1) if 0 <= i < len(places) and i not in used
@@ -108,24 +125,28 @@ def score_terms(pairs, said, heard):
     return out
 
 
-def score_speakers(pairs, speakers, labels):
-    """Words heard, and how many of them are under someone else. Each voice is at most one person, and the best match is used."""
-    met, r, h = Counter(), 0, 0
+def score_speakers(pairs, speakers, places, labels):
+    """Words heard, how many of them are under someone else, how many would be even if each line had the best name, and the
+    voices. `places` is the line of each written word, `labels` the voice of each line. Each voice is at most one person."""
+    met, in_lines, r, h = Counter(), defaultdict(Counter), 0, 0
     for said, heard in pairs:
         if said is not None and heard is not None:
-            met[(speakers[r], labels[h])] += 1
+            met[(speakers[r], labels[places[h]])] += 1
+            in_lines[places[h]][speakers[r]] += 1
         r += said is not None
         h += heard is not None
     people, heard_voices = sorted({p for p, _ in met}), sorted({v for _, v in met})
     heard_voices += [None] * max(0, len(people) - len(heard_voices))
     best = max((sum(met[pair] for pair in zip(people, order)) for order in itertools.permutations(heard_voices, len(people))), default=0)
-    return met.total(), met.total() - best, len([v for v in heard_voices if v])
+    return met.total(), met.total() - best, sum(c.total() - max(c.values()) for c in in_lines.values()), len([v for v in heard_voices if v])
 
 
 def score(turns, lines, spellings, hebrew):
     """`lines` are (text, voice). `spellings` are {spelling: term}."""
     said = [(w, i) for i, (_, _, text) in enumerate(turns) for w in tokens(text)]
-    heard = [(w, voice) for text, voice in lines for w in tokens(text)]
+    said = joined(said, spellings)
+    heard = [(w, i) for i, (text, _) in enumerate(lines) for w in tokens(text)]
+    heard = joined(heard, spellings)
     errors, _ = align([w for w, _ in said], [w for w, _ in heard])
     spelled, pairs = align([in_latin(w, spellings) for w, _ in said], [in_latin(w, spellings) for w, _ in heard])
     terms = score_terms(pairs, [w for w, _ in said], [w for w, _ in heard]) if hebrew else []
@@ -143,7 +164,7 @@ def score(turns, lines, spellings, hebrew):
         "terms": terms, "pairs": pairs,
     }
     if lines and lines[0][1] is not None:
-        result["speakers"] = score_speakers(pairs, [turns[i][1] for _, i in said], [v for _, v in heard])
+        result["speakers"] = score_speakers(pairs, [turns[i][1] for _, i in said], [i for _, i in heard], [voice for _, voice in lines])
     return result
 
 
@@ -182,22 +203,24 @@ def read_heard(sound, mode, base):
 
 
 def test():
-    spellings = {"דיפלוי": "deploy", "סטייגינג": "staging", "k8s": "kubernetes", "קוברנטיס": "kubernetes"}
+    spellings = {"דיפלוי": "deploy", "סטייגינג": "staging", "k8s": "kubernetes", "קוברנטיס": "kubernetes", "דאטהבייס": "database"}
+    assert joined([("לדאטה", 1), ("בייס", 1), ("או", 1), ("podים", 1), ("של", 1), ("קוברנטיס", 1)], spellings) == [("לדאטהבייס", 1), ("או", 1), ("podים", 1), ("של", 1), ("קוברנטיס", 1)]
+    assert [in_latin(w, spellings) for w in ("לדאטהבייס", "podים", "לב")] == ["לdatabase", "pods", "לב"]
     turns = [(0, "Speaker 1", "אה, עשינו deploy ל-staging אתמול בערב (?)"), (5, "Speaker 2", "וה-pipeline נפל?"),
              (8, "Speaker 1", "כן, בגלל Kubernetes [צוחק]"), (11, "Speaker 2", "אני לא מאמין בכלל")]
-    assert tokens("ה-cache של cache pod-ים anti-אפיניטי 99.5%") == ["הcache", "של", "cache", "podים", "anti", "אפיניטי", "995%"]
+    assert tokens("ה-cache של cache pod-ים anti-אפיניטי 99.5%") == ["הcache", "של", "cache", "podים", "anti", "אפיניטי", "995", "percent"]
     assert tokens("הcache, ה cache") == ["הcache"] and tokens("כי כי, אה, כי לא") == ["כי", "לא"]
     perfect = score(turns, [(t, s) for _, s, t in turns], spellings, True)
     assert perfect["errors"] == 0 and [t[1] for t in perfect["terms"]] == ["right"] * 4
-    assert perfect["speakers"] == (perfect["words"], 0, 2), perfect["speakers"]
+    assert perfect["speakers"] == (perfect["words"], 0, 0, 2), perfect["speakers"]
     heard = [("עשינו דיפלוי לסטייגינג אתמול בערב", "A"), ("והפייפליין נפל כן בגלל K8s", "B")]
     s = score(turns, heard, spellings, True)
     assert [t[:2] for t in s["terms"]] == [("deploy", "hebrew"), ("staging", "hebrew"), ("pipeline", "wrong"), ("kubernetes", "right")], s["terms"]
     assert (s["words"], s["errors"], s["missing"], s["added"]) == (14, 8, 4, 0), s
     assert s["turns"] == 1 and s["lost"] == [] and s["invented"] == []
-    assert s["speakers"] == (10, 3, 2), s["speakers"]  # Speaker 1's answer went into Speaker 2's line
+    assert s["speakers"] == (10, 3, 2, 2), s["speakers"]  # B is Speaker 2, but 3 of its 5 words are Speaker 1's
     s = score(turns, heard + [("זה הכול היה חלום רע מאוד", "C")], spellings, True)
-    assert s["added"] >= 2 and s["speakers"][2] == 3
+    assert s["added"] >= 2 and s["speakers"][3] == 3
     s = score([(0, "Speaker 1", "one two three four five six seven")], [("one uh seven", None)], {}, False)
     assert (s["errors"], s["lost"], s["terms"]) == (5, [5], []) and "speakers" not in s
     s = score([(0, "Speaker 1", "one two")], [("one five four three two one two", None)], {}, False)
@@ -240,9 +263,9 @@ def main():
             n = len(s["terms"])
             print(f"  terms     {how['right'] / n:.1%} right, {how['hebrew'] / n:.1%} right in Hebrew letters, {how['wrong'] / n:.1%} wrong (of {n})")
         if "speakers" in s:
-            heard, wrong, count = s["speakers"]
-            print(f"  speakers  {wrong / heard:.1%} of words under someone else; {count} voices for {len({t[1] for t in turns})} people")
-            totals[mode, hebrew].update(heard=heard, mixed=wrong)
+            heard, wrong, shared, count = s["speakers"]
+            print(f"  speakers  {wrong / heard:.1%} of words under someone else ({shared / heard:.1%} because their line has two people); {count} voices for {len({t[1] for t in turns})} people")
+            totals[mode, hebrew].update(heard=heard, mixed=wrong, shared=shared)
         totals[mode, hebrew].update(clips=1, words=s["words"], errors=s["errors"], spelled=s["spelled"], terms=len(s["terms"]), **how)
         if args.show:
             for term, group in itertools.groupby(sorted(s["terms"]), key=lambda t: t[0]):
@@ -259,7 +282,7 @@ def main():
             line += (f" ({t['spelled'] / t['words']:.1%} or spelled); terms {t['right'] / t['terms']:.1%} right, {t['hebrew'] / t['terms']:.1%} right in Hebrew letters, "
                      f"{t['wrong'] / t['terms']:.1%} wrong (of {t['terms']})")
         if t["heard"]:
-            line += f"; {t['mixed'] / t['heard']:.1%} of words under someone else"
+            line += f"; {t['mixed'] / t['heard']:.1%} of words under someone else ({t['shared'] / t['heard']:.1%} because their line has two people)"
         print(line)
 
 
