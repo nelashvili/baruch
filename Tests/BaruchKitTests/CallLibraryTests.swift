@@ -1,4 +1,5 @@
 import BaruchNotes
+@testable import BaruchUI
 import Foundation
 import Testing
 @testable import BaruchKit
@@ -332,6 +333,27 @@ final class CallLibraryTests {
         let email = try #require(call.email?.absoluteString)
         #expect(email.hasPrefix("mailto:?subject=") && email.filter { $0 == "&" }.count == 1 && !email.contains("@"))
         #expect(email.removingPercentEncoding?.contains("שלום") == true)
+    }
+
+    /// Whoever gets the notes sees where they come from. What stays with the user, and what other code reads, doesn't have it.
+    @Test func sentNotesSayWhereTheyComeFrom() throws {
+        let app = AppModel(store: nil)
+        for language in [NotesLanguage.english, .hebrew] {
+            var call = call("Review")
+            (call.isHebrew, call.language) = (language == .hebrew, language)
+            call.final = .init(summary: "All agreed.", decisions: ["Ship it"], actionItems: [])
+            app.library.save(call)
+            let line = "Scribed by Baruch: https://github.com/nelashvili/baruch\n"
+            #expect(call.signedText == call.plainText + "\n" + line)
+            #expect(app.reportActions(call.id).shared() == call.signedText)
+            #expect(try #require(call.email?.absoluteString.removingPercentEncoding).hasSuffix("\r\n\r\nScribed by Baruch: https://github.com/nelashvili/baruch\r\n"))
+            #expect(call.signedHTML == call.html.dropLast(6) + #"<p><a href="https://github.com/nelashvili/baruch">Scribed by Baruch</a></p></div>"#)
+            #expect(call.signedHTML.contains(language == .hebrew ? #"<div dir="rtl">"# : #"<div dir="ltr">"#))
+            for text in [call.plainText, call.html, call.markdown] { #expect(!text.contains("Scribed")) }
+
+            call.isPrivate = true
+            #expect(call.signedText == call.plainText && call.signedHTML == call.html && call.email?.absoluteString.contains("Scribed") == false)
+        }
     }
 
     @Test func misheardWordsAreRightOnScreenAndKeptInTheFile() {

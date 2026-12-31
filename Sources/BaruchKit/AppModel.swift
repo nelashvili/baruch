@@ -736,7 +736,7 @@ public final class AppModel {
         var actions = CallReportActions(
             copy: { [self] in used(.copy); library.call(id).map(Self.copy) },
             email: { [self] in used(.email); if let url = library.call(id)?.email { NSWorkspace.shared.open(url) } },
-            shared: { [self] in library.call(id)?.plainText ?? "" },
+            shared: { [self] in library.call(id)?.signedText ?? "" },
             exportMarkdown: { [self] in export(id) },
             retry: { [self] in
                 used(.retry)
@@ -801,7 +801,7 @@ public final class AppModel {
     }
 
     /// With formatting for apps that take it, such as Gmail and Docs, and plain for the rest.
-    private static func copy(_ call: SavedCall) { copy(call.plainText, html: call.html) }
+    private static func copy(_ call: SavedCall) { copy(call.signedText, html: call.signedHTML) }
 
     private static func copy(_ text: String, html: String) {
         NSPasteboard.general.clearContents()

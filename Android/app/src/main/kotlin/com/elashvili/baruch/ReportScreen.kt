@@ -70,6 +70,7 @@ import kotlin.concurrent.thread
         }
     }
     val report = baruch.report?.takeIf { it.id == id }
+    val isPrivate = report?.isPrivate != false  // Not known yet counts as private.
     Column(Modifier.fillMaxSize().background(theme.window).safeDrawingPadding().padding(horizontal = 16.dp), Arrangement.spacedBy(12.dp)) {
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(close) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = theme.text) }
@@ -77,14 +78,14 @@ import kotlin.concurrent.thread
             IconButton({
                 Usage.used(UsageAction.SHARE)
                 baruch.export(id) {
-                    context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, it.getString("title")).putExtra(Intent.EXTRA_TEXT, it.getString("plain")).putExtra(Intent.EXTRA_HTML_TEXT, it.getString("html")), null))
+                    context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_SUBJECT, it.getString("title")).putExtra(Intent.EXTRA_TEXT, Signature.text(it.getString("plain"), isPrivate)).putExtra(Intent.EXTRA_HTML_TEXT, Signature.html(it.getString("html"), isPrivate)), null))
                 }
             }) { Icon(Icons.Default.Share, "Share or email the notes", tint = theme.text) }
             Box {
                 IconButton({ hasMenu = true }) { Icon(Icons.Default.MoreVert, "More", tint = theme.text) }
                 DropdownMenu(hasMenu, { hasMenu = false }, containerColor = theme.card) {
                     @Composable fun item(name: String, act: () -> Unit) = DropdownMenuItem({ Text(name) }, { hasMenu = false; act() })
-                    item("Copy the notes") { Usage.used(UsageAction.COPY); baruch.export(id) { context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newHtmlText(it.getString("title"), it.getString("plain"), it.getString("html"))) } }
+                    item("Copy the notes") { Usage.used(UsageAction.COPY); baruch.export(id) { context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newHtmlText(it.getString("title"), Signature.text(it.getString("plain"), isPrivate), Signature.html(it.getString("html"), isPrivate))) } }
                     item("Save with transcript as Markdown…") { baruch.export(id) { save.launch(it.getString("fileName")) } }
                     if (recording != null) {
                         item("Share the recording") { Usage.used(UsageAction.SHARE_RECORDING); baruch.export(id) {

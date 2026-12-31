@@ -53,7 +53,7 @@ import Testing
             #expect(Self.same(call.markdown, call.markdownInSwift), "\(call)")
             #expect(Self.same(call.plainText, call.plainTextInSwift), "\(call)")
             #expect(Self.same(call.html, call.htmlInSwift), "\(call)")
-            #expect(Self.same(call.email?.absoluteString, SavedCall.emailInSwift(call.title, call.plainText)), "\(call)")
+            #expect(Self.same(call.email?.absoluteString, SavedCall.emailInSwift(call.title, call.signedText)), "\(call)")
             #expect(Self.same(SavedCall.fileName(call.title, call.began), SavedCall.fileNameInSwift(call.title, "2026-05-09")), "\(call.title.debugDescription)")
         }
     }

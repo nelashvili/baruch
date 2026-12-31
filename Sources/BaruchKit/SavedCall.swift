@@ -268,7 +268,19 @@ extension SavedCall {
     var html: String { share(.html) { htmlInSwift } }
 
     /// Opens a new message in whatever app the Mac uses for email. Nil if it can't be written as a link.
-    var email: URL? { Self.email(title, plainText) }
+    var email: URL? { Self.email(title, signedText) }
+
+    private static let signature = "Scribed by Baruch", home = "https://github.com/nelashvili/baruch"
+
+    /// What is copied, emailed or shared: the notes, and at their end where they come from. A private call doesn't tell that Baruch was there.
+    var signedText: String { isPrivate == true ? plainText : plainText + "\n\(Self.signature): \(Self.home)\n" }
+
+    /// The line goes inside of what the notes are in, so it is on the same side as they are, also in Hebrew.
+    var signedHTML: String {
+        let html = html, end = "</div>"
+        guard isPrivate != true, html.hasSuffix(end) else { return html }
+        return html.dropLast(end.count) + "<p><a href=\"\(Self.home)\">\(Self.signature)</a></p>" + end
+    }
 
     static func email(_ title: String, _ text: String) -> URL? {
         // Everything but letters and digits is escaped, so nothing said on a call can add a recipient.

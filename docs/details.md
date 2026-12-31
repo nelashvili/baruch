@@ -34,6 +34,8 @@ To test with a sample transcript, run `core/build.sh mac` once and then `swift r
 
 If you listen on speakers, your microphone hears the others too. So a line of yours goes to the notes, the answers and the translation only after 3 seconds, in which it can still turn out to be theirs. If nobody else made a sound around it, it goes there at once.
 
+Notes that you copy, email or share, on the Mac and on Android, end with “Scribed by Baruch” and a link to Baruch on GitHub. Those of [private calls](#private-calls) don't, nor does a file you save.
+
 ### Private calls
 
 Pick **Private, on this Mac** or **Private, on this phone** in the same place, and nothing said on the call leaves the device. There is one exception, on the Mac and off unless you turn it on: [**Let agents read private calls**](#your-calls-in-other-ai-agents). You get the live transcript with the speakers told apart, and notes after the call. There are no answers, hints, lookups, briefing or live summary, because those need an AI. Names come only from what you typed, the call's window and names you give, not from what was said. Translation on the Mac is macOS's own, which works without the internet. On the Mac, Baruch doesn't even look for Claude Code or the other programs then, except when you open Settings, which shows the [agents you connected](#your-calls-in-other-ai-agents). They are told nothing of a call by that.
