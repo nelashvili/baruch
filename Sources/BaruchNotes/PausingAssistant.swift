@@ -243,7 +243,7 @@ package final class PausingAssistant: Assistant {
         let key = key(for: request)
         return !request.isByHand && pauses.withLock { $0.isPaused(key, now: Date()) }
     }
-    package func isPaused(_ job: RequestJob) -> Bool { isPaused(AssistantRequest(instructions: "", prompt: "", isSmall: job == .translation || job == .lookupChoice, job: job)) }
+    package func isPaused(_ job: RequestJob) -> Bool { isPaused(AssistantRequest(instructions: "", prompt: "", isSmall: [.translation, .lookupChoice, .jargon].contains(job), job: job)) }
 
     /// The user changed something that may help, such as the key.
     package func startOver() {

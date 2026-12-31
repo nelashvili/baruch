@@ -135,6 +135,7 @@ pub fn Session.stop_carefully(mut s: Session, mut w: World) {
     s.is_naming = false
     s.is_updating = false
     s.missed = []
+    s.jargon_requests = []
     s.settings_before = .None
     s.answers.retain { a => !(a.state is .Writing) }
     s.shown.retain { c => !(c.state is .Looking) }
@@ -190,6 +191,10 @@ pub fn Phone.put_off(mut p: Phone, due: Due, level: u64) {
             p.sessions[i].has_translator = false
             p.world.has_translated(p.sessions[i].key)
         },
+        .LastJargon { session } => p.with(session) { mut s, mut w =>
+            s.jargon_until = .None
+            s.jargon_requests = []
+        },
         .End { session } => p.with(session) { mut s, mut w => s.end(mut w, level == CAREFUL) },
         .PrivateNotes => p.world.private_rests_until = ms + RESTS,
         .KeepUp { .. } | .Unsaved => {}  // Seen to in any case.
@@ -205,6 +210,7 @@ pub fn Phone.forget(mut p: Phone, one: Open) {
             .Names => s.is_naming = false,
             .Briefing => s.is_briefing = false,
             // Those give up by themselves when their time is over.
+            .Jargon { request } => s.jargon_requests.retain { r => r.request != request },
             .Lookup { .. } | .Topic { .. } | .Translation { .. } | .Private => {}
         }
     }

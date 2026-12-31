@@ -87,6 +87,9 @@ pub enum Request {
     Web { query: str }
     Speakers { user_name: str, participants: Vec<str>, lines: Vec<baruch_core.names.Line> }
     Translation { text: str, to: Language }
+    // Tech words that came out in Hebrew: jargon_check.blood. Only the core has these.
+    JargonInstructions
+    Jargon { before: Vec<str>, new: Vec<str> }
 }
 
 pub fn write(r: Request) -> str {
@@ -224,6 +227,8 @@ pub fn write(r: Request) -> str {
             p.add("Name the labels you can.")
             p.text
         }
+        .JargonInstructions => JARGON_INSTRUCTIONS.clone(),
+        .Jargon { before, new } => "<before>\n${lines_of([in_brackets(in_one_line(t)) for t in before])}\n</before>\n<new>\n${lines_of(["${i + 1}. ${in_brackets(in_one_line(new[i]))}" for i in 0..new.len()])}\n</new>",
         .Translation { text, to } => "Translate into ${to.name()} what was said on the call:\n<line>${without_line_tags(text)}</line>",
     }
 }
@@ -248,11 +253,16 @@ priv fn Parts.section(mut p: Parts, name: str, text: str) { p.section_after("\n\
 priv fn Parts.section_after(mut p: Parts, between: str, name: str, text: str) {
     let bytes = baruch_core.text.trimmed(text)
     if bytes.len() == 0 { return }
-    let safe: Vec<u8> = Vec.with_capacity(bytes.len() + 16)
-    for b in bytes {
+    p.add_after(between, "<$name>\n${in_brackets(bytes)}\n</$name>")
+}
+
+/// With other brackets for those of tags.
+priv fn in_brackets(text: [u8]) -> str {
+    let safe: Vec<u8> = Vec.with_capacity(text.len() + 16)
+    for b in text {
         if b == '<' { safe.push_bytes("‹") } else if b == '>' { safe.push_bytes("›") } else { safe.push(b) }
     }
-    p.add_after(between, "<$name>\n${baruch_core.text.text_of(safe)}\n</$name>")
+    baruch_core.text.text_of(safe)
 }
 
 priv fn Parts.people(mut p: Parts, user_name: str, participants: Vec<str>) {

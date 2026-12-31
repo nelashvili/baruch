@@ -186,9 +186,13 @@ public final class CallLookups {
         tell(about: .heard(line: number, length: line.text.count, words: line.wordCount))
         var reason: LookupFlow.Reason?
         if !isLate, !kinds.isEmpty {
-            if LookupCue.isIn(line.text, language: language, userName: userName, questions: questions) { reason = .words } else if files.isTouched(by: line.text) { reason = .file }
+            if LookupCue.isIn(line.asHeard, language: language, userName: userName, questions: questions) { reason = .words } else if files.isTouched(by: line.text) || files.isTouched(by: line.asHeard) { reason = .file }
         }
         tell(.heard(line: number, reason: reason, isLate: isLate), line: line)
+    }
+
+    func rewrite(_ id: TranscriptLine.ID, to text: String) {
+        if let number = numbers[id] { unread[number]?.rewrite(text) }
     }
 
     /// Looks up whatever was just said and shows what came of it. It takes the place of one that runs by itself.

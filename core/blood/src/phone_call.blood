@@ -155,6 +155,7 @@ pub fn Session.stop(mut s: Session, mut w: World, ending: str) {
     s.update_names()
     s.learn_my_voice(mut w)
     s.save(mut w)
+    s.check_last_jargon(mut w)
     if s.has_notes { s.tell_flow(mut w, .Ended) }  // An answer that is on its way still comes.
     s.count_up(mut w)
     let is_kept = w.has_call(s.call)
@@ -202,6 +203,7 @@ pub fn Session.keep_up(mut s: Session, mut w: World) {
         s.share_names()
         // Nobody may say anything more that would have it tried again.
         if s.is_translation_paused(w) { s.tell_translations(mut w, .Recheck) }
+        s.check_jargon(mut w)
     }
     s.save(mut w)
     if !w.is_careful { s.count_up(mut w) }
@@ -253,9 +255,11 @@ pub fn Session.hear(mut s: Session, mut w: World, heard: Heard) {
     let side: baruch_core.labels.Side = if heard.is_me { .Me } else { .Them }
     let text = baruch_core.text.text_of(baruch_core.text.trimmed(heard.text))
     if baruch_core.text.pieces(text, .Mark).len() == 0 { return }
+    let written = if heard.language == .Hebrew && !w.is_careful { w.with_jargon(text) } else { text.clone() }
     s.last_line += 1
     let line = CallLine {
-        n: s.last_line, id: w.new_id(), side, time: heard.began - EPOCH, words: baruch_core.text.pieces(text, .White).len().to_i64(), text, language: heard.language, voice: .None,
+        n: s.last_line, id: w.new_id(), side, time: heard.began - EPOCH, words: baruch_core.text.pieces(text, .White).len().to_i64(),
+        heard: if written == text { .None } else { .Some(text) }, text: written, language: heard.language, voice: .None,
     }
     // The microphone can hear the other side from the speaker, a moment before or after their own line comes, so the user's lines wait a
     // little: an echo must not look like the user answering.
@@ -291,7 +295,7 @@ pub fn Session.lines_changed(mut s: Session) {
 
 /// The user's lines that turned out to be this one of the other side.
 pub fn Session.drop_echoes(mut s: Session, mut w: World, line: CallLine) {
-    let echoes = [l.n for l in s.lines if l.side == .Me && line.time - l.time < 30.0 && repeats(l.text, line.text)]
+    let echoes = [l.n for l in s.lines if l.side == .Me && line.time - l.time < 30.0 && repeats(l.as_heard(), line.as_heard())]
     if echoes.len() == 0 { return }
     s.lines.retain { l => !echoes.contains(l.n) }
     s.tell_translations(mut w, .Gone { lines: echoes })
@@ -321,6 +325,7 @@ pub fn Session.hand_on(mut s: Session, mut w: World, n: u64) {
     for i in 0..s.lines.len() { if s.lines[i].n == n { s.lines[i].is_handed_on = true } }
     s.note_said(mut w, n)
     if s.line(n) is .Some(line) { s.translate_line(mut w, n, line.language, false) }
+    s.check_jargon(mut w)
 }
 
 priv fn Session.note_said(mut s: Session, mut w: World, n: u64) {
@@ -332,13 +337,13 @@ priv fn Session.note_said(mut s: Session, mut w: World, n: u64) {
     if may_be_user && line.voice is .Some(voice) {
         if s.room_voices().contains(voice) || s.has_given_voice(baruch_core.labels.Key { side: .Me, voice }) { may_be_user = false }
     }
-    s.note(mut w, NoteLine { n, is_me, time: line.time, name: line.name.clone(), text: line.text.clone(), characters: baruch_core.text.count(line.text) }, may_be_user)
+    s.note(mut w, NoteLine { n, is_me, time: line.time, name: line.name.clone(), text: line.text.clone(), heard: line.heard.clone(), characters: baruch_core.text.count(line.text) }, may_be_user)
 }
 
 pub fn Session.is_echo(s: Session, line: CallLine) -> bool {
     for other in s.lines {
         let apart = other.time - line.time
-        if other.side == .Them && apart < 15.0 && apart > -15.0 && repeats(line.text, other.text) { return true }
+        if other.side == .Them && apart < 15.0 && apart > -15.0 && repeats(line.as_heard(), other.as_heard()) { return true }
     }
     false
 }

@@ -149,7 +149,7 @@ priv fn Session.labeled(s: Session) -> Vec<Labeled> {
             if is_me { if is_in_room { "Room voice $v" } else { baruch_core.names.ME.clone() } } else { "Voice $v" }
         } else if is_me { baruch_core.names.ME.clone() } else { "Unknown voice" }
         let key: Option<baruch_core.labels.Key> = if l.voice is .Some(v) && (!is_me || is_in_room) { .Some(baruch_core.labels.Key { side: l.side, voice: v }) } else { .None }
-        all.push(Labeled { speaker, time: l.time, text: l.text.clone(), key })
+        all.push(Labeled { speaker, time: l.time, text: l.as_heard(), key })
     }
     all
 }

@@ -52,6 +52,8 @@ public enum RequestJob: String, Sendable, Codable, CaseIterable, Hashable {
     case lookupChoice = "lookup_choice", topicCheck = "topic_check"
     /// A lookup for something that was said, and the side agent for what the call is about.
     case lookup, topic
+    /// Tech words that came out in Hebrew: `JargonRequest`.
+    case jargon
     case other
 
     /// What a program can be kept ready for.

@@ -1,0 +1,43 @@
+namespace baruch_core.c
+
+// Tech words in Latin letters: jargon.blood and jargon_check.blood.
+
+/// A handle to the words and what is worked out from them once, or 0.
+@export("baruch_jargon_new")
+pub fn jargon_new() -> u64 {
+    match std.hot.try_box_new_shared(baruch_core.jargon.Jargon.new()) { .Ok(handle) => handle, .Err(_) => 0 }
+}
+
+/// Writes the line with its tech words in Latin letters to `out` if it fits, and returns its length. -1 without a handle.
+@export("baruch_jargon_write")
+pub fn jargon_write(handle: u64, text: [u8], mut out: [u8]) -> i64 {
+    let .Some(written) = std.hot.try_with_box<baruch_core.jargon.Jargon, str>(handle) { j => j.written(baruch_core.text.text_of(text)) } else { return -1 }
+    baruch_core.bridge.give(baruch_core.text.bytes(written), mut out)
+}
+
+@export("baruch_jargon_free")
+pub fn jargon_free(handle: u64) -> bool { std.hot.try_box_drop<baruch_core.jargon.Jargon>(handle) }
+
+@derive(bind.Pack)
+priv struct Waiting {
+    lines: Vec<baruch_core.jargon.Said>
+    is_over: bool
+}
+
+/// Which lines the AI is asked about now.
+@export("baruch_jargon_next")
+pub fn jargon_next(input: [u8], mut out: [u8]) -> i64 {
+    baruch_core.bridge.call(input, mut out) { (w: Waiting) -> baruch_core.jargon.Next => baruch_core.jargon.next(w.lines, w.is_over) }
+}
+
+@derive(bind.Pack)
+priv struct Proposed {
+    lines: Vec<baruch_core.jargon.Asked>
+    reply: str
+}
+
+/// What is taken of its reply.
+@export("baruch_jargon_put_right")
+pub fn jargon_put_right(input: [u8], mut out: [u8]) -> i64 {
+    baruch_core.bridge.call(input, mut out) { (p: Proposed) -> Vec<Option<str>> => baruch_core.jargon.put_right(p.lines, p.reply) }
+}

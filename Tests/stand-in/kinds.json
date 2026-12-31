@@ -11,5 +11,6 @@
   "topic in accounts": {"asks": "turned out to be about <topic>", "reply": "[nothing]"},
   "briefing": {"asks": "Prepare a short briefing", "reply": "[nothing]"},
   "names": {"asks": "work out which participant each voice is", "reply": {"speakers": []}},
-  "translation": {"asks": "You are an interpreter on a live call", "reply": "תרגום שלא הוכן"}
+  "translation": {"asks": "You are an interpreter on a live call", "reply": "תרגום שלא הוכן"},
+  "jargon": {"asks": "Speech recognition wrote down a Hebrew work call", "reply": "[]"}
 }

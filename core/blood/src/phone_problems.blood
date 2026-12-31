@@ -134,7 +134,7 @@ priv fn area_name(a: baruch_core.usage.Area) -> str {
 pub fn area_of(job: baruch_core.pauses.Job) -> baruch_core.usage.Area {
     match job {
         .Notes => .LiveNotes, .FinalNotes => .Notes, .Names => .Names, .Briefing => .Briefing, .Translation => .Translation, .Answer | .Hints => .Answer,
-        .LookupChoice | .TopicCheck | .Lookup | .Topic => .Lookup, .Other => .Account,
+        .LookupChoice | .TopicCheck | .Lookup | .Topic => .Lookup, .Jargon | .Other => .Account,
     }
 }
 

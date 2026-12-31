@@ -1,0 +1,103 @@
+namespace baruch_core.phone
+
+// Tech words that only the AI can tell: what JargonChecker.swift does around jargon_check.blood. Each request is about a few lines, some lines behind
+// the talk, and nothing waits for it but the final notes, for a moment. A private call has none, and one that is quiet doesn't ask either.
+
+/// How long one may take, and how long the final notes wait for the last ones.
+priv const SECONDS: f64 = 20.0
+priv const LAST_WAIT: i64 = 5000
+priv const MOST_AT_ONCE: u64 = 3
+/// Lines from the end that are looked at. The rest is dealt with, or stays as it is.
+priv const LOOKED_AT: u64 = 40
+
+/// The lines of a request as they were sent.
+pub struct JargonRequest {
+    pub request: u64
+    pub numbers: Vec<u64>
+    pub lines: Vec<baruch_core.jargon.Asked>
+}
+
+/// Asks about lines that are new, if there are enough of them. After the call about those that are left.
+pub fn Session.check_jargon(mut s: Session, mut w: World) {
+    if s.is_private || !s.has_notes || s.is_quiet || !w.settings.has_key || w.is_careful { return }
+    // After a pause only one request tries whether the AI is there again, and what comes meanwhile isn't sent. A line would stay untranslated for that.
+    if s.translations.into() is .Some(_) && s.has_outage(.Small) { return }
+    while s.jargon_requests.len() < MOST_AT_ONCE && !s.is_paused(w, .Small, false) {
+        let from = if s.lines.len() > LOOKED_AT { s.lines.len() - LOOKED_AT } else { 0u64 }
+        let places = [i for i in from..s.lines.len() if s.lines[i].is_handed_on]
+        let next = baruch_core.jargon.next([baruch_core.jargon.Said { is_hebrew: s.lines[i].language == .Hebrew, is_done: s.lines[i].is_checked } for i in places], s.jargon_until is .Some(_))
+        for i in next.passed { s.lines[places[i]].is_checked = true }
+        if next.new.len() == 0 { return }
+        for i in next.new { s.lines[places[i]].is_checked = true }
+        s.last_jargon += 1
+        let one = JargonRequest {
+            request: s.last_jargon, numbers: [s.lines[places[i]].n for i in next.new],
+            lines: [baruch_core.jargon.Asked { text: s.lines[places[i]].text.clone(), is_hebrew: s.lines[places[i]].language == .Hebrew } for i in next.new],
+        }
+        let ask = asks.Ask.plain(asks.Plain {
+            job: .Jargon, model: .Small, instructions: .JargonInstructions, seconds: SECONDS,
+            prompt: .Jargon { before: [s.lines[places[i]].text.clone() for i in next.before], new: [l.text.clone() for l in one.lines] },
+        })
+        s.jargon_requests.push(one)
+        s.send(mut w, .Jargon { request: s.last_jargon }, ask, .None)
+    }
+}
+
+pub fn Session.jargon_came(mut s: Session, mut w: World, request: u64, what: Came) {
+    let found: Option<JargonRequest> = .None
+    for one in s.jargon_requests { if one.request == request { found = .Some(one.clone()) } }
+    let .Some(one) = found else { return }
+    s.jargon_requests.retain { r => r.request != request }
+    // One that failed isn't tried again. The lines stay as they are.
+    if what is .Replied(reply) {
+        let texts = baruch_core.jargon.put_right(one.lines, reply.text)
+        for i in 0..texts.len() { if texts[i] is .Some(text) { s.rewrite(one.numbers[i], one.lines[i].text, text) } }
+        if s.stage == .Idle { w.keep_jargon(s, one) }
+    }
+    s.check_jargon(mut w)
+}
+
+/// Everywhere that a line is kept. If it isn't as it was sent, something else changed it, and that stays.
+priv fn Session.rewrite(mut s: Session, n: u64, sent: str, text: str) {
+    let is_it = false
+    for i in 0..s.lines.len() {
+        if s.lines[i].n != n || s.lines[i].text != sent { continue }
+        s.lines[i].heard = .Some(s.lines[i].as_heard())
+        s.lines[i].text = text.clone()
+        is_it = true
+    }
+    if !is_it { return }
+    for i in 0..s.note_lines.len() { if s.note_lines[i].n == n { s.note_lines[i] = s.note_lines[i].with_text(text) } }
+    for i in 0..s.unread.len() { if s.unread[i].n == n { s.unread[i] = s.unread[i].with_text(text) } }
+    for i in 0..s.heard.len() { if s.heard[i].n == n { s.heard[i] = s.heard[i].with_text(text) } }
+}
+
+priv fn NoteLine.with_text(l: NoteLine, text: str) -> NoteLine { NoteLine { heard: .Some(l.as_heard()), text: text.clone(), characters: baruch_core.text.count(text), ..l.clone() } }
+
+/// The call was saved already when these came.
+priv fn World.keep_jargon(mut w: World, s: Session, one: JargonRequest) {
+    let .Some(call) = w.call(s.call) else { return }
+    let has_changed = false
+    for i in 0..one.numbers.len() {
+        let .Some(line) = s.line(one.numbers[i]) else { continue }
+        for k in 0..call.transcript.len() {
+            if call.transcript[k].id != line.id || call.transcript[k].text != one.lines[i].text || line.text == one.lines[i].text { continue }
+            call.transcript[k].text = line.text.clone()
+            has_changed = true
+        }
+    }
+    if has_changed { w.save(call) }
+}
+
+/// The call is over: the lines that are left are asked about, and the final notes wait a moment.
+pub fn Session.check_last_jargon(mut s: Session, mut w: World) {
+    s.jargon_until = .Some(w.ms + LAST_WAIT)
+    s.check_jargon(mut w)
+    if s.jargon_requests.len() == 0 { s.jargon_until = .None }
+}
+
+/// All of them came, or there was time enough. What comes later is dropped.
+pub fn Session.finish_jargon(mut s: Session, mut w: World) {
+    s.jargon_until = .None
+    for one in std.mem.replace(mut s.jargon_requests, []) { s.cancel(mut w, .Jargon { request: one.request }) }
+}

@@ -31,7 +31,7 @@ class PhonePrivacyTest {
             "briefing" to Kind("accounts", Source.BACKGROUND),
             "notes" to Kind("none", *told), "final notes" to Kind("none", *told),
             "answer" to Kind("none", *told, Source.ACCOUNTS, Source.FILE, Source.WEB), "hints" to Kind("none", *told, Source.ACCOUNTS, Source.FILE, Source.WEB),
-            "names" to Kind("none", Source.TALK, Source.GUEST), "translation" to Kind("none", Source.TALK),
+            "names" to Kind("none", Source.TALK, Source.GUEST), "translation" to Kind("none", Source.TALK), "jargon" to Kind("none", Source.TALK),
             // They write what is searched for, so nothing that was found or looked up may be in them.
             "choice" to Kind("none", Source.TALK, Source.BACKGROUND), "topic check" to Kind("none", Source.TALK, Source.BACKGROUND),
             "lookup in files" to Kind("none", Source.FILE), "lookup in accounts" to Kind("accounts"), "on the web" to Kind("web"),
@@ -50,6 +50,7 @@ class PhonePrivacyTest {
             "look up now for just_said" in prompt -> "choice"
             "from before this call to look up now" in prompt -> "topic check"
             "interpreter" in instructions -> "translation"
+            instructions.startsWith("Speech recognition wrote down") -> "jargon"
             ask.getString("tools") == "side" -> "topic in accounts"
             ask.getString("tools") == "web" -> "on the web"
             ask.getString("tools") == "accounts" -> "lookup in accounts"
@@ -96,6 +97,7 @@ class PhonePrivacyTest {
                 phone.perform("updateNotes")
                 repeat(5) { phone.rest(1000); answerAll() }
             }
+            phone.say("אז ה-TALKZEBRA נפל לנו אתמול", language = "hebrew")
             phone.perform("stop", "text" to "user")
             repeat(20) { phone.rest(1000); answerAll() }
             // Without this the test could pass because nothing was asked or found.
@@ -107,6 +109,7 @@ class PhonePrivacyTest {
 
     /** As each kind of run would, with the word of the place it looked in. */
     private fun reply(kind: String, round: Int) = when (kind) {
+        "jargon" -> "[]"
         "briefing" -> "- BRIEFOTTER was agreed [Mail: Offer]"
         "notes" -> """{"summary":"They talked about TALKZEBRA.","decisions":[],"followUps":[],"memory":["TALKZEBRA came up."]}"""
         "final notes" -> """{"summary":"They talked about TALKZEBRA.","decisions":[],"actionItems":[]}"""

@@ -43,6 +43,8 @@ phone_call.blood 4 pub fn Session.save(
 phone_call.blood 4 pub fn Session.release(
 phone_call.blood 4 pub fn Session.hand_on(
 phone_care.blood 4 priv fn Session.take_in(
+phone_jargon.blood 4 pub fn Session.check_jargon(
+phone_jargon.blood 4 pub fn Session.jargon_came(
 phone_library.blood 4 pub fn World.save(
 phone_library.blood 4 pub fn World.final_came(
 phone_library.blood 4 pub fn World.final_failed(

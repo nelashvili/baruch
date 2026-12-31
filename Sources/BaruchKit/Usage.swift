@@ -116,7 +116,7 @@ package enum UsageArea: String, UsageName {
         case .translation: .translation
         case .answer, .hints: .answer
         case .lookupChoice, .topicCheck, .lookup, .topic: .lookup
-        case .other: .account
+        case .jargon, .other: .account
         }
     }
 }

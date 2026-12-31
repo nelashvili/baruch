@@ -12,7 +12,7 @@ ALLOWED = {
     "briefing": {"background", "earlier notes", "earlier talk"},  # It looks for these itself.
     "notes": {"background", "briefing"}, "final_notes": {"background", "briefing"},
     "answer": {"background", "briefing", "accounts", "file", "web"}, "hints": {"background", "briefing", "accounts", "file", "web"},
-    "names": set(), "translation": set(), "lookup_choice": {"background"}, "topic_check": {"background"},
+    "names": set(), "translation": set(), "jargon": set(), "lookup_choice": {"background"}, "topic_check": {"background"},
     "lookup in files": {"file"}, "lookup in accounts": {"earlier notes", "earlier talk"},
     "topic in accounts": {"briefing", "accounts", "web", "earlier notes", "earlier talk"},
     "on the web": set(),
@@ -23,6 +23,7 @@ WITH_TOOLS = {"briefing", "lookup in accounts", "topic in accounts", "on the web
 LACKS = {"codex": ({"briefing", "lookup in accounts", "topic_check", "topic in accounts", "on the web"}, ["BRIEFOTTER", "MAILHERON", "SIDEHERON", "WEBFALCON"]),
          "agy": ({"briefing", "lookup in accounts", "topic_check", "topic in accounts"}, ["BRIEFOTTER", "MAILHERON", "SIDEHERON"])}
 LACKS["copilot"] = LACKS["codex"]
+for lacking, _ in LACKS.values(): lacking.add("jargon")
 
 talk_file, requests_file, news_file, saved_file = sys.argv[1:5]
 program = sys.argv[5] if len(sys.argv) > 5 else None
@@ -79,6 +80,7 @@ for kind, least in expects["requests"].items():
     else:
         if program == "agy" and kind == "on the web": least = 1  # The other one is about the topic.
         check(f"asked for {kind}", kinds.count(kind) >= least, f"{kinds.count(kind)} of {least}")
+if not any(line.get("language") == "HEBREW" for line in talk["lines"]): check("nobody is asked about tech words in English", "jargon" not in kinds)
 check("every kind of request is known", "unknown" not in kinds)
 check("every request ended", len(ends) == len(requests), f"{len(ends)} of {len(requests)}")
 

@@ -43,7 +43,7 @@ priv fn Failure.is_limit(f: Failure) -> bool { f.problem is .Limit { .. } }
 
 /// In the order of `RequestJob`.
 @derive(Copy, Eq, bind.Pack)
-pub enum Job { Notes, Answer, Hints, FinalNotes, Names, Briefing, Translation, LookupChoice, TopicCheck, Lookup, Topic, Other }
+pub enum Job { Notes, Answer, Hints, FinalNotes, Names, Briefing, Translation, LookupChoice, TopicCheck, Lookup, Topic, Jargon, Other }
 
 @derive(bind.Pack)
 pub struct Outage {
@@ -141,6 +141,12 @@ priv fn Pauses.holds_up(p: Pauses, o: Outage, key: Key) -> bool {
 
 pub fn Pauses.is_paused(p: Pauses, key: Key, now: f64) -> bool {
     for outage in p.outages { if p.holds_up(outage, key) && outage.waits(key, now) { return true } }
+    false
+}
+
+/// Whether something is still in the way, also when it is time to try again.
+pub fn Pauses.has_outage(p: Pauses, key: Key) -> bool {
+    for outage in p.outages { if p.holds_up(outage, key) { return true } }
     false
 }
 

@@ -1,0 +1,319 @@
+namespace baruch_core.jargon
+
+// English tech words that speech recognition wrote in Hebrew letters, in Latin ones: עשינו דיפלוי לקאש is עשינו deploy ל-cache. A finished line
+// in Hebrew goes through this before anything else gets it, so everything has the same text. Drafts and lines in English don't.
+//
+// A word is looked up by how it sounds. Hebrew writes the same sound in several ways, so ט and ת, כ and ק and doubled י and ו count as one, and a
+// longer word may have other vowels or one or two other letters. Ordinary words that would be taken for one of these are in
+// jargon_ordinary.blood and stay as they are. What this can't know, such as הכשל for ה-cache, is for the AI: jargon_check.blood.
+//
+// There is no Swift for this: if the core fails, the text stays as it was heard. Tests/bench/jargon/jargon.py says the same in Python, and
+// core/fixtures/jargon.jsonl is what that made of many lines.
+
+/// With false every line stays as it was heard, in both apps.
+priv const IS_ON: bool = true
+
+priv const GERESH: u32 = 0x27
+priv const ALEF: u32 = 0x5d0
+priv const HE: u32 = 0x5d4
+priv const VAV: u32 = 0x5d5
+priv const ZAYIN: u32 = 0x5d6
+priv const YOD: u32 = 0x5d9
+priv const KAF: u32 = 0x5db
+priv const TAV: u32 = 0x5ea
+
+/// What is worked out once from the words. Make one before a call and keep it.
+pub struct Jargon {
+    /// By how each is said, as `light` writes it: its place in `english`.
+    priv said: Map<str, u64>
+    priv english: Vec<str>
+    /// The longer ones that are one word, by their first letter from א on.
+    priv long: Vec<Vec<Long>>
+    priv ordinary: Set<str>
+    /// The words in the longest phrase.
+    priv most: u64
+}
+
+priv struct Long {
+    loose: Vec<u32>
+    bones: Vec<u32>
+    /// Without the geresh.
+    count: u64
+    english: u64
+}
+
+pub fn Jargon.new() -> Jargon {
+    let j = Jargon { said: Map.new(), english: [], long: [[] for _ in 0..27], ordinary: Set.new(), most: 1 }
+    for line in ORDINARY.lines() { for word in line.split(" ") { let _ = j.ordinary.insert(word.clone()) } }
+    for line in TERMS.lines() {
+        let .Some((english, ways)) = halves(line) else { continue }
+        let place = j.english.len()
+        j.english.push(english)
+        for way in ways.split(", ") {
+            let words = way.split(" ")
+            j.most = std.num.max(j.most, words.len())
+            let key = key_of([letters(w) for w in words])
+            if j.said.contains(key) { continue }
+            j.said.insert(key.clone(), place)
+            if words.len() > 1 { continue }
+            let written = light(letters(way))
+            let bones = bones(written)
+            let count = count(bones)
+            if count >= 4 { j.long[(bones[0] - ALEF).to_u64()].push(Long { loose: loose(written), bones, count, english: place }) }
+        }
+    }
+    j
+}
+
+priv fn halves(line: str) -> Option<(str, str)> {
+    let parts = line.split(": ")
+    if parts.len() == 2 { .Some((parts[0].clone(), parts[1].clone())) } else { .None }
+}
+
+// MARK: How a word sounds
+
+priv fn letters(text: [u8]) -> Vec<u32> {
+    let result: Vec<u32> = []
+    let at = 0u64
+    while at < text.len() {
+        let (c, size) = baruch_core.text.decode(text, at)
+        result.push(c)
+        at += size
+    }
+    result
+}
+
+priv fn text_of(word: [u32]) -> str {
+    let result: Vec<u8> = Vec.with_capacity(word.len() * 2)
+    for c in word { baruch_core.text.push_scalar(mut result, c) }
+    baruch_core.text.text_of(result)
+}
+
+priv fn is_point(c: u32) -> bool { c >= 0x591 && c <= 0x5c7 }
+priv fn is_hebrew(c: u32) -> bool { c >= ALEF && c <= TAV }
+priv fn is_geresh(c: u32) -> bool { c == GERESH || c == 0x2019 || c == 0x5f3 }
+
+/// The letter that a final one is.
+priv fn inside(c: u32) -> u32 { if c == 0x5da || c == 0x5dd || c == 0x5df || c == 0x5e3 || c == 0x5e5 { c + 1 } else { c } }
+
+/// One way to write what is only spelled differently: without points, ט as ת, and one י or ו for more of them.
+priv fn light(word: [u32]) -> Vec<u32> {
+    let result: Vec<u32> = []
+    let bare: Vec<u32> = [if is_geresh(c) || c == 0x60 || c == 0xb4 { GERESH } else { inside(c) } for c in word if !is_point(c)]
+    let i = 0u64
+    while i < bare.len() {
+        let c = bare[i]
+        let is_marked = i + 1 < bare.len() && bare[i + 1] == GERESH
+        i += 1
+        if c == 0x5d3 && is_marked { i += 1 }  // ד' is ד.
+        if c == ZAYIN && is_marked { c = 0x5d2 }  // And ז' is ג'.
+        if c == 0x5d8 { c = TAV }
+        if (c == YOD || c == VAV) && result.len() > 0 && result[result.len() - 1] == c { continue }
+        result.push(c)
+    }
+    result
+}
+
+/// What is left when כ is ק, א is only heard at the beginning and ה isn't at the end.
+priv fn loose(word: [u32]) -> Vec<u32> {
+    let all = light(word)
+    let result: Vec<u32> = []
+    for i in 0..all.len() {
+        if all[i] == GERESH && i > 0 && all[i - 1] == TAV { continue }
+        if all[i] == ALEF && result.len() > 0 { continue }
+        result.push(if all[i] == KAF { 0x5e7 } else { all[i] })
+    }
+    if result.len() > 4 && result[result.len() - 1] == HE { result.slice(0, result.len() - 1) } else { result }
+}
+
+/// Without vowels, but for the first letter.
+priv fn bones(word: [u32]) -> Vec<u32> {
+    let all = loose(word)
+    [all[i] for i in 0..all.len() if i == 0 || !(all[i] == VAV || all[i] == YOD || all[i] == ALEF || all[i] == HE || all[i] == 0x5e2)]
+}
+
+priv fn count(word: [u32]) -> u64 {
+    let n = 0u64
+    for c in word { if c != GERESH { n += 1 } }
+    n
+}
+
+/// How many letters to change, add or leave out to get from one to the other. Anything over `most` is `most + 1`.
+priv fn far(a: [u32], b: [u32], most: u64) -> u64 {
+    let row: Vec<u64> = [k for k in 0..b.len() + 1]
+    for i in 0..a.len() {
+        let last = row[0]
+        row[0] = i + 1
+        let least = i + 1
+        for k in 1..b.len() + 1 {
+            let change = last + (if a[i] != b[k - 1] { 1u64 } else { 0u64 })
+            last = row[k]
+            row[k] = std.num.min(std.num.min(row[k] + 1, row[k - 1] + 1), change)
+            least = std.num.min(least, row[k])
+        }
+        if least > most { return most + 1 }
+    }
+    row[b.len()]
+}
+
+// MARK: Finding one
+
+priv fn key_of(words: [Vec<u32>]) -> str { std.text.join([text_of(light(w)) for w in words], " ") }
+
+/// A longer word with other vowels, or one that lost or changed a letter. None as well if it could be two.
+priv fn Jargon.near(j: Jargon, word: [u32]) -> Option<u64> {
+    let bones = bones(word)
+    if count(bones) < 4 { return .None }
+    let loose = loose(word)
+    let first = loose[0]
+    if !is_hebrew(first) { return .None }
+    let found: Option<u64> = .None
+    let all: view Vec<Long> = j.long[(first - ALEF).to_u64()]
+    for i in 0..all.len() {
+        let one: view Long = all[i]
+        let most = if one.count < 5 { 1u64 } else { 2u64 }
+        let is_it = (bones == one.bones && far(loose, one.loose, most) <= most) || (one.count >= 6 && far(bones, one.bones, 1) <= 1 && far(loose, one.loose, 2) <= 2)
+        if !is_it { continue }
+        if found is .Some(other) && j.english[other] != j.english[one.english] { return .None }
+        found = .Some(one.english)
+    }
+    found
+}
+
+/// The English of these words, which have no prefix. None if they are no term.
+priv fn Jargon.english_of(j: Jargon, words: [Vec<u32>]) -> Option<str> {
+    let last = words[words.len() - 1].clone()
+    let length = words.len() - 1
+    for w in words { length += w.len() }
+    // Alone, with the Hebrew plural, and with the English one, which may be heard as ס or ז.
+    for way in 0..4u64 {
+        let tail: Vec<u32> = match way { 0 => [], 1 => [YOD, 0x5dd], 2 => [0x5e1], _ => [ZAYIN] }
+        let size = tail.len()
+        if size > 0 && (last.len() < size || last.slice(last.len() - size, last.len()) != tail || length - size < 3) { continue }
+        let base = words.to_vec()
+        base[words.len() - 1] = last.slice(0, last.len() - size)
+        let place = j.said.lookup(key_of(base))
+        if place is .None && base.len() == 1 { place = j.near(base[0]) }
+        if place is .Some(p) { return .Some(if size == 0 { j.english[p].clone() } else { plural(j.english[p]) }) }
+    }
+    .None
+}
+
+priv fn plural(english: str) -> str {
+    if english.ends_with("y") { return "${english[0..english.len() - 1]}ies" }
+    if english.ends_with("s") { return english.clone() }
+    if english.ends_with("sh") || english.ends_with("ch") || english.ends_with("x") { "${english}es" } else { "${english}s" }
+}
+
+/// Whether this is one or more of the words that Hebrew writes together with the next one: "and", "the", "in", "when" and so on.
+priv fn is_prefix(p: [u32]) -> bool {
+    let at = 0u64
+    if at < p.len() && p[at] == VAV { at += 1 }
+    let rest = p[at..]
+    if rest.len() > 0 && rest[rest.len() - 1] == HE { rest = rest[..rest.len() - 1] }
+    if rest.len() == 0 { return true }
+    let shin: u32 = 0x5e9
+    if rest.len() == 1 { return rest[0] == shin || rest[0] == 0x5de || is_little(rest[0]) }
+    rest.len() == 2 && ((rest[0] == KAF && rest[1] == shin) || (rest[0] == shin && is_little(rest[1])))
+}
+
+/// ב, ל, כ and מ.
+priv fn is_little(c: u32) -> bool { c == 0x5d1 || c == 0x5dc || c == KAF || c == 0x5de }
+
+/// What these words are to be written as.
+priv fn Jargon.find(j: Jargon, words: [Vec<u32>]) -> Option<str> {
+    let is_one = words.len() == 1
+    if is_one && j.ordinary.contains(text_of(words[0])) { return .None }
+    if j.english_of(words) is .Some(english) { return .Some(english) }
+    for n in 1..4u64 {
+        if words[0].len() < n + 2 { return .None }
+        if !is_prefix(words[0][..n]) { continue }
+        let rest = words[0][n..].to_vec()
+        if is_one && j.ordinary.contains(text_of(rest)) { continue }
+        let all = words.to_vec()
+        all[0] = rest
+        if j.english_of(all) is .Some(english) { return .Some("${text_of(words[0][..n])}-$english") }
+    }
+    .None
+}
+
+// MARK: A line
+
+priv struct Word {
+    from: u64
+    to: u64
+    letters: Vec<u32>
+}
+
+/// Hebrew words with their points, a geresh or quotation mark inside and a geresh at the end.
+priv fn words_in(text: [u8]) -> Vec<Word> {
+    let result: Vec<Word> = []
+    let at = 0u64
+    while at < text.len() {
+        let (first, size) = baruch_core.text.decode(text, at)
+        if !is_hebrew(first) && !is_point(first) {
+            at += size
+            continue
+        }
+        let word = Word { from: at, to: at, letters: [] }
+        let takes_points = true
+        loop {
+            // Letters, then perhaps a mark with more letters after it.
+            while at < text.len() {
+                let (c, size) = baruch_core.text.decode(text, at)
+                if !is_hebrew(c) && !(takes_points && is_point(c)) { break }
+                word.letters.push(c)
+                at += size
+            }
+            takes_points = false
+            word.to = at
+            if at == text.len() { break }
+            let (mark, size) = baruch_core.text.decode(text, at)
+            if !is_geresh(mark) && mark != '"' && mark != 0x5f4 { break }
+            let after = at + size
+            if after < text.len() && is_hebrew(baruch_core.text.first_of(text, after)) {
+                word.letters.push(mark)
+                at = after
+                continue
+            }
+            if is_geresh(mark) {
+                word.letters.push(mark)
+                at = after
+                word.to = at
+            }
+            break
+        }
+        result.push(word)
+    }
+    result
+}
+
+/// The line with its tech words in Latin letters, and with a prefix as in ה-cache.
+pub fn Jargon.written(j: Jargon, text: str) -> str {
+    if !IS_ON { return text.clone() }
+    let bytes = baruch_core.text.bytes(text)
+    let words = words_in(bytes)
+    let result: Vec<u8> = Vec.with_capacity(bytes.len())
+    let at = 0u64
+    let i = 0u64
+    while i < words.len() {
+        // As many as are next to each other, with one space or hyphen between them.
+        let most = 1u64
+        while most < j.most && i + most < words.len() && is_gap(bytes[words[i + most - 1].to..words[i + most].from]) { most += 1 }
+        let taken = 1u64
+        for less in 0..most {
+            let n = most - less
+            let .Some(new) = j.find([words[k].letters.clone() for k in i..i + n]) else { continue }
+            result.push_bytes(bytes[at..words[i].from])
+            result.push_bytes(new)
+            at = words[i + n - 1].to
+            taken = n
+            break
+        }
+        i += taken
+    }
+    result.push_bytes(bytes[at..])
+    baruch_core.text.text_of(result)
+}
+
+priv fn is_gap(between: [u8]) -> bool { between == b" " || between == b"-" }

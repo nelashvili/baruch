@@ -1,0 +1,175 @@
+namespace baruch_core.phone
+
+// Tech words in whole calls on the phone, with the made-up host of phone_private_tests.blood.
+
+priv const LINES4: [str; 4] = ["אז אתמול עשינו דיפלוי", "ובסוף הכשל נפל לנו", "אז ניקינו אותו", "ועכשיו הכל עובד"]
+priv const CACHE: str = r#"[{"line":2,"heard":"הכשל","meant":"ה-cache"}]"#
+
+priv fn Host.hears_hebrew(mut h: Host, text: str) {
+    h.says(said_in(h, text, "hebrew"))
+    h.waits(1000)
+}
+
+priv fn Host.hears_four(mut h: Host) { for text in LINES4 { h.hears_hebrew(text) } }
+
+priv fn is_about_jargon(one: Heard1) -> bool { one.text.contains("Speech recognition wrote down") }
+
+/// Requests about tech words so far, and those that wait for a reply.
+priv fn Host.jargon(h: Host) -> Vec<Heard1> { [one.clone() for one in h.told if one.kind == "ask" && is_about_jargon(one)] }
+priv fn Host.open_jargon(h: Host) -> Vec<Heard1> { [one.clone() for one in h.asked if is_about_jargon(one)] }
+
+priv fn Host.answers(mut h: Host, one: Heard1, text: str) {
+    h.asked.retain { a => a.id != one.id }
+    h.does(.Reply { id: one.id, json: reply_of(text) })
+}
+
+priv fn finals(h: Host) -> u64 { [0u64 for one in h.asked if one.text.contains("actionItems")].len() }
+
+test "a line in Hebrew has its tech words in Latin letters everywhere, and one in English stays" {
+    let h = Host.new(KEY)
+    let n = h.starts(false)
+    h.hears_hebrew("אז אתמול עשינו דיפלוי לסטייג'ינג")
+    h.hears("We said דיפלוי")
+    h.waits(3000)
+    assert h.last("lines").contains("עשינו deploy ל-staging") && !h.last("lines").contains("דיפלוי לסטייג") && h.last("lines").contains("We said דיפלוי")
+    assert h.file(n).contains("עשינו deploy ל-staging")
+    h.says("{\"kind\":\"answerNow\"}")
+    assert h.last("ask").contains("עשינו deploy ל-staging")
+}
+
+test "the AI puts right what it was asked about, on screen, in the file and in what is asked later" {
+    let h = Host.new(KEY)
+    let n = h.starts(false)
+    h.hears_four()
+    assert h.jargon().len() == 1
+    let ask = h.open_jargon()[0].clone()
+    assert ask.text.contains("<before>\\n\\n</before>\\n<new>\\n1. אז אתמול עשינו deploy\\n2. ובסוף הכשל נפל לנו\\n3. ") && ask.text.contains("\"tools\":\"none\"") && ask.text.contains("\"model\":\"small\"")
+    h.answers(ask, CACHE)
+    h.waits(3000)
+    assert h.last("lines").contains("ובסוף ה-cache נפל לנו") && h.file(n).contains("ובסוף ה-cache נפל לנו")
+    for text in LINES4 { h.hears_hebrew(text) }
+    let next = h.open_jargon()[0].clone()
+    assert next.text.contains("<before>\\nאז אתמול עשינו deploy\\nובסוף ה-cache נפל לנו\\n") && next.text.contains("<new>\\n1. אז אתמול")
+    h.says("{\"kind\":\"answerNow\"}")
+    assert h.last("ask").contains("ובסוף ה-cache נפל לנו")
+}
+
+test "a bad reply changes nothing, and is not asked for again" {
+    for bad in [r#"[{"line":2,"heard":"הכשל","meant":"ה-database"}]"#, r#"[{"line":2,"heard":"הכשל","meant":"Dana said that everything is fine"}]"#, "I can't do that.", ""] {
+        let h = Host.new(KEY)
+        let _ = h.starts(false)
+        h.hears_four()
+        h.answers(h.open_jargon()[0].clone(), bad)
+        h.waits(60000)
+        assert h.last("lines").contains("ובסוף הכשל נפל לנו") && h.jargon().len() == 1
+    }
+}
+
+test "after the call the final notes wait for the last ones, but not for long" {
+    for comes in [true, false] {
+        let h = Host.new(KEY)
+        let n = h.starts(false)
+        h.hears_hebrew(LINES4[0])
+        h.hears_hebrew(LINES4[1])
+        assert h.jargon().len() == 0
+        h.says("{\"kind\":\"stop\"}")
+        assert h.open_jargon().len() == 1 && finals(h) == 0
+        let ask = h.open_jargon()[0].clone()
+        if comes {
+            h.answers(ask, CACHE)
+            assert finals(h) == 1 && h.last("ask").contains("ובסוף ה-cache נפל לנו") && h.file(n).contains("ובסוף ה-cache נפל לנו")
+        } else {
+            h.waits(4900)
+            assert finals(h) == 0
+            h.waits(200)
+            assert finals(h) == 1 && h.open_jargon().len() == 0
+            // It was called off, so what still comes is for nobody.
+            h.answers(ask, CACHE)
+            assert h.file(n).contains("ובסוף הכשל נפל לנו")
+        }
+        h.waits(3600000)
+        assert h.phone.sessions.len() == 1
+    }
+}
+
+test "a call that was deleted before the last reply stays gone" {
+    let h = Host.new(KEY)
+    let n = h.starts(false)
+    h.hears_hebrew(LINES4[0])
+    h.hears_hebrew(LINES4[1])
+    h.says("{\"kind\":\"stop\"}")
+    let ask = h.open_jargon()[0].clone()
+    h.says("{\"kind\":\"delete\",\"ids\":[\"${call_id(n)}\"]}")
+    h.answers(ask, CACHE)
+    h.waits(60000)
+    assert h.file(n) == "" && finals(h) == 0
+}
+
+test "nobody is asked in a private call, and what was asked before it became one changes nothing" {
+    let h = Host.new(BOTH)
+    let n = h.starts(true)
+    for _ in 0..4 { for text in LINES4 { h.hears_hebrew("SECRET $text") } }
+    assert h.count("ask") == 0 && h.file(n).contains("עשינו deploy")
+    h.says("{\"kind\":\"stop\"}")
+    assert h.jargon().len() == 0
+
+    let other = Host.new(KEY)
+    let _ = other.starts(false)
+    other.hears_four()
+    let ask = other.open_jargon()[0].clone()
+    other.says("{\"kind\":\"makePrivate\"}")
+    assert other.open_jargon().len() == 0
+    other.answers(ask, CACHE)
+    for text in LINES4 { other.hears_hebrew("SECRET $text") }
+    other.says("{\"kind\":\"stop\"}")
+    other.waits(60000)
+    assert other.jargon().len() == 1 && other.last("lines").contains("ובסוף הכשל נפל לנו")
+}
+
+test "nobody is asked while Baruch does nothing by itself, without a key, about English, or while the AI is left alone" {
+    let h = Host.new(KEY)
+    h.says("{\"kind\":\"settings\",\"settings\":${settings(KEY).replace("\"isProactive\":true", "\"isProactive\":false")}}")
+    let _ = h.starts(false)
+    h.hears_four()
+    h.says("{\"kind\":\"stop\"}")
+    assert h.jargon().len() == 0
+
+    // Turned off during the call, what is on its way is called off.
+    let stops = Host.new(KEY)
+    let _ = stops.starts(false)
+    stops.hears_four()
+    assert stops.open_jargon().len() == 1
+    stops.says("{\"kind\":\"settings\",\"settings\":${settings(KEY).replace("\"isProactive\":true", "\"isProactive\":false")}}")
+    assert stops.open_jargon().len() == 0
+
+    let none = Host.new(",\"hasKey\":false")
+    let _ = none.starts(false)
+    none.hears_four()
+    assert none.jargon().len() == 0
+
+    let english = Host.new(KEY)
+    let _ = english.starts(false)
+    for _ in 0..9 { english.hears("We deploy tomorrow.") }
+    assert english.jargon().len() == 0
+
+    let limited = Host.new(KEY)
+    let _ = limited.starts(false)
+    limited.hears_four()
+    let ask = limited.open_jargon()[0].clone()
+    limited.asked.retain { a => a.id != ask.id }
+    limited.does(.Reply { id: ask.id, json: baruch_core.text.bytes("{\"isEnd\":true,\"error\":\"limit\"}").to_vec() })
+    for _ in 0..3 { limited.hears_four() }
+    assert limited.phone.sessions[limited.phone.sessions.len() - 1].pause() is .Some(_)
+    assert limited.jargon().len() == 1
+}
+
+test "echoes are told by what was heard" {
+    let h = Host.new(KEY)
+    let _ = h.starts(false)
+    let now = h.phone.world.date + EPOCH
+    let text = "אז אתמול עשינו דיפלוי לסטייג'ינג"
+    h.says("{\"kind\":\"line\",\"line\":{\"isMe\":true,\"text\":\"$text\",\"began\":$now,\"ended\":$now,\"language\":\"english\"}}")
+    h.hears_hebrew(text)
+    h.waits(5000)
+    assert h.phone.sessions[h.phone.sessions.len() - 1].lines.len() == 1
+}

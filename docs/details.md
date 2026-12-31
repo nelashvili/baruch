@@ -114,6 +114,24 @@ Words wrong, on 20 recordings per language of people reading aloud ([FLEURS](htt
 
 On ivrit.ai's [public 5-minute benchmark](https://huggingface.co/datasets/ivrit-ai/turbo-benchmark), a two-person podcast interview, Baruch's Hebrew gets 2.8% of words wrong, and about half of those are spellings such as ד"ר for דוקטור. Giving Whisper the participants' names as a hint made it worse (3.5–4.1%), because it dropped lines, so Baruch doesn't do that.
 
+### Tech words in Hebrew calls
+
+Speech recognition writes English words said in Hebrew in Hebrew letters (דיפלוי), or as a Hebrew word that sounds like them (הכשל for ה-cache). Baruch writes them in Latin letters: `deploy`, `ה-cache`. It works the same on Android, in two steps:
+
+1. **By their sound,** on the device and at once, for each finished line in Hebrew. There is a list of about 440 tech words with how they are said; prefixes, plurals and other spellings are found by rules. Ordinary Hebrew words that sound like one of them stay as they are.
+2. **By the AI,** a few lines later, for what the sound alone doesn't tell. Every four lines go to a small model without tools, with up to six lines before them, and it proposes replacements. Baruch takes one only if those words are in the line and the English sounds like them, so the AI can't write anything else into what was said. The line then changes on screen and in the saved call, and notes and answers from then on have the new text. Notes and answers already written, and translations, stay. After the call the final notes wait up to 5 seconds for the last lines.
+
+The second step is only there with Claude Code on the Mac, where Haiku does it, and with Claude on Android, and only while [**Proactive mode**](#proactive-mode) is on and the AI isn't [left alone](#when-the-ai-cant-answer). Each request counts toward your plan or, on Android, your monthly limit. In [private calls](#private-calls) there is only the first step, and nothing is sent. Lines in English and the gray drafts are never changed.
+
+How many of the English tech terms said were in Latin letters, measured with a prototype that this follows:
+
+| Recordings | Before | First step | Both |
+|---|---|---|---|
+| Three that the word list was made with | 26% | 66% | 83% |
+| One that was not used for it | 22% | 42% | 77.5% |
+
+These were short clips of Hebrew podcasts about technology, and few of them, so your calls may differ. In 1.08 million words of everyday Hebrew sentences, the first step changed about 120. Some of those are ordinary words that it took for a tech word.
+
 ## Proactive mode
 
 On, Baruch works by itself while people talk: it suggests answers, keeps a summary, looks things up, follows what the call is about and prepares the briefing. All of that uses your AI plan.

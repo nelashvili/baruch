@@ -33,7 +33,7 @@ pub fn Session.lookups_hear(mut s: Session, mut w: World, line: NoteLine, langua
     let reason: Option<baruch_core.lookups.Reason> = .None
     if !is_late && s.kinds().len() > 0 {
         // It leans towards yes, because a model decides next.
-        if w.question(line.text, language, s.user_name) is .Some(_) || w.has_cue(line.text, language) { reason = .Some(.Words) } else if is_touched(s.files, line.text) { reason = .Some(.File) }
+        if w.question(line.as_heard(), language, s.user_name) is .Some(_) || w.has_cue(line.as_heard(), language) { reason = .Some(.Words) } else if is_touched(s.files, line.text) || is_touched(s.files, line.as_heard()) { reason = .Some(.File) }
     }
     s.tell_lookups(mut w, .Heard { line: line.n, reason, is_late }, .None)
 }
