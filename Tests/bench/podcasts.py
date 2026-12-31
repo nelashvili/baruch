@@ -32,6 +32,7 @@ from wer import align, words
 HERE = os.path.dirname(os.path.abspath(__file__))
 BINARY = os.path.join(os.path.dirname(os.path.dirname(HERE)), ".build", "debug", "transcribe-file")
 FILLERS = {"אה", "אהה", "אהמ", "אמ", "אממ", "אמם", "אההה", "um", "uh", "uhm", "umm", "hmm", "mm", "mhm", "mmhmm", "er", "ah"}
+NUMBERS = dict(zip("one two three four five six seven eight nine ten first second third".split(), "1 2 3 4 5 6 7 8 9 10 1st 2nd 3rd".split()))
 RUN = 5
 
 
@@ -43,7 +44,7 @@ def tokens(text):
     text = re.sub(r"(?<=[א-ת])[-־–](?=[A-Za-z])|(?<=[A-Za-z])[-־–](?=(ים|ות)\b)", "", text)
     text = re.sub(r"(?<!\S)([ובהלכמש]) (?=[A-Za-z])", r"\1", text)
     text = re.sub(r"(?<=\d)[.,](?=\d)", "", text)  # 99.5 and 1,000 are one word
-    return [w for w, _ in itertools.groupby(w for w in words(text) if w not in FILLERS)]
+    return [w for w, _ in itertools.groupby(NUMBERS.get(w, w) for w in words(text) if w not in FILLERS)]
 
 
 def latin(word):
