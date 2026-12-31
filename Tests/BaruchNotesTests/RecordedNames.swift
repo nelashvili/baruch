@@ -11,7 +11,7 @@ struct RecordedNames {
 
     struct Voice: Codable { var speaker, text: String }
     struct Match: Codable { var said, name: String, otherScripts: Bool }
-    struct Check: Codable { var proposed: [SpeakerName], lines: [Voice], participants: [String], userName = "", mentionsNeeded = 2 }
+    struct Check: Codable { var proposed: [SpeakerName], lines: [Voice], participants: [String], guests: [String]? = nil, userName = "", mentionsNeeded = 2 }
     struct Reply: Codable { var reply: String, lines: [Voice] }
     struct Proposed: Encodable { var names: [SpeakerName]? = nil, error: RecordedError? = nil }
     struct Shown: Codable { var lines: [Voice], names: [SpeakerName] }
@@ -27,7 +27,7 @@ struct RecordedNames {
             SpeakerNamer.matches($0.said, $0.name, otherScripts: $0.otherScripts)
         }
         recorded.on("check", checks + random()) {
-            SpeakerNamer.check($0.proposed, lines: labeled($0.lines), participants: $0.participants, userName: $0.userName, mentionsNeeded: $0.mentionsNeeded)
+            SpeakerNamer.check($0.proposed, lines: labeled($0.lines), participants: $0.participants, guests: $0.guests ?? [], userName: $0.userName, mentionsNeeded: $0.mentionsNeeded)
         }
         recorded.on("propose", replies) { given in
             do {
@@ -55,6 +55,9 @@ struct RecordedNames {
         ("Christopher", "Kristofer"), ("Mike", "Mick"), ("Levi", "Dana Levi"), ("Dana Levy", "Omar Levi"), ("Al", "Al"), ("Al", "El"), ("", "Dana"), ("Dana", ""), ("", ""), ("the Dana", "Theo"), ("José", "Jose"), ("Zoë", "zoe"),
         ("Łukasz", "Lukasz"), ("Straße", "Strasse"), ("O'Brien", "OBrien"), ("O’Brien", "O'Brien"), ("דנה", "Dana"), ("דנה", "דינה"), ("דנה", "דנה לוי"), ("Dana", "דנה Dana"), ("Анна", "Anna"), ("Ａnna", "Anna"), ("Ann1", "Anna"),
         ("ƀella", "bella"), ("ɐnna", "anna"), ("Þóra", "Thora"), ("Maximilian", "Maxmillian"), ("Alexandra", "Alexander"), ("Alexandra", "Aleksandr"), ("abcd", "abce"), ("abcd", "abef"), ("abcdefgh", "abcdefxy"), ("abcdefgh", "abcdexyz"),
+        ("דנה", "Dana Levi"), ("דינה", "Dana Levi"), ("Dana", "דנה לוי"), ("Dina", "דנה לוי"), ("ודנה", "Dana"), ("ודנה", "דנה לוי"), ("נועה", "נועם"), ("נועה", "Noam"), ("עומרי", "עמרי"), ("דוויד", "David"), ("משה", "Moshe Cohen"),
+        ("נוֹעם", "Noam"), ("לוי", "Dana Levi"), ("דנה לוי", "Omar Levi"), ("דנה לוי", "Dana Levy"), ("Dana Levi", "Omar Levi"), ("Dana Levi", "Dana Cohen"), ("I'm Dana", "Dana Levi"), ("ג'ון", "John"), ("צ'רלי", "Charlie"), ("א", "A"),
+        ("Анна", "Dana"), ("דנה", "Анна"), ("Sara", "Sarah"), ("Jon", "John"), ("Phil", "Fil"), ("Łukasz", "לוקש"), ("Dana1", "דנה"), ("מיכל", "Michael"), ("מיכאל", "Michal"),
     ]
 
     // MARK: Checks
@@ -70,9 +73,11 @@ struct RecordedNames {
 
     private static let checks: [Check] = {
         let listed = ["Dana Levi", "Rafi Cohen", "Omri"]
-        func check(_ proposed: [SpeakerName], _ participants: [String]? = nil, userName: String = "Noa", needed: Int = 2, lines: [Voice] = Self.call) -> Check {
-            Check(proposed: proposed, lines: lines, participants: participants ?? listed, userName: userName, mentionsNeeded: needed)
+        func check(_ proposed: [SpeakerName], _ participants: [String]? = nil, guests: [String]? = nil, userName: String = "Noa", needed: Int = 2, lines: [Voice] = Self.call) -> Check {
+            Check(proposed: proposed, lines: lines, participants: participants ?? listed, guests: guests, userName: userName, mentionsNeeded: needed)
         }
+        let greeting = [Voice(speaker: "Voice 1", text: "שלום, אני דנה")], addressed = [Voice(speaker: "Me", text: "ודנה, מה דעתך?"), Voice(speaker: "Voice 1", text: "אני בעד"), Voice(speaker: "Me", text: "Thanks Dana")]
+        @MainActor func hebrew(_ claim: String) -> [SpeakerName] { [name("Voice 1", claim, said(.introduced, 0, "דנה"))] }
         let dana = name("Speaker A", "Dana Levi", said(.introduced, 1, "Dana")), rafi = name("Speaker B", "Rafi Cohen", said(.calledNext, 2, "Rafy"), said(.namedAfter, 4, "Rafi"))
         return [
             check([]), check([dana, rafi]), check([rafi, dana], []), check([dana], ["Dana Levi", "dana levi"]), check([dana, dana]), check([dana, name("Speaker A", "Omri", said(.calledNext, 7, "Omri"))]),
@@ -99,6 +104,15 @@ struct RecordedNames {
             check([name("Speaker A", "דנה", said(.introduced, 0, "דנה"))], ["דנה לוי"], lines: [Voice(speaker: "Speaker A", text: "שלום, אני דנה")]),
             check([name("Speaker A", "Dana", said(.introduced, 0, "דנה"))], ["Dana", "Omri"], lines: [Voice(speaker: "Speaker A", text: "שלום, אני דנה")]),
             check([name("Speaker A", "דנה", said(.introduced, 0, "דנה"))], ["Dana", "Omri"], lines: [Voice(speaker: "Speaker A", text: "שלום, אני דנה")]),
+            check(hebrew("דנה"), ["Omri"], lines: greeting), check(hebrew("דנה"), ["Dana Levi", "Omri"], lines: greeting), check(hebrew("Omri"), ["Dana Levi", "Omri"], lines: greeting), check(hebrew("דנה"), ["דנה לוי", "עומרי"], lines: greeting),
+            check(hebrew("Dina"), ["Dina"], lines: greeting), check(hebrew("דנה"), ["Dina"], lines: greeting), check(hebrew("דנה"), userName: "Dana", lines: greeting), check(hebrew("Dana"), ["Dana Levi", "Omri"], userName: "דנה לוי", lines: greeting),
+            check([name("Voice 1", "Dana Levi", said(.calledNext, 0, "דנה"), said(.namedAfter, 2, "Dana"))], ["Dana Levi"], lines: addressed), check([name("Voice 1", "דנה", said(.calledNext, 0, "ודנה"), said(.namedAfter, 2, "Dana"))], ["דנה לוי"], lines: addressed),
+            // Two who are called the same, and one surname for two.
+            check([dana], ["Dana Levi", "Dana Cohen"]), check([name("Speaker C", "Omar Levi", said(.introduced, 9, "Dana Levi"))], ["Omar Levi"]), check([name("Speaker C", "Dana Levi", said(.introduced, 9, "Dana Levi"))], ["Dana Levi", "Dana Cohen"]),
+            // Guests may not be there, so only what was said just so is theirs, and the user's own list comes first.
+            check([dana], [], guests: ["Dana Levi"]), check([rafi], [], guests: ["Rafi Cohen"]), check([name("Speaker A", "Dana", said(.introduced, 1, "Dana"))], [], guests: ["Dina Levi"]), check([name("Speaker A", "Dina Levi", said(.introduced, 1, "Dana"))], [], guests: ["Dina Levi"]),
+            check([dana], [], guests: ["Dana Levi", "Dana Cohen"]), check([dana], ["Dana Levi"], guests: ["Dana Cohen"]), check([dana], ["Dana"], guests: ["Dana Levi"]), check([name("Speaker A", "Dana", said(.introduced, 1, "Dana"))], ["Dana Levi"], guests: ["Dana Cohen"]), check([dana], [], guests: ["Dana Levi"], userName: "Dana Katz"),
+            check([name("Speaker A", "Dana Cohen", said(.introduced, 1, "Dana"))], ["Dana Levi"], guests: ["Dana Cohen"]), check(hebrew("דנה"), [], guests: ["Dana Levi", "Omri"], lines: greeting),
             check([dana], lines: []), check([name("Speaker Z", "Dana", said(.introduced, 1, "Dana"))]),
         ]
     }()

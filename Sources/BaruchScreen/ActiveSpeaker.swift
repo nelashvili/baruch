@@ -66,21 +66,38 @@ public enum ActiveSpeaker {
         return outlines.count == 1 ? outlines[0] : nil
     }
 
-    /// The name written in the tile: the text line nearest its bottom left corner, where both apps put it.
-    public static func name(in reading: TextReading, inside box: CGRect, ignoring: Set<String> = []) -> String? {
-        let ignored = Set((ignoring.union(["you", "presenting", "pinned", "muted"])).map { $0.lowercased() })
+    /// The name written in the tile: the text line nearest its bottom left corner, where both apps put it, or the bottom right one, where it
+    /// may be when the app is in Hebrew. Nil if that is the user, or something that isn't surely a name: without its label nothing else in
+    /// the tile is one.
+    public static func name(in reading: TextReading, inside box: CGRect, ignoring: Set<String> = [], readsHebrew: Bool = TextReader.readsHebrew) -> String? {
         let candidates = reading.lines.compactMap { line -> (String, Double)? in
-            guard box.insetBy(dx: -0.005, dy: -0.005).contains(CGPoint(x: line.box.midX, y: line.box.midY)) else { return nil }
-            var text = line.text.replacing(#/\s*\((host|co-host|me|you|presenting)\)\s*$/#.ignoresCase(), with: "")
+            guard box.insetBy(dx: -0.005, dy: -0.005).contains(CGPoint(x: line.box.midX, y: line.box.midY)),
+                  line.box.midY > box.maxY - 0.25 * box.height else { return nil }
+            var text = line.text.replacing(#/\s*\((host|co-host|me|you|presenting|אני|את|אתה|את\/ה|מארח|מארחת|מארח\/ת|מציג|מציגה|מציג\/ה)\)\s*$/#.ignoresCase(), with: "")
+            // Such a label that Vision couldn't read: "Dana Levi ('1x".
+            if !readsHebrew { text = text.replacing(#/\s*\([^()\p{L}]*[\d'"][^()]*\)?\s*$/#, with: "") }
             // Hearings number their speakers: "#13 & 36 - Harriet".
             text = text.replacing(#/^#?\d+(\s*&\s*\d+)*\s*[-–:]\s*/#, with: "")
             text = text.trimmingCharacters(in: .whitespacesAndNewlines.union(.punctuationCharacters))
-            guard text.count >= 2, text.count <= 40, text.contains(where: \.isLetter),
-                  !ignored.contains(text.lowercased()) else { return nil }
-            let dx = (line.box.minX - box.minX) / box.width, dy = (box.maxY - line.box.maxY) / box.height
+            guard text.count >= 2, text.count <= 40, text.contains(where: \.isLetter), !badges.contains(text.lowercased()),
+                  readsHebrew || isSurelyAName(text, isSure: line.isSure) else { return nil }
+            let dx = min(line.box.minX - box.minX, box.maxX - line.box.maxX) / box.width, dy = (box.maxY - line.box.maxY) / box.height
             return (text, dx * dx + dy * dy)
         }
-        return candidates.min { $0.1 < $1.1 }?.0
+        let name = candidates.min { $0.1 < $1.1 }?.0
+        return name.flatMap { name in ignoring.union(you).contains { $0.lowercased() == name.lowercased() } ? nil : name }
+    }
+
+    private static let badges: Set = ["presenting", "pinned", "muted"], you: Set = ["you", "אני", "את/ה", "את", "אתה"]
+
+    /// Where Vision can't read Hebrew, it makes short Latin words of it, and is often sure of them: דוד is "TIT", נועם is "DVI" and חיים is
+    /// "D'n". So a name needs a word like Dana or O'Brien in it, or enough letters. That leaves out a few real ones, such as "Jo".
+    static func isSurelyAName(_ text: String, isSure: Bool) -> Bool {
+        let letters = text.count(where: \.isLetter)
+        // Vision has doubts about accents too, but never puts them where there are none.
+        guard isSure || text.contains(where: { $0.isLetter && !$0.isASCII }), !text.contains("\""),
+              !text.contains(#/\p{L}\d|\d\p{L}/#) else { return false }
+        return letters >= 6 || letters >= 3 && text.contains(#/(^|[\s\-])(\p{Lu}['’]|\p{Lu}\p{Ll}{1,2})?\p{Lu}\p{Ll}+($|[\s\-.,'’])/#)
     }
 }
 

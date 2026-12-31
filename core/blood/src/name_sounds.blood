@@ -1,0 +1,198 @@
+namespace baruch_core.names
+
+// Whether two words are one name, also when one is in Hebrew letters and the other in Latin ones. Sources/BaruchNotes/NameSoundsInSwift.swift
+// is the same in Swift: change both together.
+//
+// Hebrew leaves most vowels out, so a Hebrew letter has a few ways to be written, and between two letters there may be an "a" or an "e" that
+// Hebrew doesn't show. Any other vowel has to be in the Hebrew word: דנה is Dana and not Dina, and דינה is Dina and not Dana. Names that
+// don't follow this are in a list. When in doubt two words are two names.
+
+priv const ALEF: u32 = 0x5d0
+priv const HE: u32 = 0x5d4
+priv const VAV: u32 = 0x5d5
+priv const YOD: u32 = 0x5d9
+priv const AYIN: u32 = 0x5e2
+
+/// Both as `words` gives them.
+pub fn is_same_name(a: [u8], b: [u8]) -> bool {
+    if same(a, b) { return true }
+    let first = without_points(a)
+    let second = without_points(b)
+    if first.len() == 0 || second.len() == 0 { return false }
+    match (is_all_hebrew(first), is_all_hebrew(second)) {
+        (true, true) => {
+            for one in forms_of(first) { for other in forms_of(second) { if spelled(one) == spelled(other) { return true } } }
+            false
+        },
+        (true, false) => is_all_plain(second) && is_either_said(first, second),
+        (false, true) => is_all_plain(first) && is_either_said(second, first),
+        (false, false) => is_all_plain(first) && is_all_plain(second) && sound(first) == sound(second),
+    }
+}
+
+/// Without the points of Hebrew.
+priv fn without_points(word: [u8]) -> Vec<u32> { [c for c in letters(word) if c < 0x591 || c > 0x5c7] }
+
+priv fn is_all_hebrew(word: [u32]) -> bool {
+    for c in word { if (c < 0x5d0 || c > 0x5ea) && c != '\'' { return false } }
+    true
+}
+
+priv fn is_all_plain(word: [u32]) -> bool {
+    for c in word { if (c < 'a' || c > 'z') && c != '\'' { return false } }
+    true
+}
+
+/// The word, and without the "and" that Hebrew writes together with it.
+priv fn forms_of(word: [u32]) -> Vec<Vec<u32>> {
+    let result: Vec<Vec<u32>> = [word.to_vec()]
+    if word.len() >= 4 && word[0] == VAV { result.push(word[1..].to_vec()) }
+    result
+}
+
+/// Hebrew with the spellings that vary written in one way: דוויד and דויד, עומרי and עמרי.
+priv fn spelled(word: [u32]) -> Vec<u32> {
+    let result: Vec<u32> = []
+    for c in word { if (c != VAV && c != YOD) || result.len() == 0 || result[result.len() - 1] != c { result.push(c) } }
+    if result.len() >= 5 && result[0] == AYIN && result[1] == VAV { return [result[i] for i in 0..result.len() if i != 1] }
+    result
+}
+
+/// Latin with the spellings that sound alike written in one way: Rafy and Raffi, Sarah and Sara, John and Jon.
+priv fn sound(word: [u32]) -> Vec<u32> {
+    let result: Vec<u32> = []
+    for i in 0..word.len() {
+        let c = word[i]
+        if c == '\'' { continue }
+        let next = if i + 1 < word.len() { word[i + 1] } else { 0u32 }
+        if c == 'h' && i > 0 && is_vowel(word[i - 1]) && !is_vowel(next) { continue }
+        let last = if result.len() > 0 { result[result.len() - 1] } else { 0u32 }
+        if c == 'h' && last == 'p' {
+            result[result.len() - 1] = 'f'
+            continue
+        }
+        let heard: u32 = if c == 'c' && next != 'h' { 'k' } else if c == 'y' && i > 1 && next == 0 { 'i' } else { c }
+        if heard != last { result.push(heard) }
+    }
+    result
+}
+
+priv fn is_vowel(c: u32) -> bool { c == 'a' || c == 'e' || c == 'i' || c == 'o' || c == 'u' || c == 'y' }
+
+// MARK: Hebrew and Latin
+
+priv fn is_either_said(hebrew: [u32], latin: [u32]) -> bool {
+    for form in forms_of(hebrew) { if is_said_in_hebrew(form, latin) { return true } }
+    false
+}
+
+priv fn is_said_in_hebrew(hebrew: [u32], latin: [u32]) -> bool {
+    if hebrew.len() < 2 || latin.len() < 2 { return false }
+    for (word, names) in EXCEPTIONS {
+        if letters(word) != hebrew { continue }
+        for name in one_by_one(names) { if name == latin { return true } }
+    }
+    // Doubled letters are one sound, but for two vowels that are.
+    let left: Vec<u32> = []
+    let i = 0u64
+    while i < latin.len() {
+        let c = latin[i]
+        let next = if i + 1 < latin.len() { latin[i + 1] } else { 0u32 }
+        i += 1
+        if c == '\'' { continue }
+        if c == 'x' {
+            add_other(mut left, 'k')
+            add_other(mut left, 's')
+        } else if (c == 'e' || c == 'o') && next == c {
+            i += 1
+            add_other(mut left, if c == 'e' { 'i' } else { 'u' })
+        } else if !(c == 'c' && next == 'k') {
+            add_other(mut left, c)
+        }
+    }
+    fits(hebrew, 0, 0u32, left)
+}
+
+priv fn add_other(mut all: Vec<u32>, c: u32) { if all.len() == 0 || all[all.len() - 1] != c { all.push(c) } }
+
+/// What is between the spaces.
+priv fn one_by_one(words: str) -> Vec<Vec<u32>> {
+    let result: Vec<Vec<u32>> = [[]]
+    for c in letters(words) { if c == ' ' { result.push([]) } else { result[result.len() - 1].push(c) } }
+    result
+}
+
+/// Whether the Latin letters left can be what the Hebrew word says from this letter on. `before` is the last one that isn't left.
+priv fn fits(word: [u32], place: u64, before: u32, left: [u32]) -> bool {
+    if place == word.len() { return left.len() == 0 }
+    if !has_vowel(word, place, before, if left.len() > 0 { left[0] } else { 0u32 }) { return false }
+    let is_marked = place + 1 < word.len() && word[place + 1] == '\''
+    let next = place + (if is_marked { 2u64 } else { 1u64 })
+    for way in one_by_one(ways(word, place, is_marked, next == word.len())) {
+        if way.len() > left.len() || left[..way.len()] != way { continue }
+        let rest = left[way.len()..]
+        let last = if way.len() > 0 { way[way.len() - 1] } else { before }
+        // One sound: כהן isn't Chen.
+        if way.len() > 0 && rest.len() > 0 && rest[0] == 'h' && (last == 'c' || last == 'k' || last == 'p' || last == 's' || last == 't') { continue }
+        if fits(word, next, last, rest) { return true }
+        // A vowel that Hebrew leaves out. One after a vowel would be written.
+        let is_after_vowel = way.len() > 0 && is_vowel(way[way.len() - 1]) && !is_glide(word, place, way)
+        if next == word.len() || is_after_vowel || rest.len() == 0 || (rest[0] != 'a' && rest[0] != 'e') { continue }
+        // One before an "o" or "u" is written too: רות isn't Reut.
+        if way.len() > 0 && word[next] != ALEF && word[next] != AYIN && rest.len() > 1 && (rest[1] == 'o' || rest[1] == 'u') { continue }
+        if fits(word, next, rest[0], rest[1..]) { return true }
+    }
+    false
+}
+
+/// א and ע are there for a vowel, but at the end: אמיר isn't Meir, מאיה isn't Mia and רעות isn't Ruth. The one of אל is an "e", so מיכאל
+/// isn't Michal.
+priv fn has_vowel(word: [u32], place: u64, before: u32, next: u32) -> bool {
+    let c = word[place]
+    if place == 0 { return (c != ALEF && c != AYIN) || is_vowel(next) }
+    if (c != ALEF && c != AYIN) || place + 1 == word.len() { return true }
+    if c == ALEF && place + 2 == word.len() && word[place + 1] == 0x5dc { return before == 'e' || next == 'e' }
+    is_vowel(before) || next == 'a' || next == 'e'
+}
+
+/// A י that is a consonant, as in מעיין and יעל.
+priv fn is_glide(word: [u32], place: u64, way: [u32]) -> bool {
+    way.len() == 1 && way[0] == 'y' && (place == 0 || word[place - 1] == ALEF || word[place - 1] == AYIN || word[place - 1] == YOD)
+}
+
+/// The ways to write it, with spaces between them. "" is one that writes nothing, and "-" is none.
+priv fn ways(word: [u32], place: u64, is_marked: bool, is_last: bool) -> str {
+    let c = word[place]
+    if is_marked { return way_of(MARKED, c) }
+    if c == ALEF && is_last { return if place > 0 && word[place - 1] == YOD { "a ah " } else { "a ah" } }  // Such as שגיא.
+    if c == 0x5e9 && place + 1 < word.len() && word[place + 1] == 0x5d7 { return "sh sch" }  // שחר isn't Sahar.
+    if c == ALEF || c == AYIN { return "" }
+    if c == HE && is_last { return if place > 0 && word[place - 1] == YOD { "a ah e eh" } else { "a ah" } }
+    if c == VAV { return if place == 0 { "v w" } else { "v w o u ou" } }
+    if c == YOD {
+        if place == 0 { return "y j i yi" }
+        return if place + 1 < word.len() && word[place + 1] == YOD { "" } else { "i y yi ie" }
+    }
+    way_of(PLAIN, c)
+}
+
+priv fn way_of(table: [(str, str)], c: u32) -> str {
+    for (letter, ways) in table { if letters(letter)[0] == c { return ways.clone() } }
+    "-"
+}
+
+priv const PLAIN: [(str, str); 23] = [
+    ("ב", "b v"), ("ג", "g"), ("ד", "d"), ("ה", "h"), ("ז", "z"), ("ח", "h ch kh"), ("ט", "t th"), ("כ", "k c ch kh"), ("ך", "k c ch kh"), ("ל", "l"), ("מ", "m"), ("ם", "m"), ("נ", "n"), ("ן", "n"),
+    ("ס", "s c"), ("פ", "p f ph"), ("ף", "f ph p"), ("צ", "tz ts z"), ("ץ", "tz ts z"), ("ק", "k c q"), ("ר", "r"), ("ש", "sh s sch"), ("ת", "t th"),
+]
+/// With a geresh after them.
+priv const MARKED: [(str, str); 5] = [("ג", "j g"), ("ז", "zh j"), ("צ", "ch"), ("ץ", "ch"), ("ת", "th")]
+
+/// Names whose Latin spelling has a vowel that the Hebrew one leaves out, or that are written as in another language.
+priv const EXCEPTIONS: [(str, str); 47] = [
+    ("כהן", "cohen kohen cohn"), ("משה", "moshe"), ("שלמה", "shlomo"), ("יעקב", "yaakov yakov jacob"), ("נעמי", "naomi noemi"), ("דוד", "david"), ("מרים", "miriam"), ("רבקה", "rivka rivkah"),
+    ("גדעון", "gideon"), ("אהרן", "aharon aaron"), ("אהרון", "aaron"), ("בנימין", "binyamin benjamin"), ("שמעון", "shimon"), ("יהושע", "yehoshua"), ("עמרי", "omri"), ("גיא", "guy"), ("נח", "noah noach"),
+    ("יצחק", "isaac"), ("איתן", "etan"), ("נסים", "nissim"), ("מזרחי", "mizrahi mizrachi"), ("מייקל", "michael"), ("ג'ון", "john"), ("דיוויד", "david"), ("דייוויד", "david"), ("סטיב", "steve"), ("מייק", "mike"),
+    ("ג'יימס", "james"), ("כריס", "chris"), ("ג'ו", "joe"), ("פיטר", "peter"), ("פול", "paul"), ("סטיבן", "steven stephen"), ("אנדרו", "andrew"), ("קווין", "kevin"), ("ג'ניפר", "jennifer"), ("לורה", "laura"),
+    ("שון", "sean shawn shaun"), ("ג'ורג'", "george"), ("קייט", "kate"), ("ג'יין", "jane"), ("איאן", "ian"), ("ריצ'רד", "richard"), ("וויליאם", "william"), ("ג'סיקה", "jessica"), ("יגאל", "yigal igal"), ("דוויד", "david"),
+]

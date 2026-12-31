@@ -191,7 +191,7 @@ pub fn Session.names_came(mut s: Session, mut w: World, what: Came) {
     match what {
         .Replied(reply) => if proposed_in(reply.json) is .Some(names) {
             s.take_names(baruch_core.names.check(baruch_core.names.Proposed {
-                names, lines: [baruch_core.names.Line { speaker: l.speaker.clone(), text: l.text.clone() } for l in s.naming], participants: s.participants.clone(),
+                names, lines: [baruch_core.names.Line { speaker: l.speaker.clone(), text: l.text.clone() } for l in s.naming], participants: s.participants.clone(), guests: [],
                 user_name: w.settings.user_name.clone(), needed: 2,
             }))
         } else { w.failed(.Names, wrong_format(), true) },

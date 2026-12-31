@@ -25,7 +25,7 @@ in BaruchNotes sends the labelled transcript and the participant list to Claude 
 name a label only with evidence of three kinds: *introduced*, *called_next* (addressed, and this voice answered),
 *named_after* (thanked or answered by name right after speaking). Then code checks every piece of evidence: the name is
 really written in the cited line, the line is where its kind says (the voice spoke right after / right before it), the
-name is on the participant list (a name not on it only by self-introduction), it isn't the user's name, and a voice
+name is on the participant list (a name not on it only by self-introduction), nobody else expected is called the same, it isn't the user's name, and a voice
 needs its own introduction or two separate lines naming it. One mention is not enough: in the benchmark it raised
 correct lines from 29% to 38% but wrong ones from 0% to 3.3% (for example "…Genevieve?" answered by Poppy).
 
@@ -80,7 +80,30 @@ first meeting. 20 meetings, 5,622 Them lines, participant list = the other peopl
 Kick-off meetings, where everyone introduces themselves, are named 100%; later meetings of the same people only 3.9%,
 because names are rarely said. So clue 2 is a safe complement; for most calls clue 1 has to do the naming.
 
-The kept replies can be checked again after a change to the rules, without asking Claude: `speakers.py --recheck`.
+The kept replies can be checked again after a change to the rules, without asking Claude: `speakers.py --recheck`. With the comparison of names
+described below, every number in the table stayed the same. These meetings are in English, so that only shows that nothing got worse.
+
+## Where names go missing
+
+From the code, made-up cases and the benchmark. Baruch has no recordings of real Meet, Zoom or Teams calls with names yet, so what this does
+in real calls isn't known.
+
+| Where | What happened | Now |
+|---|---|---|
+| Few names are said | 3.9% of lines named in later AMI meetings | The same |
+| No list of who is expected: the Mac app has no field for it | A name counts only when introduced | The same |
+| Hebrew speech, list in Latin letters, or the reverse | Any two names passed as one: "אני דנה" with only Omri listed was Omri. With several listed, nobody was named | Compared by sound (`NameSoundsInSwift`, `name_sounds.blood`) |
+| Two people expected with the same first name | The one Claude picked | Nobody |
+| "Dana Levi" was said, and Omar Levi or Dana Cohen is listed | Passed, by the other word | Not them |
+| A Hebrew name on a tile | Vision reads no Hebrew (macOS 27.2). It made Latin letters of it, the same ones each time, so two readings agreed: נועם was "DVI" | No name. A few real ones are lost too, such as "Jo" |
+| The name's label in the right corner, as may be in a Hebrew window | Another text could be nearer | Both bottom corners are looked at, and only the bottom quarter |
+
+**Two names in two scripts.** Hebrew leaves out most vowels. Only an "a" or "e" may be missing in the Hebrew word; every other vowel has to be
+there, and names that don't follow this (כהן, משה) are in a list. `NameSoundsTests` holds about a hundred names against each other. The only
+ones taken for another are those Hebrew itself writes alike: אורי is Uri and Ori, מיה is Mia and Maya. If both are expected, neither is named.
+
+**What needs recordings:** windows of Meet, Zoom and Teams with someone talking, also in Hebrew and with Hebrew names, for the outline's colour,
+the corner of the label and what Vision makes of it; and Hebrew calls in which names are said, for how recognition spells them.
 
 ## Several people in one room
 

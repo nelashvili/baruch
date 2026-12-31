@@ -280,8 +280,8 @@
 {"call":"mayName","in":{"participants":["Dana Levi","Rafi Al","נועם"],"text":"This is"},"out":false}
 {"call":"mayName","in":{"participants":[],"text":"I'm late"},"out":true}
 {"call":"mayName","in":{"participants":["Dana Levi","Rafi Al","נועם"],"text":"I'm late"},"out":true}
-{"call":"mayName","in":{"participants":[],"text":"I’m late"},"out":false}
-{"call":"mayName","in":{"participants":["Dana Levi","Rafi Al","נועם"],"text":"I’m late"},"out":false}
+{"call":"mayName","in":{"participants":[],"text":"I’m late"},"out":true}
+{"call":"mayName","in":{"participants":["Dana Levi","Rafi Al","נועם"],"text":"I’m late"},"out":true}
 {"call":"mayName","in":{"participants":[],"text":"i am"},"out":false}
 {"call":"mayName","in":{"participants":["Dana Levi","Rafi Al","נועם"],"text":"i am"},"out":false}
 {"call":"mayName","in":{"participants":[],"text":"over here"},"out":true}
@@ -346,6 +346,22 @@
 {"call":"mayName","in":{"participants":["Dana Levi","Rafi Al","נועם"],"text":"al said"},"out":false}
 {"call":"mayName","in":{"participants":[],"text":"הרכב של נועם"},"out":false}
 {"call":"mayName","in":{"participants":["Dana Levi","Rafi Al","נועם"],"text":"הרכב של נועם"},"out":true}
+{"call":"mayName","in":{"participants":[],"text":"מה דנה חושבת"},"out":false}
+{"call":"mayName","in":{"participants":["Dana Levi","Rafi Al","נועם"],"text":"מה דנה חושבת"},"out":true}
+{"call":"mayName","in":{"participants":[],"text":"ודנה תשלח"},"out":false}
+{"call":"mayName","in":{"participants":["Dana Levi","Rafi Al","נועם"],"text":"ודנה תשלח"},"out":true}
+{"call":"mayName","in":{"participants":[],"text":"רפי אמר"},"out":false}
+{"call":"mayName","in":{"participants":["Dana Levi","Rafi Al","נועם"],"text":"רפי אמר"},"out":true}
+{"call":"mayName","in":{"participants":[],"text":"he met nóam"},"out":false}
+{"call":"mayName","in":{"participants":["Dana Levi","Rafi Al","נועם"],"text":"he met nóam"},"out":true}
+{"call":"mayName","in":{"participants":[],"text":"דנה כאן"},"out":true}
+{"call":"mayName","in":{"participants":["Dana Levi","Rafi Al","נועם"],"text":"דנה כאן"},"out":true}
+{"call":"mayName","in":{"participants":[],"text":"שלום לכולם"},"out":true}
+{"call":"mayName","in":{"participants":["Dana Levi","Rafi Al","נועם"],"text":"שלום לכולם"},"out":true}
+{"call":"mayName","in":{"participants":[],"text":"מדברת דנה"},"out":true}
+{"call":"mayName","in":{"participants":["Dana Levi","Rafi Al","נועם"],"text":"מדברת דנה"},"out":true}
+{"call":"mayName","in":{"participants":[],"text":"זה הכל"},"out":false}
+{"call":"mayName","in":{"participants":["Dana Levi","Rafi Al","נועם"],"text":"זה הכל"},"out":false}
 {"call":"mayName","in":{"participants":[],"text":"ok 中文字 yes"},"out":false}
 {"call":"mayName","in":{"participants":["Dana Levi","Rafi Al","נועם"],"text":"ok 中文字 yes"},"out":false}
 {"call":"label","in":{"isInRoom":true,"side":"me","text":""},"out":{"speaker":"Me"}}

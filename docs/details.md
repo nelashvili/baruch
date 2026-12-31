@@ -217,7 +217,7 @@ The meeting app's sound arrives as one mix, so Baruch tells people apart in thre
 
 - **Voice, on your Mac.** A small voice model ([FluidAudio](https://github.com/FluidInference/FluidAudio)'s CAM++, downloaded the first time, about 30 MB) sorts the other side's speech into voices, shown as "Speaker 2", "Speaker 3".
 - **Tiles, on your Mac.** In Meet and Zoom, while someone on the other side is talking, Baruch takes a picture of the meeting window about once a second, in memory only, and reads the name on the outlined tile. A voice takes that name once two readings agree. A line whose own readings disagree with its voice's name shows what the screen showed, or no name. In a browser this only happens on a tab that looks like a meeting.
-- **Names said aloud.** While a voice has no name and the talk may contain one ("thanks, Dana", "Rafi here"), Baruch asks your selected provider who is who, at most every 90 seconds and less often when it brings nothing. A name counts only if the words back it up.
+- **Names said aloud.** While a voice has no name and the talk may contain one ("thanks, Dana", "Rafi here"), Baruch asks your selected provider who is who, at most every 90 seconds and less often when it brings nothing. A name counts only if the words back it up. Hebrew and Latin letters are compared by sound, so דנה can be the Dana on the list, but not Dina.
 
 Two kinds of shared rooms are handled:
 
