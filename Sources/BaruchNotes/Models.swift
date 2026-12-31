@@ -23,18 +23,25 @@ public struct TranscriptLine: Identifiable, Equatable, Sendable, Codable {
     /// Can change during a call with only a microphone, once the voice is recognized.
     public internal(set) var speaker: Speaker
     public let time: Date
-    public let text: String
+    public internal(set) var text: String
+    /// What speech recognition wrote, where `text` has its tech words in Latin letters. Questions, cues and names are looked for in this.
+    public internal(set) var heard: String?
     /// Who said it, when Baruch could tell: on the other side, a name, or "Speaker 2" for a voice with no name yet. On
     /// the user's side only for someone else in the room with the user.
     public var name: String?
 
-    public init(id: UUID = UUID(), speaker: Speaker, time: Date, text: String, name: String? = nil) {
+    public init(id: UUID = UUID(), speaker: Speaker, time: Date, text: String, heard: String? = nil, name: String? = nil) {
         self.id = id
         self.speaker = speaker
         self.time = time
         self.text = text
+        self.heard = heard
         self.name = name
     }
+
+    var asHeard: String { heard ?? text }
+
+    mutating func rewrite(_ new: String) { (heard, text) = (asHeard, new) }
 
     /// The name of a line heard by the microphone alone when its voice isn't known. It may be the user's.
     public static var someone: String { String(localized: "Someone") }

@@ -166,7 +166,7 @@ public final class CallNotes {
 
     // What the numbers of `flow` stand for. By request it is only there while the request is.
     /// By the number of the line: the order in which they came.
-    @ObservationIgnored private var heard: [String] = []
+    @ObservationIgnored private var heard: [TranscriptLine] = []
     @ObservationIgnored private var renamings: [Renaming] = []
     /// What the user asked, by its number.
     @ObservationIgnored private var asked: [String] = []
@@ -236,16 +236,23 @@ public final class CallNotes {
         guard !isOver, !line.text.isEmpty else { return }
         let index = lines.lastIndex { $0.time <= line.time }.map { $0 + 1 } ?? 0
         lines.insert(line, at: index)
-        heard.append(line.text)
+        heard.append(line)
         let voice: NotesFlow.Voice = switch line.speaker {
         case .me: line.name == nil ? .user : .room
         case .them: mayBeUser ? .unsure : .them
         }
         // Looking for a question takes a moment, so only where it can matter.
-        let asks = voice == .them && answersAutomatically && !isLate(line) && !assistant.isPaused(.answer) && question(in: line.text) != nil
+        let asks = voice == .them && answersAutomatically && !isLate(line) && !assistant.isPaused(.answer) && question(in: line.asHeard) != nil
         tell(.heard(.init(line: heard.count - 1, voice: voice, time: line.time.timeIntervalSinceReferenceDate, characters: line.text.count,
                           pieces: line.text.split(separator: " ").count, words: line.wordCount, asks: asks, isWhole: line.text.last.map(".?!".contains) ?? true)))
-        lookups.heard(line, language: spoken(in: line.text), userName: configuration.userName, isLate: isLate(line))
+        lookups.heard(line, language: spoken(in: line.asHeard), userName: configuration.userName, isLate: isLate(line))
+    }
+
+    /// The AI found tech words in a line that is here already. What is asked from now on has them.
+    package func rewrite(_ id: TranscriptLine.ID, to text: String) {
+        for i in lines.indices where lines[i].id == id { lines[i].rewrite(text) }
+        for i in heard.indices where heard[i].id == id { heard[i].rewrite(text) }
+        lookups.rewrite(id, to: text)
     }
 
     private func question(in text: String) -> String? { questions.question(in: text, language: spoken(in: text), userName: configuration.userName) }
@@ -529,17 +536,24 @@ public final class CallNotes {
     }
 
     private func askAnswer(_ number: Int, _ answer: Int, detected: Bool, _ question: NotesFlow.Question, _ recent: NotesFlow.Span, _ now: NotesFlow.Moment) {
-        let words: String? = switch question {
-        case .none: nil
-        case .given(let number): asked[number]
-        case .heard(let numbers): { self.question(in: $0) ?? $0 }(numbers.map { heard[$0] }.joined(separator: " "))
+        var language: NotesLanguage?
+        let words: String?
+        switch question {
+        case .none: words = nil
+        case .given(let number): words = asked[number]
+        case .heard(let numbers):
+            let said = numbers.map { heard[$0].text }.joined(separator: " ")
+            // In a Hebrew question the only Hebrew words may be those that are in Latin letters now.
+            let spoken = spoken(in: numbers.map { heard[$0].asHeard }.joined(separator: " "))
+            language = spoken
+            words = questions.question(in: said, language: spoken, userName: configuration.userName) ?? said
         }
         var entry = Answer(question: words)
         if let id = answerIDs[answer] { entry.id = id } else { answerIDs[answer] = entry.id }
         entry.askedAt = Date(timeIntervalSinceReferenceDate: now.date)
         (asking[number], written[number]) = (entry, "")
         var request = AssistantRequest(
-            instructions: Prompts.answerInstructions(spoken(in: words ?? ""), microphoneOnly: configuration.microphoneOnly),
+            instructions: Prompts.answerInstructions(language ?? spoken(in: words ?? ""), microphoneOnly: configuration.microphoneOnly),
             prompt: Prompts.answerPrompt(background: background, notes: notes, memory: memory, recent: Array(lines(recent)), slide: slide, question: words, userName: configuration.userName,
                                          participants: configuration.participants, detected: detected, found: found, files: fileText(for: words)),
             jpeg: slide?.jpeg, timeout: .seconds(40), job: .answer)

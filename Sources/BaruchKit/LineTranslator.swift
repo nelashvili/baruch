@@ -71,6 +71,11 @@ final class LineTranslator {
         tell(.line(number, language, isEarlier: isEarlier))
     }
 
+    /// The words of a line changed. If it still waits, the new ones are translated, and what is translated stays.
+    func rewrite(_ id: UUID, to text: String) {
+        if let number = numbers[id], texts[number] != nil { texts[number]?.text = text }
+    }
+
     /// The line is gone from the call.
     func drop(_ ids: Set<UUID>) {
         tell(.gone(ids.compactMap { numbers[$0] }.sorted()))

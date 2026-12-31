@@ -1,5 +1,6 @@
 import AVFoundation
 import ScreenCaptureKit
+import BaruchBlood
 import BaruchCore
 import BaruchNotes
 import BaruchUI
@@ -11,6 +12,9 @@ struct Line: Identifiable {
     let speaker: Speaker
     private(set) var time: Date
     var text: String
+    /// What speech recognition wrote, where `text` has its tech words in Latin letters. Echoes and names are looked for in this.
+    var heard: String?
+    var asHeard: String { heard ?? text }
     var isFinal: Bool
     var language: CallLanguage
     /// When the words stopped changing.
@@ -78,7 +82,7 @@ public final class CallSession {
     /// What most of the call is in, by the number of words, so notes don't change language with every speaker.
     private var mainLanguage: CallLanguage {
         var words: [CallLanguage: Int] = [:]
-        for line in lines where line.isFinal { words[line.language, default: 0] += line.text.split(whereSeparator: \.isWhitespace).count }
+        for line in lines where line.isFinal { words[line.language, default: 0] += line.asHeard.split(whereSeparator: \.isWhitespace).count }
         guard let most = words.values.max() else { return language }
         return words[language] == most ? language : words.first { $0.value == most }?.key ?? language
     }
@@ -137,6 +141,7 @@ public final class CallSession {
     public var answersAutomatically = HostSettings.defaults.object(forKey: CallSession.proactiveKey) as? Bool ?? true {
         didSet {
             notes?.answersAutomatically = answersAutomatically
+            if !answersAutomatically { jargonChecker.callOff() }
             // Not at the end of the call, when it goes back to what the settings say: the final notes come next.
             if state == .listening || !answersAutomatically { notes?.isQuiet = !answersAutomatically }
             dropUnwantedBriefing()
@@ -229,6 +234,9 @@ public final class CallSession {
     /// What is said, in the language the user reads in.
     let translator: LineTranslator
     private let callTranslator: CallTranslator
+    /// Tech words by their sound, and those that only the AI can tell.
+    @ObservationIgnored private var jargon: BloodJargon?
+    @ObservationIgnored private var jargonChecker = JargonChecker()
     /// Whether the assistant translates, if it can, rather than macOS. The lines go to its provider then.
     public var translatesWithAssistant = HostSettings.defaults.object(forKey: CallSession.translationKey) as? Bool ?? true {
         didSet {
@@ -343,6 +351,7 @@ public final class CallSession {
         }
         try Task.checkCancellation()
         questions = QuestionFinder()
+        jargon = BloodJargon.make()
         let sinks = transcribers
         let voices = tellsVoicesApart && microphoneOnly == nil ? VoiceTracker() : nil
         self.voices = voices
@@ -452,6 +461,7 @@ public final class CallSession {
         translator.start(into: languageChoice.fixed)
         isTranslationChosen = false
         awaitsAssistant = false
+        startJargon()
         keepSaving()
         if takesNotes, !isPrivate { startNotes() }
         onBegin()
@@ -472,6 +482,7 @@ public final class CallSession {
         briefingRun?.cancel()
         (notesSetup, briefingRun, startBriefingAgain, briefing) = (nil, nil, nil, nil)
         spoken.cancel()
+        jargonChecker.stop()
         guests = []
         callTranslator.use(nil)
         notes?.lookups.stop()
@@ -505,7 +516,9 @@ public final class CallSession {
         briefingRun?.cancel()
         briefingRun = nil
         heldBack.forEach(release)  // The final notes need the last words.
+        async let jargonIsDone: Void = jargonChecker.finish(within: translationPatience)
         await translator.finish(within: translationPatience)
+        await jargonIsDone
         callTranslator.use(nil)
         stopWaitingPrograms()  // What still comes, the names and the final notes, starts its own.
         saving?.cancel()
@@ -537,6 +550,29 @@ public final class CallSession {
         setupError = nil
         startNotes()
         return true
+    }
+
+    // MARK: Tech words
+
+    private func startJargon() {
+        if jargon == nil { jargon = BloodJargon.make() }  // In tests, which don't prepare a call.
+        jargonChecker.stop()
+        jargonChecker = JargonChecker()
+        jargonChecker.lines = { [unowned self] in lines.suffix(JargonChecker.most).filter { $0.isFinal && !heldBack.contains($0.id) }.map(JargonChecker.Said.init) }
+        jargonChecker.assistant = { [unowned self] in
+            // Only a provider with a small model that is good enough, the same that may translate. The others would use the user's own model for it.
+            guard !isPrivate, answersAutomatically, let notes, notes.assistant.translatesLines else { return nil }
+            return notes.assistant
+        }
+        jargonChecker.rewrite = { [unowned self] in rewrite($0, $1, to: $2) }
+    }
+
+    /// Everywhere that a line is kept. If it isn't as it was sent, something else changed it, and that stays.
+    private func rewrite(_ id: Line.ID, _ sent: String, to text: String) {
+        guard let i = lines.firstIndex(where: { $0.id == id }), lines[i].text == sent else { return }
+        (lines[i].heard, lines[i].text) = (lines[i].asHeard, text)
+        notes?.rewrite(id, to: text)
+        translator.rewrite(id, to: text)
     }
 
     // MARK: Translation
@@ -613,6 +649,7 @@ public final class CallSession {
                 self?.listenForNames()
                 self?.updateNames()
                 self?.shareNames()
+                self?.jargonChecker.check()
                 self?.save()
                 self?.checkBacklog()
                 self?.countUp()
@@ -874,7 +911,7 @@ public final class CallSession {
             let side: SpeakerLabels.Side = side(of: line) == .me ? .me : .them
             return .init(key: line.voice.map { .init(side: line.speaker == .me ? .me : .them, voice: $0) },
                          isInRoom: side == .me && line.voice.map(room.contains) == true,
-                         time: line.time, text: line.text, side: side)
+                         time: line.time, text: line.asHeard, side: side)
         }
     }
 
@@ -1020,9 +1057,12 @@ public final class CallSession {
         var text = update.text.trimmingCharacters(in: .whitespacesAndNewlines)
         // Silence can come back as a lone "." from Apple's engine.
         if !text.contains(where: { $0.isLetter || $0.isNumber }) { text = "" }
+        // Not while it is still being said: the words change, and then it is only for the screen.
+        let written = update.isFinal && update.language == .hebrew ? jargon?.written(text) ?? text : text
         if let i = lines.lastIndex(where: { $0.speaker == speaker && !$0.isFinal }) {
             if text.isEmpty { lines.remove(at: i) } else {
-                lines[i].text = text
+                lines[i].text = written
+                lines[i].heard = written == text ? nil : text
                 lines[i].isFinal = update.isFinal
                 lines[i].language = update.language
                 if update.isFinal {
@@ -1033,7 +1073,7 @@ public final class CallSession {
                 }
             }
         } else if !text.isEmpty {
-            let line = Line(speaker: speaker, time: update.began ?? Date(), text: text, isFinal: update.isFinal, language: update.language,
+            let line = Line(speaker: speaker, time: update.began ?? Date(), text: written, heard: written == text ? nil : text, isFinal: update.isFinal, language: update.language,
                             finishedAt: update.isFinal ? Date() : nil, spokenDuring: update.spokenDuring)
             insert(line)
             if line.isFinal { share(line) }
@@ -1095,6 +1135,7 @@ public final class CallSession {
     private func handOn(_ line: Line) {
         note(line)
         translator.add(line.id, line.text, in: line.language)
+        jargonChecker.check()
     }
 
     private func note(_ line: Line) {
@@ -1102,18 +1143,18 @@ public final class CallSession {
         // Nobody needs an answer to their own question, so with only the microphone it takes a voice that isn't the user's.
         let mayBeUser = microphoneOnly != nil && side == .them && !given.has(line.id)
             && !(line.voice.map { labels.roomVoices.contains($0) || given.voices[.init(side: .me, voice: $0)] != nil } ?? false)
-        notes?.add(.init(id: line.id, speaker: side == .me ? .me : .them, time: line.time, text: line.text, name: speakerNames[line.id]),
+        notes?.add(.init(id: line.id, speaker: side == .me ? .me : .them, time: line.time, text: line.text, heard: line.heard, name: speakerNames[line.id]),
                    mayBeUser: mayBeUser)
     }
 
     private func isEcho(_ line: Line) -> Bool {
-        lines.contains { $0.speaker == .them && abs($0.time.timeIntervalSince(line.time)) < 15 && Self.repeats(line.text, $0.text) }
+        lines.contains { $0.speaker == .them && abs($0.time.timeIntervalSince(line.time)) < 15 && Self.repeats(line.asHeard, $0.asHeard) }
     }
 
     /// Removes the user's lines that turned out to be the other side heard from the speakers.
     private func dropEchoes(of text: String) {
         let now = Date()
-        let echoes = Set(lines.filter { $0.speaker == .me && now.timeIntervalSince($0.time) < 30 && Self.repeats($0.text, text) }.map(\.id))
+        let echoes = Set(lines.filter { $0.speaker == .me && now.timeIntervalSince($0.time) < 30 && Self.repeats($0.asHeard, text) }.map(\.id))
         guard !echoes.isEmpty else { return }
         lines.removeAll { echoes.contains($0.id) }
         translator.drop(echoes)
