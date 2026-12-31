@@ -481,7 +481,7 @@ private struct FoldedAnswer: View {
 }
 
 /// As tall as what it says, up to `maxHeight`: one line for a quick question, a list of hints for a big one.
-private struct AnswerCard: View {
+struct AnswerCard: View {
     let answer: SuggestedAnswer
     /// Of the question.
     let translation: String?
@@ -573,7 +573,7 @@ private struct AnswerCard: View {
 // MARK: Looked up
 
 /// What was found while people talked. It looks unlike an answer, because it isn't something to say.
-private struct LookupCard: View {
+struct LookupCard: View {
     let lookup: LookedUp
     let maxHeight: CGFloat
     let hide: @MainActor () -> Void

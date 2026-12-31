@@ -10,6 +10,11 @@ public struct MainView: View {
     public var body: some View {
         LibraryView(calls: model.pastCalls, ongoing: model.ongoing, search: $model.search, selection: Binding { model.selected } set: { model.choose($0) },
                     delete: { model.askToDelete($0) }) { detail }
+            .sheet(item: $model.welcome, onDismiss: { model.welcomeNext() }) { welcome in
+                switch welcome {
+                case .intro: IntroView { model.welcome = nil }
+                }
+            }
             .sheet(isPresented: $model.showsHebrewSetup) { HebrewSetupView(model.hebrew, actions: model.hebrewActions) }
             .sheet(isPresented: $model.showsPrivateSetup) { PrivateSetupView(model.privateSetup, actions: model.privateActions) }
             .alert(question, isPresented: Binding { model.deleting != nil } set: { if !$0 { model.deleting = nil } },
@@ -39,7 +44,7 @@ public struct MainView: View {
                 start: { Task { await model.pressStart() } }, refreshApps: { Task { await model.refresh() } },
                 improveHebrew: { model.showsHebrewSetup = true }, fix: { model.fix($0) },
                 startMicrophoneOnly: { Task { await model.startMicrophoneOnly() } }, files: model.isLive ? nil : model.fileActions, typeBackground: { model.typeBackground($0) }))
-                .task { if !model.isUnattended { await model.openSetup() } }
+                .task(id: model.isWelcomed) { if !model.isUnattended, model.isWelcomed { await model.openSetup() } }
                 .task { if !model.isUnattended { await model.watchApps() } }
                 // Coming back from System Settings or Terminal, where things get fixed.
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
