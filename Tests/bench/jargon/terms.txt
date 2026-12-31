@@ -1,0 +1,459 @@
+# english: how it is said, in Hebrew letters. Plurals and prefixes are made by the code. "a b" in Hebrew is a phrase.
+access token: אקסס טוקן
+agent: אייג'נט
+agile: אג'ייל
+alert: אלרט
+algorithm: אלגוריתם-
+analytics: אנליטיקס
+angular: אנגולר
+ansible: אנסיבל
+api: איי פי איי, אייפיאיי
+architecture: ארכיטקצ'ר
+argo: ארגו
+artifact: ארטיפקט
+assembly: אסמבלי
+async: אסינק
+authentication: אותנטיקיישן
+authorization: אותוריזיישן
+autoscaler: אוטוסקיילר, אוטו סקיילר
+autoscaling: אוטוסקיילינג, אוטו סקיילינג
+availability: אבייליביליטי
+aws: איי דאבליו אס
+azure: אז'ור
+backend: בקאנד, בק אנד
+backlog: בקלוג
+backup: בקאפ
+bandwidth: בנדוויט', בנדווידת'
+batch: באץ'
+benchmark: בנצ'מרק
+best practice: בסט פרקטיס
+best practices: בסט פרקטיסס, בסט פרקטיסיז
+binary: ביינרי
+boilerplate: בוילרפלייט
+bottleneck: בוטלנק
+branch: ברנץ'
+breaking change: ברייקינג צ'יינג'
+browser: בראוזר
+bucket: באקט
+buffer: באפר
+bug: באג-
+build: בילד
+bundle: באנדל
+bytecode: בייטקוד
+cache: קאש
+caching: קאשינג
+callback: קולבק
+canary: קנרי
+certificate: סרטיפיקט
+channel: צ'אנל
+chatbot: צ'טבוט
+checkpoint: צ'קפוינט
+chunk: צ'אנק
+cleanup: קלינאפ
+cli: סי אל איי
+client: קליינט
+clone: קלון
+cloud: קלאוד
+cloud provider: קלאוד פרוביידר
+cluster: קלאסטר
+code review: קוד רוויו
+codebase: קודבייס, קוד בייס
+commit: קומיט
+compiler: קומפיילר
+component: קומפוננט
+compute: קומפיוט
+config: קונפיג
+configuration: קונפיגוריישן
+conflict: קונפליקט
+connection: קונקשן
+connection pool: קונקשן פול
+console: קונסול
+consumer: קונסיומר
+container: קונטיינר
+context: קונטקסט
+context window: קונטקסט ווינדו
+continuous delivery: קונטיניואוס דליברי
+continuous deployment: קונטיניואוס דיפלוימנט
+continuous integration: קונטיניואוס אינטגריישן
+controller: קונטרולר
+copilot: קופיילוט
+coverage: קאברג'
+cpu: סי פי יו
+crash: קראש
+crawler: קרולר
+cron job: קרון ג'וב
+custom: קאסטום
+customer success: קאסטומר סקסס
+dashboard: דשבורד
+data center: דאטה סנטר
+data lake: דאטה לייק
+data model: דאטה מודל
+data scientist: דאטה סיינטיסט
+data warehouse: דאטה וורהאוס
+database: דאטהבייס, דאטה בייס, דטאבייס
+databases: דאטאבייסים, דאטה בייסים, דאטהבייסס
+dataset: דאטהסט, דאטה סט
+deadline: דדליין
+deadlock: דדלוק
+debug: דיבאג
+debugger: דיבאגר
+debugging: דיבאגינג
+decorator: דקורייטור
+default: דיפולט
+delay: דיליי
+dependency: דיפנדנסי
+dependency injection: דיפנדנסי אינג'קשן
+deploy: דיפלוי
+deployment: דיפלוימנט
+design pattern: דיזיין פטרן
+design review: דיזיין רוויו
+desktop: דסקטופ
+developer: דבלופר
+development: דבלופמנט
+devops: דבאופס
+disaster recovery: דיזסטר ריקברי
+discovery: דיסקברי
+distributed: דיסטריביוטד
+docker: דוקר
+domain: דומיין
+downtime: דאונטיים
+driver: דרייבר
+edge case: אדג' קייס
+embedding: אמבדינג
+encryption: אנקריפשן
+endpoint: אנדפוינט, אנד פוינט
+engine: אנג'ין
+environment: אנביירומנט
+event: איבנט
+event driven: איבנט דריבן
+eventual consistency: איבנצ'ואל קונסיסטנסי
+exception: אקספשן
+failover: פיילאובר
+fallback: פולבק
+feature: פיצ'ר
+feature flag: פיצ'ר פלאג
+feature store: פיצ'ר סטור
+feedback: פידבק-
+fetch: פץ'
+file system: פייל סיסטם
+filter: פילטר-
+fine tuning: פיין טיונינג
+firewall: פיירוול
+flag: פלאג
+flow: פלואו
+folder: פולדר
+framework: פריימוורק
+frontend: פרונטאנד, פרונט אנד
+full stack: פול סטאק
+function: פאנקשן
+garbage collector: גארבג' קולקטור
+gateway: גייטוויי
+generic: ג'נריק
+git: גיט
+github: גיטהאב, גיט האב
+gitlab: גיטלאב, גיט לאב
+gitops: גיטאופס, גיט אופס
+grafana: גרפאנה
+graphql: גרף קיו אל, גרפקיואל
+guardrails: גארדריילס
+hackathon: האקתון-
+handler: הנדלר
+handshake: הנדשייק
+hardware: הארדוור
+header: הדר
+health check: הלת' צ'ק
+heartbeat: הארטביט
+helm chart: הלם צ'ארט
+high availability: היי אבייליביליטי
+high level: היי לבל
+host: הוסט
+hosting: הוסטינג
+hotfix: הוטפיקס
+html: אייץ' טי אם אל
+idempotent: אידמפוטנט
+image: אימג'
+implementation: אימפלמנטיישן
+incident: אינסידנט
+index: אינדקס-
+inference: אינפרנס
+infra: אינפרה
+infrastructure: אינפרסטרקצ'ר
+ingress: אינגרס
+input: אינפוט
+instance: אינסטנס
+integration: אינטגריישן
+interface: אינטרפייס
+interrupt: אינטרפט
+issue: אישיו
+iteration: איטריישן
+java: ג'אווה
+javascript: ג'אווהסקריפט, ג'אווה סקריפט
+jenkins: ג'נקינס
+job: ג'וב
+json: ג'ייסון
+junior: ג'וניור
+jupyter: ג'ופיטר
+kafka: קפקא-
+kernel: קרנל
+kubernetes: קוברנטיס, קוברנטס, קוברנטיז
+label: לייבל
+lambda: למבדה
+laptop: לפטופ-
+latency: לייטנסי
+lead time: ליד טיים
+legacy: לגאסי
+library: לייברארי
+linux: לינוקס
+listener: ליסנר
+load balancer: לוד בלנסר
+load test: לוד טסט
+log: לוג-
+logger: לוגר
+login: לוגין
+logging: לוגינג
+low level: לואו לבל
+machine learning: משין לרנינג
+mainframe: מיינפריים
+maintenance: מיינטננס
+malware: מאלוור
+manager: מנג'ר
+master: מאסטר
+memory leak: ממורי ליק
+merge: מרג'
+message broker: מסג' ברוקר
+message queue: מסג' קיו
+metadata: מטאדאטה, מטא דאטה
+metrics: מטריקס
+microservice: מיקרוסרוויס, מיקרו סרוויס
+middleware: מידלוור
+migration: מיגרציה-, מיגריישן
+milestone: מיילסטון
+mobile: מובייל
+mongo: מונגו
+mongodb: מונגו די בי
+monitoring: מוניטורינג
+monolith: מונולית'
+monorepo: מונוריפו, מונו ריפו
+multi cloud: מולטי קלאוד
+multi tenant: מולטי טננט
+mutex: מיוטקס
+namespace: ניימספייס, ניים ספייס
+network: נטוורק
+networking: נטוורקינג
+node: נוד
+notebook: נוטבוק
+observability: אובזרבביליטי, אובזרווביליטי
+offline: אופליין-
+on call: און קול
+on prem: און פרם
+onboarding: אונבורדינג, און בורדינג
+online: אונליין-
+open source: אופן סורס
+operator: אופרייטור
+optimization: אופטימיזיישן
+oracle: אורקל
+orchestration: אורקסטריישן
+orchestrator: אורקסטרטור, אורקסטרייטור
+output: אאוטפוט, אווטפוט
+overhead: אוברהד
+overfitting: אוברפיטינג
+owner: אונר
+ownership: אונרשיפ
+package: פאקג', פקג'
+parser: פרסר
+partition: פרטישן
+password: פאסוורד
+patch: פאץ'
+payload: פיילוד
+penetration test: פנטריישן טסט
+performance: פרפורמנס
+permission: פרמישן
+persistent: פרסיסטנט
+phishing: פישינג
+pipeline: פייפליין
+platform: פלטפורם
+plugin: פלאגין
+pod: פוד
+pointer: פוינטר
+policy: פוליסי
+polling: פולינג
+postgres: פוסטגרס
+postmortem: פוסטמורטם, פוסט מורטם
+prefix: פריפיקס
+probe: פרוב
+process: פרוסס
+processor: פרוססור
+product manager: פרודקט מנג'ר
+production: פרודקשן
+programmer: פרוגרמר
+prometheus: פרומתיאוס
+prompt: פרומפט
+prompt engineering: פרומפט אנג'ינירינג
+proof of concept: פרוף אוף קונספט
+protocol: פרוטוקול-
+prototype: פרוטוטייפ
+provider: פרוביידר
+proxy: פרוקסי
+pull request: פול ריקווסט
+push: פוש
+python: פייתון, פייטון
+query: קוורי
+queue: קיו
+rate limit: רייט לימיט
+react: ריאקט
+real time: ריל טיים
+rebase: ריבייס
+redis: רדיס
+redundancy: רידנדנסי
+refactor: ריפקטור
+refactoring: ריפקטורינג
+region: ריג'ן
+registry: רג'יסטרי
+regression: רגרשן
+release: ריליס
+remote: רימוט
+render: רנדר
+replica: רפליקה
+replication: רפליקיישן
+repo: ריפו
+repository: ריפוזיטורי
+request: ריקווסט
+requirement: ריקוויירמנט
+resource: ריסורס
+response: ריספונס
+rest api: רסט איי פי איי
+retention: ריטנשן
+retry: ריטריי
+review: רוויו
+roadmap: רודמפ
+rollback: רולבק
+rollout: רולאאוט
+root cause: רוט קוז
+router: ראוטר
+routing: ראוטינג
+rule: רול
+runbook: ראנבוק
+runtime: ראנטיים, ראן טיים
+saas: סאס
+sandbox: סנדבוקס
+scalability: סקיילביליטי
+scalable: סקיילבל
+scale: סקייל
+scale out: סקייל אאוט
+scale up: סקייל אפ
+scaling: סקיילינג
+schedule: סקדג'ול
+scheduler: סקדג'ולר
+scheduling: סקדג'ולינג
+scope: סקופ
+script: סקריפט-
+scrum: סקראם
+sdk: אס די קיי
+secret: סיקרט
+security: סקיוריטי
+self service: סלף סרוויס
+semantic search: סמנטיק סרץ'
+senior: סיניור
+server: סרבר
+serverless: סרברלס
+service: סרוויס
+service mesh: סרוויס מש
+session: סשן
+setup: סטאפ
+shard: שארד
+sharding: שארדינג
+side effect: סייד אפקט
+singleton: סינגלטון
+slack: סלאק
+snapshot: סנאפשוט
+socket: סוקט
+software: סופטוור
+source control: סורס קונטרול
+spark: ספארק
+sprint: ספרינט
+sql: אס קיו אל, סיקוול
+stack: סטאק
+stack trace: סטאק טרייס
+stage: סטייג'
+staging: סטייג'ינג
+stakeholder: סטייקהולדר
+standup: סטנדאפ-
+stateful: סטייטפול
+stateless: סטייטלס
+storage: סטורג'
+story point: סטורי פוינט
+stream: סטרים
+streaming: סטרימינג
+string: סטרינג
+subnet: סאבנט
+support: סאפורט
+switch: סוויץ'
+sync: סינק
+syntax: סינטקס
+system design: סיסטם דיזיין
+target: טארגט
+target group: טארגט גרופ
+task: טאסק
+tech debt: טק דט
+tech lead: טק ליד
+template: טמפלייט
+tenant: טננט
+terminal: טרמינל-
+terraform: טרהפורם
+test coverage: טסט קאברג'
+testing: טסטינג
+thread: ת'רד
+thread pool: ת'רד פול
+threshold: ת'רשהולד
+throttling: ת'רוטלינג
+throughput: ת'רופוט
+ticket: טיקט
+timeout: טיימאאוט, טיים אאוט
+timestamp: טיימסטמפ
+token: טוקן
+toleration: טולריישן
+toolchain: טולצ'יין
+topic: טופיק
+trace: טרייס
+tracing: טרייסינג
+trade off: טרייד אוף
+traffic: טראפיק
+training: טריינינג
+transaction: טרנזקשן
+trigger: טריגר-
+troubleshooting: טראבלשוטינג
+trunk: טראנק
+typescript: טייפסקריפט, טייפ סקריפט
+ui: יו איי
+unit test: יוניט טסט
+update: אפדייט
+upgrade: אפגרייד
+upload: אפלואוד
+uptime: אפטיים
+use case: יוז קייס
+user experience: יוזר אקספיריינס
+validation: ולידיישן
+validator: ולידטור
+vector: וקטור-
+vector database: וקטור דאטהבייס, וקטור דאטה בייס
+vendor: ונדור
+vendor lock-in: ונדור לוק אין
+version control: ורז'ן קונטרול
+virtual machine: וירטואל משין
+visibility: ויזיביליטי
+vm: וי אם
+vpc: וי פי סי
+vpn: וי פי אן
+vulnerability: וולנרביליטי
+warehouse: וורהאוס
+watermark: ווטרמארק, ווטר מארק
+webhook: ווב הוק, וובהוק
+websocket: ווב סוקט, וובסוקט
+workaround: וורקאראונד
+worker: וורקר
+workflow: וורקפלואו
+workload: וורקלוד
+workshop: וורקשופ
+wrapper: ראפר
+yaml: יאמל
+zero day: זירו דיי
