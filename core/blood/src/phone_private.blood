@@ -45,6 +45,7 @@ pub fn World.is_private(w: World, id: str) -> bool {
 pub fn Session.make_private(mut s: Session, mut w: World) {
     if s.stage != .Listening || s.is_private { return }
     s.is_private = true
+    s.guests = []
     // Its final notes may have been asked for already, and those have a session of their own.
     let call = s.call.clone()
     let mine: Vec<u64> = [s.key]

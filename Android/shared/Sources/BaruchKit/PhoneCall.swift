@@ -31,6 +31,8 @@ final class PhoneCall {
         var id: UUID
         var appName: String
         var participants: [String]
+        /// Who was invited and may not be there.
+        var guests: [String]?
         var background: String
         /// What the user picked: the language of the notes. Nil is automatic. Both are recognized whichever it is.
         var language: NotesLanguage?
@@ -103,6 +105,7 @@ final class PhoneCall {
     @ObservationIgnored private var assistant: (any Assistant)?
     @ObservationIgnored private var pickedLanguage: NotesLanguage?
     @ObservationIgnored private var participants: [String] = []
+    @ObservationIgnored private var guests: [String] = []
     @ObservationIgnored private var background = ""
     @ObservationIgnored private var groups: [SpeakerLabels.Side: CallVoices] = [:]
     @ObservationIgnored private var questions: QuestionFinder?
@@ -138,6 +141,7 @@ final class PhoneCall {
         spoken.cancel()
         (spoken, given, heldBack, setupError, briefing) = (SpokenNames(), GivenNames(), [], nil, nil)
         (appName, participants, background, microphoneOnly) = (start.appName, start.participants, start.background, start.microphoneOnly)
+        guests = start.guests ?? []
         myVoice = settings.tellsVoicesApart ? MyVoice.load(from: myVoiceFile) : nil
         (callID, began, state, notes, assistant) = (start.id, Date(), .listening, nil, nil)
         pickedLanguage = start.language
@@ -463,7 +467,7 @@ final class PhoneCall {
     private func listenForNames() {
         guard settings.tellsVoicesApart, let assistant, state == .listening else { return }
         let labels = labels
-        spoken.update(labeledLines(room: labels.roomVoices), unnamed: labels.unnamed.subtracting(given.voices.keys), participants: participants,
+        spoken.update(labeledLines(room: labels.roomVoices), unnamed: labels.unnamed.subtracting(given.voices.keys), participants: participants, guests: guests,
                       userName: settings.userName, language: notesLanguage, using: assistant)
         spokenNames = spoken.names
     }
@@ -474,10 +478,10 @@ final class PhoneCall {
             spoken.cancel()
             return {}
         }
-        let spoken = spoken, labels = labels, language = notesLanguage, participants = participants, userName = settings.userName
+        let spoken = spoken, labels = labels, language = notesLanguage, participants = participants, guests = guests, userName = settings.userName
         let lines = labeledLines(room: labels.roomVoices), unnamed = labels.unnamed.subtracting(given.voices.keys)
         return { [weak self] in
-            let work = Task { await spoken.finish(lines, unnamed: unnamed, participants: participants, userName: userName, language: language, using: assistant) }
+            let work = Task { await spoken.finish(lines, unnamed: unnamed, participants: participants, guests: guests, userName: userName, language: language, using: assistant) }
             let limit = Task {
                 try await Task.sleep(for: .seconds(20))
                 work.cancel()

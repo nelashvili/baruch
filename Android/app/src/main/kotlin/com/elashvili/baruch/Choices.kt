@@ -30,6 +30,10 @@ class Choices(private val saved: SharedPreferences) {
     var translatesCalls by flag("translatesWithAssistant", true)
     var writesBriefing by flag("briefsBeforeCall", true)
     var tellsVoicesApart by flag("tellsVoicesApart", true)
+    /** The guests of the meeting that is on help to tell who is speaking. Off until the user wants it. */
+    var usesCalendarNames by flag("usesCalendarNames", false)
+    /** That was offered once. */
+    var offeredCalendarNames by flag("offeredCalendarNames", false)
     var hidesFromSharing by flag("hidesFromSharing", true)
     var asksWhenCallBegins by flag("asksWhenCallBegins", true)
     /** In minutes after a call. Its recording is then deleted, unless the user kept it. */

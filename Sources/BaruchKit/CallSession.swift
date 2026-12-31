@@ -95,6 +95,8 @@ public final class CallSession {
     /// Told to Claude along with the call. Set before `start()`.
     package var userName = ""
     package var participants: [String] = []
+    /// Who was invited to this call. They may not be there, so they only help `SpokenNames`, and are never saved or shown.
+    var guests: [String] = []
     package var background = ""
 
     private let library: CallLibrary
@@ -288,6 +290,7 @@ public final class CallSession {
         spoken = SpokenNames()
         spokenNames = [:]
         voiceNumbers = [:]
+        guests = []
         speakerNames = [:]
         given = GivenNames()
         assistant = nil
@@ -469,6 +472,7 @@ public final class CallSession {
         briefingRun?.cancel()
         (notesSetup, briefingRun, startBriefingAgain, briefing) = (nil, nil, nil, nil)
         spoken.cancel()
+        guests = []
         callTranslator.use(nil)
         notes?.lookups.stop()
         notes?.letGoOfFiles()
@@ -877,7 +881,7 @@ public final class CallSession {
     private func listenForNames() {
         guard tellsVoicesApart, !isPrivate, let assistant, state == .listening else { return }
         let labels = labels
-        spoken.update(labeledLines(room: labels.roomVoices), unnamed: labels.unnamed.subtracting(given.voices.keys), participants: participants, userName: userName,
+        spoken.update(labeledLines(room: labels.roomVoices), unnamed: labels.unnamed.subtracting(given.voices.keys), participants: participants, guests: guests, userName: userName,
                       language: notesLanguage, using: assistant)
         spokenNames = spoken.names
     }
@@ -888,7 +892,7 @@ public final class CallSession {
         let spoken = spoken, labels = labels
         let lines = labeledLines(room: labels.roomVoices), unnamed = labels.unnamed.subtracting(given.voices.keys)
         let work = Task {
-            await spoken.finish(lines, unnamed: unnamed, participants: participants,
+            await spoken.finish(lines, unnamed: unnamed, participants: participants, guests: guests,
                                 userName: userName, language: notesLanguage, using: assistant)
         }
         let limit = Task {

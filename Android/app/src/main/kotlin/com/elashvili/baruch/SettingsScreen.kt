@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.sp
     val context = LocalContext.current; val app = context.app; val baruch = app.baruch; val choices = baruch.choices
     var hasCalendar by remember { mutableStateOf(baruch.accounts.hasCalendar) }
     val askCalendar = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { hasCalendar = it; baruch.choicesChanged(); if (!it) baruch.notice = "Allow the calendar for Baruch in Android's settings." }
+    val askForNames = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { hasCalendar = it; choices.usesCalendarNames = it; baruch.choicesChanged(); if (!it) baruch.notice = "Allow the calendar for Baruch in Android's settings." }
     fun change(set: () -> Unit): () -> Unit = { set(); baruch.choicesChanged() }
     Column(Modifier.fillMaxSize().background(theme.window).safeDrawingPadding().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp), Arrangement.spacedBy(12.dp)) {
         Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -92,6 +93,11 @@ import androidx.compose.ui.unit.sp
         Card {
             FormRow("Calendar", if (hasCalendar) "Baruch looks in every calendar on this phone. Read-only." else "Every calendar on this phone. Read-only.") {
                 if (!hasCalendar) SmallButton("Connect") { askCalendar.launch(Manifest.permission.READ_CALENDAR) } else Note("Connected")
+            }
+            Line()
+            SwitchRow("Use names from my calendar", "The guests of the meeting that is on help Baruch tell who is speaking. Their names go to Claude, never in a private call.", choices.usesCalendarNames && hasCalendar) {
+                choices.offeredCalendarNames = true
+                if (it && !hasCalendar) askForNames.launch(Manifest.permission.READ_CALENDAR) else choices.usesCalendarNames = it
             }
         }
         SectionLabel("Languages")

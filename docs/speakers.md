@@ -91,7 +91,7 @@ in real calls isn't known.
 | Where | What happened | Now |
 |---|---|---|
 | Few names are said | 3.9% of lines named in later AMI meetings | The same |
-| No list of who is expected: the Mac app has no field for it | A name counts only when introduced | The same |
+| No list of who is expected: the Mac app has no field for it | A name counts only when introduced | Guests from the calendar, if the user turns that on |
 | Hebrew speech, list in Latin letters, or the reverse | Any two names passed as one: "אני דנה" with only Omri listed was Omri. With several listed, nobody was named | Compared by sound (`NameSoundsInSwift`, `name_sounds.blood`) |
 | Two people expected with the same first name | The one Claude picked | Nobody |
 | "Dana Levi" was said, and Omar Levi or Dana Cohen is listed | Passed, by the other word | Not them |
@@ -106,8 +106,12 @@ ones taken for another are those Hebrew itself writes alike: אורי is Uri and
 **Teams** is left out. We found no reliable description of how it marks who is speaking today: users describe a purple ring, a blue frame and a
 glow, from different years, and purple is also the colour of its buttons and selections.
 
+**Guests from the calendar** (`CalendarGuests`) are likely names, not participants: they are kept apart from `participants`, go only into the
+request for names, and need the name to be said just so, not only alike.
+
 **What needs recordings:** windows of Meet, Zoom and Teams with someone talking, also in Hebrew and with Hebrew names, for the outline's colour,
-the corner of the label and what Vision makes of it; and Hebrew calls in which names are said, for how recognition spells them.
+the corner of the label and what Vision makes of it; and Hebrew calls in which names are said, for how recognition spells them and how much the
+calendar helps.
 
 ## Several people in one room
 

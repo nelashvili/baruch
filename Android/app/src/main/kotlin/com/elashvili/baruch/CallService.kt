@@ -141,9 +141,11 @@ class CallService : LifecycleService() {
         val id = UUID.randomUUID().toString().uppercase()
         val caller = if (roomOnly) null else app.helper.caller()
         val name = if (roomOnly) "Microphone" else label(caller) ?: "Call"
+        val kindOfApp = if (roomOnly) UsageApp.MICROPHONE else UsageApp.of(caller)
+        val guests = baruch.guests(kindOfApp)
         val startedAt = System.currentTimeMillis()
         main.post {
-            baruch.begin(id, name, if (roomOnly) UsageApp.MICROPHONE else UsageApp.of(caller), roomOnly)
+            baruch.begin(id, name, kindOfApp, roomOnly, guests)
             baruch.listening = Listening(Listening.State.ON, isLoading = true)
             if (baruch.choices.showsPanel) panel.show()
         }

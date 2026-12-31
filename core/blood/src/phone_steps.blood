@@ -331,7 +331,7 @@ priv fn Json.language(j: Json, at: u64, name: str) -> baruch_core.prompts.Langua
 
 priv fn Json.start(j: Json, at: u64) -> Start fails { Unreadable } {
     Start {
-        id: j.id(at, "id")?, app_name: j.text(at, "appName")?, participants: j.texts(at, "participants")?, background: j.text(at, "background")?,
+        id: j.id(at, "id")?, app_name: j.text(at, "appName")?, participants: j.texts(at, "participants")?, guests: if j.find(at, "guests") is .Some(_) { j.texts(at, "guests")? } else { [] }, background: j.text(at, "background")?,
         language: j.maybe_language(at, "language")?, microphone_only: j.flag(at, "microphoneOnly")?,
         is_private: j.maybe_flag(at, "isPrivate")? ?? false,
     }

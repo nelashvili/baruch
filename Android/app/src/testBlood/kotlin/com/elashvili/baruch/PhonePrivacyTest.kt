@@ -17,6 +17,8 @@ class PhonePrivacyTest {
         /** What was said, and what the user wrote for the call. */
         TALK("TALKZEBRA"), BACKGROUND("NOTEWALRUS"),
         BRIEFING("BRIEFOTTER"), ACCOUNTS("MAILHERON"), FILE("FILEBADGER"), WEB("WEBFALCON"),
+        /** Someone who was invited, from the calendar. */
+        GUEST("GUESTMOLE"),
         /** The notes of an earlier call, and what was said in it. */
         EARLIER_NOTES("PASTLYNX"), EARLIER_TALK("PASTGECKO"),
     }
@@ -29,7 +31,7 @@ class PhonePrivacyTest {
             "briefing" to Kind("accounts", Source.BACKGROUND),
             "notes" to Kind("none", *told), "final notes" to Kind("none", *told),
             "answer" to Kind("none", *told, Source.ACCOUNTS, Source.FILE, Source.WEB), "hints" to Kind("none", *told, Source.ACCOUNTS, Source.FILE, Source.WEB),
-            "names" to Kind("none", Source.TALK), "translation" to Kind("none", Source.TALK),
+            "names" to Kind("none", Source.TALK, Source.GUEST), "translation" to Kind("none", Source.TALK),
             // They write what is searched for, so nothing that was found or looked up may be in them.
             "choice" to Kind("none", Source.TALK, Source.BACKGROUND), "topic check" to Kind("none", Source.TALK, Source.BACKGROUND),
             "lookup in files" to Kind("none", Source.FILE), "lookup in accounts" to Kind("accounts"), "on the web" to Kind("web"),
@@ -62,7 +64,7 @@ class PhonePrivacyTest {
         val earlier = """{"id":"BBBBBBBB-0000-4000-8000-000000000001","title":"PASTLYNX sync","appName":"Zoom","began":800000000,"duration":600,"isHebrew":false,"userName":"","participants":["PASTLYNX"],"background":"","notes":{"summary":"PASTLYNX","decisions":["PASTLYNX"],"followUps":[]},"transcript":[{"id":"BBBBBBBB-0000-4000-8000-000000000002","isMe":false,"time":800000001,"text":"PASTGECKO"}]}"""
         TestPhone(mapOf("calls/BBBBBBBB-0000-4000-8000-000000000001.json" to earlier)).use { phone ->
             phone.load()
-            phone.start(background = "I wrote NOTEWALRUS.")
+            phone.start(background = "I wrote NOTEWALRUS.", guests = listOf("Gila GUESTMOLE"))
             phone.perform("addFile", "name" to "offer.txt", "pages" to JSONArray(listOf("The renewal discount is FILEBADGER percent, for every seat in the building.")), "isPaged" to false, "isMarkdown" to false)
             phone.perform("translate", "text" to "hebrew")
             val reached = mutableMapOf<String, MutableSet<Source>>()
@@ -98,6 +100,7 @@ class PhonePrivacyTest {
             repeat(20) { phone.rest(1000); answerAll() }
             // Without this the test could pass because nothing was asked or found.
             for ((kind, may) in kinds) assertEquals(kind, may.may.toSet(), reached[kind])
+            assertFalse("GUESTMOLE" in phone.saved().toString() || phone.told.any { it.kind != "ask" && "GUESTMOLE" in it.json.toString() })
             assertTrue("FILEBADGER" in phone.saved().getJSONArray("lookups").toString())
         }
     }

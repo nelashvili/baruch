@@ -8,6 +8,8 @@ pub struct Start {
     pub id: str
     pub app_name: str
     pub participants: Vec<str>
+    /// Invited, but they may not be there. Only for finding out who is speaking.
+    pub guests: Vec<str> = []
     pub background: str
     /// What the user picked: the language of the notes. None is automatic. English and Hebrew are recognized whichever it is.
     pub language: Option<baruch_core.prompts.Language>
@@ -32,6 +34,7 @@ pub fn Session.begin(mut s: Session, mut w: World, start: Start) {
     w.told = Told.new()
     s.app_name = start.app_name.clone()
     s.participants = start.participants.clone()
+    if !start.is_private { s.guests = start.guests.clone() }
     s.background = start.background.clone()
     s.microphone_only = start.microphone_only
     if w.settings.tells_voices_apart { s.my_voice = w.my_voice.clone() }

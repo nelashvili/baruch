@@ -152,6 +152,7 @@ public final class AppModel {
         if setup.provider == .private { account = .notNeeded }
         session.startsPrivate = setup.provider == .private
         gemmaDownloaded = privateEngine.isDownloaded() ? .done : .notStarted
+        lookAtCalendar()
         library.privateNotes.findModel = { [weak self] in self?.modelForPrivateNotes }
         Usage.provider = setup.provider.usage
         shelf.onChange = { [weak session] in session?.files = $0 }
@@ -245,6 +246,57 @@ public final class AppModel {
     public func forgetVoice() {
         session.forgetMyVoice()
         lookForVoice()
+    }
+
+    // MARK: Names from the calendar
+
+    /// Whether the guests of the meeting that is on help to name the speakers. Off until the user wants it, and while macOS doesn't allow it.
+    public private(set) var usesCalendar = false
+    /// The user wants it, and macOS doesn't allow it.
+    public private(set) var isCalendarDenied = false
+    @ObservationIgnored var calendar = CalendarAccess.mac { didSet { lookAtCalendar() } }
+    private static let calendarKey = "usesCalendarNames", calendarOfferedKey = "calendarNamesOffered"
+    private var isCalendarOffered = false
+
+    /// It may have changed in System Settings.
+    public func lookAtCalendar() {
+        let isWanted = defaults.bool(forKey: Self.calendarKey)
+        isCalendarOffered = defaults.bool(forKey: Self.calendarOfferedKey)
+        usesCalendar = isWanted && calendar.permission() == .given
+        isCalendarDenied = isWanted && calendar.permission() == .denied
+    }
+
+    public func useCalendar(_ isWanted: Bool) async {
+        endCalendarOffer()
+        if isWanted, calendar.permission() == .notAsked { _ = await calendar.ask() }
+        defaults.set(isWanted, forKey: Self.calendarKey)
+        lookAtCalendar()
+    }
+
+    /// Once: when a call is about to begin, and not in the first one, when the user has enough to allow.
+    package var offersCalendar: Bool {
+        !isCalendarOffered && !isUnattended && !usesCalendar && session.state == .idle && setup.provider != .private && appOnCall != nil && !library.calls.isEmpty
+            && calendar.permission() == .notAsked
+    }
+
+    package func answerCalendarOffer(_ isWanted: Bool) async {
+        if isWanted { await useCalendar(true) } else { endCalendarOffer() }
+    }
+
+    private func endCalendarOffer() {
+        isCalendarOffered = true
+        defaults.set(true, forKey: Self.calendarOfferedKey)
+    }
+
+    /// Who may be in the call that just began. It doesn't wait for this.
+    private func lookForGuests() {
+        guard usesCalendar, !isUnattended, !session.isPrivate, let id = session.callID else { return }
+        let app = session.microphoneOnly == nil ? session.appID : nil, userName = session.userName, calendar = calendar
+        Task {
+            let now = Date(), events = await calendar.events(now)
+            guard session.callID == id, !session.isPrivate else { return }
+            session.guests = CalendarGuests.names(in: events, at: now, app: app, userName: userName)
+        }
     }
 
     /// The command in use. Nil with Private.
@@ -442,6 +494,7 @@ public final class AppModel {
         let appID = setup.appID ?? automaticApp?.id
         guard setup.microphoneOnly || appID != nil else { return await startWithCall() }
         notice = nil
+        if offersCalendar { endCalendarOffer() }  // It was there to see.
         shelf.check(setup.background)
         session.startsPrivate = setup.provider == .private
         session.appID = appID
@@ -588,6 +641,7 @@ public final class AppModel {
         callProvider = setup.provider
         Usage.provider = setup.provider.usage
         isCallTold = true
+        lookForGuests()
     }
 
     /// Turns the call going on private. There is no way back.

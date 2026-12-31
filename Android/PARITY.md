@@ -15,6 +15,7 @@ with a stand-in app that plays made-up speech as the other side of an internet c
 | Reading a call in the other language: the Translation tab, and translated questions | Same code, with Claude only | Yes, with typed talks in both directions, also with the network gone for 20 seconds |
 | Looking things up on the web | Same code | Yes, with a typed talk |
 | Looking in files and past calls | Same code, and a search through past calls that needs no account | Yes, with a typed talk |
+| Names of a meeting's guests, from the calendar | Same rules, off until turned on | No |
 | Briefing | Same code, with past calls and the phone's calendar | Yes, with a real meeting in the calendar |
 | Final notes: summary, decisions, tasks with owners | Same code | Yes |
 | Past calls: search, rename, share, delete | Same code | Yes |

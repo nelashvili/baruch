@@ -42,34 +42,34 @@ final class SpokenNames {
     }
 
     /// Asks in the background when it could help: some voice has no name, and the new lines may say one.
-    func update(_ lines: [Labeled], unnamed: Set<Key>, participants: [String], userName: String,
+    func update(_ lines: [Labeled], unnamed: Set<Key>, participants: [String], guests: [String] = [], userName: String,
                 language: NotesLanguage, using assistant: any Assistant) {
         guard run == nil, !unnamed.isEmpty, lastRun.map({ .now - $0 >= interval }) ?? true else { return }
         let new = lines.filter { covered == nil || $0.line.time > covered! }
-        guard new.count >= 4, Self.mayName(new.map(\.line.text), participants: participants) else { return }
+        guard new.count >= 4, Self.mayName(new.map(\.line.text), participants: participants + guests) else { return }
         run = Task { [weak self] in
-            await self?.ask(lines, participants: participants, userName: userName, language: language, using: assistant)
+            await self?.ask(lines, participants: participants, guests: guests, userName: userName, language: language, using: assistant)
             self?.run = nil
         }
     }
 
     /// One last look, once the call is over. Waits for the answer.
-    func finish(_ lines: [Labeled], unnamed: Set<Key>, participants: [String], userName: String,
+    func finish(_ lines: [Labeled], unnamed: Set<Key>, participants: [String], guests: [String] = [], userName: String,
                 language: NotesLanguage, using assistant: any Assistant) async {
         await run?.value
         let new = lines.filter { covered == nil || $0.line.time > covered! }
-        guard !unnamed.isEmpty, Self.mayName(new.map(\.line.text), participants: participants) else { return }
-        await ask(lines, participants: participants, userName: userName, language: language, using: assistant)
+        guard !unnamed.isEmpty, Self.mayName(new.map(\.line.text), participants: participants + guests) else { return }
+        await ask(lines, participants: participants, guests: guests, userName: userName, language: language, using: assistant)
     }
 
     func cancel() { run?.cancel() }
 
-    private func ask(_ lines: [Labeled], participants: [String], userName: String, language: NotesLanguage,
+    private func ask(_ lines: [Labeled], participants: [String], guests: [String], userName: String, language: NotesLanguage,
                      using assistant: any Assistant) async {
         lastRun = .now
         let recent = Array(lines.suffix(Self.mostLines))
         do {
-            let found = try await SpeakerNamer(assistant: assistant).names(for: recent.map(\.line), participants: participants,
+            let found = try await SpeakerNamer(assistant: assistant).names(for: recent.map(\.line), participants: participants, guests: guests,
                                                                userName: userName, language: language).names
             covered = recent.last?.line.time ?? covered
             let keys = Dictionary(recent.compactMap { line in line.key.map { (line.line.speaker, $0) } }, uniquingKeysWith: { a, _ in a })

@@ -58,6 +58,7 @@ struct BaruchApp: App {
             SettingsPage {
                 SettingsView(setup: $model.setup, callUsesClaude: model.callUsesClaude, models: model.models)
                 if model.showsPrivateSettings { PrivateSettingsView(model.privateSetup, actions: model.privateActions) }
+                CalendarSettingsView(isOn: Binding { model.usesCalendar } set: { isOn in Task { await model.useCalendar(isOn) } }, isDenied: model.isCalendarDenied)
                 if let settings = agents.settingsForOthers {
                     AgentsSettingsView(agents: agents.agents, readsPrivateCalls: $agents.readsPrivateCalls, settingsForOthers: settings,
                                        details: URL(string: "https://github.com/nelashvili/baruch/blob/main/docs/details.md#your-calls-in-other-ai-agents")!,
@@ -77,7 +78,7 @@ struct BaruchApp: App {
             .onChange(of: ScreenPrivacy.shared.isShown) { _, isShown in
                 Usage.tell(.settingChanged, [.setting: .name(UsageSetting.hidesFromSharing), .isOn: .flag(!isShown), .duringCall: .flag(model.ongoing != nil)])
             }
-            .onAppear { ScreenPrivacy.shared.start(); model.lookForVoice(); Task { await model.listModels() }; Task { await agents.look() } }
+            .onAppear { ScreenPrivacy.shared.start(); model.lookForVoice(); model.lookAtCalendar(); Task { await model.listModels() }; Task { await agents.look() } }
         }
         MenuBarExtra {
             MenuBarContent(model: model).environment(\.agentsReadPrivateCalls, agents.readsPrivateCalls)
@@ -96,6 +97,7 @@ private struct MainWindow: View {
         MainView(model: model)
             .environment(\.updateOnStart, update)
             .environment(\.explainsScreenPrivacy, !AutomatedRun.isRequested && model.session.state == .idle)
+            .environment(\.calendarOffer, model.offersCalendar ? CalendarOffer { isWanted in Task { await model.answerCalendarOffer(isWanted) } } : nil)
     }
 
     /// Also not while another app is on a call: someone about to press Start must find Baruch there.
