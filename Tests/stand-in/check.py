@@ -4,7 +4,7 @@
 The talk says what it expects. What must hold for every call is here: which request may know what, and that nothing private is in
 one that searches the web. The same table is in WholeCallTests.swift.
 """
-import json, re, sys
+import json, os, re, sys
 
 SOURCES = {"NOTEWALRUS": "background", "BRIEFOTTER": "briefing", "MAILHERON": "accounts", "SIDEHERON": "accounts", "FILEBADGER": "file", "WEBFALCON": "web",
            "PASTLYNX": "earlier notes", "PASTGECKO": "earlier talk"}
@@ -48,6 +48,28 @@ def told(kind): return [json.loads(line[2]) for line in news if line[1] == kind]
 
 def tally(names): return ", ".join(f"{names.count(name)} {name}" for name in sorted(set(names)))
 
+
+if program == "private":
+    # Nothing at all goes to an AI, and what is saved comes from this Mac alone.
+    check("no AI was asked", not requests, tally([r["kind"] for r in requests]))
+    check("no AI program was started", not entries, entries[:3])
+    check("no AI was looked for", not told("lookedForAI"))
+    lines = json.load(open(saved_file))["transcript"]
+    check("the call is marked private", json.load(open(saved_file)).get("isPrivate") is True)
+    others = os.listdir(os.path.join(os.path.dirname(os.path.dirname(saved_file)), "Calls"))
+    check("nothing of it is beside the other calls", all(name.startswith("A0A0A0A0") for name in others), others)
+    check("the transcript is there", len(lines) >= len(talk["lines"]) - 2, f"{len(lines)} of {len(talk['lines'])} lines")
+    check("the notes were written on this Mac, after the call", "LOCALWREN" in saved and len(told("askedOnThisMac")) == 1 and
+          next(float(line[0]) for line in news if line[1] == "askedOnThisMac") > talk["end"])
+    check("the model is gone afterwards", len(told("ended")) == 1)
+    check("nothing by an AI is shown", not any(state["answers"] or state["summary"] or state["lookups"] or state["decisions"] or state["followUps"] for state in told("live")))
+    seen = [open_ for told_ in told("connections") for open_ in told_["open"]]
+    check("no connection leaves this Mac during the call", bool(told("connections")) and not seen, seen)
+    words = [word for word in SOURCES if word in saved and word not in talk["start"]["background"]]
+    check("nothing from the accounts, files or web is in it", not words, words)
+    check("nothing went wrong with the sound", not told("error"), told("error"))
+    print(f"{len(bad)} failed" if bad else "All is well.")
+    sys.exit(bool(bad))
 
 kinds = [r["kind"] for r in requests]
 print("requests:", tally(kinds))

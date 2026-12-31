@@ -1,0 +1,8 @@
+// sealed_field_write
+namespace baruch_core.attempt
+
+pub fn attempt(r: baruch_core.private_notes.Request) -> baruch_core.phone.asks.Ask {
+    let ask = baruch_core.phone.asks.Ask.on_phone(r)
+    ask.is_local = false
+    ask
+}

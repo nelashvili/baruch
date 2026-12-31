@@ -28,7 +28,8 @@ class CallNews : BroadcastReceiver() {
         if (!baruch.choices.asksWhenCallBegins || !context.app.models.isReady || !baruch.listening.canStart) return
         notes.createNotificationChannel(NotificationChannel(CHANNEL, "When a call begins", NotificationManager.IMPORTANCE_HIGH).apply { setSound(null, null); enableVibration(false) })
         val start = PendingIntent.getForegroundService(context, 0, CallService.intent(context), PendingIntent.FLAG_IMMUTABLE)
-        notes.notify(NOTE, Notification.Builder(context, CHANNEL).setSmallIcon(R.drawable.note).setContentTitle("Take notes?").setContentText("Tap, and Baruch listens to this call.")
+        notes.notify(NOTE, Notification.Builder(context, CHANNEL).setSmallIcon(R.drawable.note).setContentTitle(if (baruch.choices.isPrivate) "Take private notes?" else "Take notes?")
+            .setContentText(if (baruch.choices.isPrivate) "Private: nothing said leaves this phone. Tap, and Baruch listens to this call." else "Tap, and Baruch listens to this call.")
             .setContentIntent(start).setAutoCancel(true).setTimeoutAfter(120_000).setCategory(Notification.CATEGORY_CALL)
             .addAction(Notification.Action.Builder(null, "Take notes", start).build()).build())
     }
@@ -83,7 +84,7 @@ class KeepPaired : JobService() {
 class CallTile : TileService() {
     override fun onStartListening() {
         val isOn = !app.baruch.listening.canStart
-        qsTile?.apply { state = if (isOn) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE; subtitle = if (isOn) "Listening" else "Take notes"; updateTile() }
+        qsTile?.apply { state = if (isOn) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE; subtitle = if (isOn) (if (app.baruch.live?.isPrivate == true) "Listening, private" else "Listening") else if (app.baruch.choices.isPrivate) "Private notes" else "Take notes"; updateTile() }
     }
     override fun onClick() {
         val isOn = !app.baruch.listening.canStart

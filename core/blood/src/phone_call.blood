@@ -12,6 +12,7 @@ pub struct Start {
     /// What the user picked: the language of the notes. None is automatic. English and Hebrew are recognized whichever it is.
     pub language: Option<baruch_core.prompts.Language>
     pub microphone_only: bool
+    pub is_private: bool = false
 }
 
 pub struct Heard {
@@ -38,8 +39,11 @@ pub fn Session.begin(mut s: Session, mut w: World, start: Start) {
     s.stage = .Listening
     s.picked = start.language
     s.language = start.language ?? .English
-    s.translates = w.settings.translates_with_assistant
     s.keeps_up_at = .Some(w.ms + 2000)
+    s.is_private = start.is_private
+    // Only what is said, and who said it.
+    if s.is_private { return s.translates = false }
+    s.translates = w.settings.translates_with_assistant
     if w.is_careful { return s.starts_translating = true }
     s.start_translating(mut w, start.language)
     s.start_notes(mut w)
@@ -59,6 +63,7 @@ priv fn Session.main_language(s: Session) -> baruch_core.prompts.Language {
 
 /// Can be called again when the user has given a key meanwhile.
 pub fn Session.start_notes(mut s: Session, mut w: World) {
+    if s.is_private { return }
     s.needs_key = !w.settings.has_key
     if s.needs_key { return }
     s.has_notes = true
@@ -116,6 +121,7 @@ priv fn Session.stop_briefing(mut s: Session, mut w: World) {
 }
 
 pub fn Session.settings_changed(mut s: Session, mut w: World, old: Settings) {
+    if s.is_private { return }
     let new = w.settings.clone()
     if !(new.writes_briefing && new.looks_things_up && new.is_proactive) { s.stop_briefing(mut w) }
     s.translates = new.translates_with_assistant
@@ -152,9 +158,11 @@ pub fn Session.stop(mut s: Session, mut w: World, ending: str) {
     w.tell("usage", s.ended_for_usage(w, ending, is_kept))
     s.let_go_of_files(mut w)
     s.stage = .Idle
+    // Its notes follow as those of any private call that lacks them: phone_private.blood.
+    if s.is_private { return w.done(s.call, is_kept, false, true) }
     s.translates_until = .Some(w.ms + 5000)
-    if !is_kept { return w.done(s.call, false, false) }  // Nobody spoke, so nothing is kept.
-    if !w.settings.has_key { return w.done(s.call, true, false) }
+    if !is_kept { return w.done(s.call, false, false, false) }  // Nobody spoke, so nothing is kept.
+    if !w.settings.has_key { return w.done(s.call, true, false, false) }
     s.write_final(mut w, true)
 }
 
@@ -205,11 +213,18 @@ pub fn Session.save(mut s: Session, mut w: World) {
         id: s.call.clone(), title: title_of(s.app_name, s.participants, s.microphone_only), app_name: s.app_name.clone(), began, duration: 0.0, is_hebrew: false, language: .None,
         user_name: w.settings.user_name.clone(), participants: s.participants.clone(), background: s.background.clone(), transcript: [],
         notes: baruch_core.prompts.Notes { summary: "", decisions: [], follow_ups: [] }, final_notes: .None, microphone_only: if s.microphone_only { .Some(true) } else { .None }, lookups: .None,
-        files: .None,
+        files: .None, is_private: false, private_parts: .None, private_failures: 0,
     }
     call.is_hebrew = language == .Hebrew
     call.language = .Some(language)
     call.transcript = [SavedLine { id: l.id.clone(), is_me: s.is_me(l), time: l.time, text: l.text.clone(), name: l.name.clone(), translation: l.translation.clone() } for l in s.lines]
+    call.is_private = s.is_private
+    if s.is_private {
+        // Also what there was before it became private.
+        call.notes = no_notes()
+        call.lookups = .None
+        call.final_notes = .None
+    }
     if s.has_notes {
         call.notes = s.notes.clone()
         let found: Vec<SavedLookup> = []

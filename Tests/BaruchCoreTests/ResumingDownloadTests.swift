@@ -70,6 +70,30 @@ struct ResumingDownloadTests {
         #expect(ranges == ["bytes=30000-"] && (try? Data(contentsOf: file)) == content)
     }
 
+    private func download(_ steps: [FakeServer.Step]) -> ResumingDownload {
+        FakeServer.state.withLock { $0 = (content, steps, [], partial) }
+        let download = ResumingDownload(source: URL(string: "https://example.com/model")!, partial: partial, waits: [.milliseconds(1), .milliseconds(1)])
+        download.configuration.protocolClasses = [FakeServer.self]
+        return download
+    }
+
+    /// The one for private notes is 4.6 GB, so it is asked first whether it fits, with 1 GB to spare.
+    @Test func theModelForNotesNeedsEnoughRoom() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let hash = SHA256.hash(data: content).map { String(format: "%02x", $0) }.joined(), needed = NotesModel.spareSpace + 100_000
+        await #expect { try await NotesModel.fetch(self.download([]), to: file, sha256: hash, size: 100_000, freeSpace: { _ in needed - 1 }) { _ in } }
+            throws: { ($0 as? TranscriberError)?.reason == .noSpace }
+        #expect(ranges.isEmpty)
+        // A download that stopped goes on, and needs room only for the rest.
+        await #expect(throws: URLError.self) {
+            try await NotesModel.fetch(self.download([.send(30_000, thenFails: true)] + Array(repeating: .send(0, thenFails: true), count: 5)), to: file, sha256: hash, size: 100_000, freeSpace: { _ in needed }) { _ in }
+        }
+        #expect(!FileManager.default.fileExists(atPath: file.path))
+        try await NotesModel.fetch(download([]), to: file, sha256: hash, size: 100_000, freeSpace: { _ in needed - 30_000 }) { _ in }
+        #expect(try ranges == ["bytes=30000-"] && Data(contentsOf: file) == content)
+    }
+
     @Test func startsAgainOnlyWhenTheServerDoes() async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         try await fetch([.send(30_000, thenFails: true), .status(503), .ignoresRange])
@@ -94,5 +118,50 @@ struct ResumingDownloadTests {
         try content.write(to: partial)
         try await fetch([])
         #expect(try Data(contentsOf: file) == content)
+    }
+
+    private var hash: String { SHA256.hash(data: content).map { String(format: "%02x", $0) }.joined() }
+
+    /// The checksum of 4.6 GB takes seconds. Cancelling ends it, and what is there stays.
+    @Test func cancellingEndsTheCheck() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try content.write(to: partial)
+        let partial = partial
+        let check = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try ResumingDownload.checksum(of: partial)
+        }
+        await #expect(throws: CancellationError.self) { try await check.value }
+        #expect(FileManager.default.fileExists(atPath: partial.path))
+    }
+
+    @Test func aModelThatIsThereIsntDownloadedAgain() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try content.write(to: file)
+        try content.prefix(10).write(to: partial)
+        try await NotesModel.fetch(download([]), to: file, sha256: hash, size: 100_000, freeSpace: { _ in .max }) { _ in }
+        #expect(try ranges.isEmpty && Data(contentsOf: file) == content && !FileManager.default.fileExists(atPath: partial.path))
+        // A wrong one is no use.
+        try Data("wrong".utf8).write(to: file)
+        try await NotesModel.fetch(download([]), to: file, sha256: hash, size: 100_000, freeSpace: { _ in .max }) { _ in }
+        #expect(try ranges.count == 1 && Data(contentsOf: file) == content)
+    }
+
+    /// Both would write to the same file. The second waits, and takes what the first brought.
+    @Test func twoCopiesDontDownloadAtOnce() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let download = download([]), (file, hash) = (file, hash)
+        var first = FileLock(partial.appendingPathExtension("lock"))
+        #expect(first != nil)
+        let second = Task { try await NotesModel.fetch(download, to: file, sha256: hash, size: 100_000, freeSpace: { _ in .max }, patience: .milliseconds(10)) { _ in } }
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(ranges.isEmpty && !FileManager.default.fileExists(atPath: file.path))
+        try content.write(to: file)
+        first = nil
+        try await second.value
+        #expect(try ranges.isEmpty && Data(contentsOf: file) == content)
     }
 }

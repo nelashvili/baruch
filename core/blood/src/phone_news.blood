@@ -33,11 +33,12 @@ priv fn Phone.live(p: Phone) -> Vec<u8> {
     if s.began is .Some(began) { out.put_number("began", began + EPOCH) }
     out.put_text("language", code(s.language))
     out.put_flag("microphoneOnly", s.microphone_only)
+    if s.is_private { out.put_flag("isPrivate", true) }
     out.put_flag("knowsMyVoice", s.my_voice is .Some(_) || w.has_my_voice)
     out.name("notes")
     out.notes(s.notes)
     out.put_flag("isUpdatingNotes", s.is_updating)
-    if s.trouble(w) is .Some(failure) { out.put_text("error", failure.message()) }
+    if s.trouble(w) is .Some(failure) { out.put_text("error", if s.is_private { failure.of_phone() } else { failure.message() }) }
     out.name("answers")
     out.open_list()
     for answer in s.answers {
@@ -163,6 +164,8 @@ priv fn Phone.calls(mut p: Phone) -> Vec<u8> {
         out.put_number("duration", entry.duration)
         if p.query.len() > 0 && entry.found is .Some(found) && found.len() > 0 { out.put_text("snippet", found) }
         if p.world.is_writing(entry.id) { out.put_text("status", "Writing the notes…") } else if !entry.has_final { out.put_text("status", "Final notes not written") }
+        if entry.is_private { out.put_flag("isPrivate", true) }
+        if p.world.waits_for_model(entry) { out.put_flag("waitsForModel", true) }
         out.close()
     }
     out.close_list()
@@ -183,7 +186,8 @@ priv fn Phone.report(p: Phone) -> Vec<u8> {
     let out = Writer.new()
     out.open()
     out.name("call")
-    call.write(mut out)
+    // Without what only the file has: the notes of parts are for nobody but the model.
+    call.write(mut out, false)
     out.name("readable")
     out.open_list()
     for line in call.readable() { line.write(mut out) }
@@ -191,7 +195,9 @@ priv fn Phone.report(p: Phone) -> Vec<u8> {
     // Of the lines as they were said: joined, a few single words would look like more than they are.
     out.put_flag("hasTranslation", [0u64 for l in call.transcript if l.translation is .Some(_) && is_surely_another_language(l.text)].len() > 0)
     out.put_text("state", if p.world.is_writing(id) { "writing" } else if call.final_notes is .Some(_) { "ready" } else if failure is .Some(_) { "failed" } else { "missing" })
-    if failure is .Some(f) { out.put_text("error", f.message()) }
+    if failure is .Some(f) { out.put_text("error", if call.is_private { f.of_phone() } else { f.message() }) }
+    if call.is_private { out.put_flag("isPrivate", true) }
+    if p.world.waits(id) { out.put_flag("waitsForModel", true) }
     out.close()
     out.bytes()
 }

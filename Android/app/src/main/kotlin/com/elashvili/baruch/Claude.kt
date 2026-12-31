@@ -31,6 +31,8 @@ import org.json.JSONObject
 import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 /** Something Claude may use to read, never to change anything. */
 class ReadTool(val name: String, val description: String, val schema: JSONObject, val run: (JSONObject) -> String)
@@ -39,13 +41,23 @@ class ReadTool(val name: String, val description: String, val schema: JSONObject
  * Sends the shared code's requests to the Claude API with the user's own key, on the models the Mac app uses. Nothing of a
  * request or an answer is ever logged.
  */
-class Claude(private val key: () -> String?, private val spending: Spending, private val picked: () -> String, private val tools: () -> List<ReadTool>) {
-    private class Run { @Volatile var isCancelled = false; @Volatile var stream: AutoCloseable? = null }
+class Claude(private val key: () -> String?, private val spending: Spending, private val picked: () -> String, private val tools: () -> List<ReadTool>) : Answers {
+    private class Run {
+        @Volatile var isCancelled = false; @Volatile var stream: AutoCloseable? = null
+        private var thread: Thread? = null
+        @Synchronized fun begins() { thread = Thread.currentThread(); if (isCancelled) throw InterruptedException() }
+        @Synchronized fun ends() { thread = null }
+        /** Also wakes it, or the library would send a request that failed once more. */
+        @Synchronized fun cancel() { isCancelled = true; thread?.interrupt() }
+    }
     /** What went wrong, for the shared code: "key" for no key, "keyRefused", "limit" or a sentence. */
     class Refused(val why: String, val code: UsageCode? = null) : Exception()
 
     private val runs = ConcurrentHashMap<Int, Run>()
     private val threads = Executors.newCachedThreadPool()
+    private val lock = ReentrantLock()
+    private val changed = lock.newCondition()
+    private var isHeld = false
     private var client: Pair<String, AnthropicClient>? = null
     /** With the key, which may be another one by then. From any thread. */
     var onKeyRefused: (String) -> Unit = {}
@@ -57,25 +69,36 @@ class Claude(private val key: () -> String?, private val spending: Spending, pri
     }
 
     /** Gives pieces of the answer, then all of it with what it cost, or why there is none. All from one thread. */
-    fun ask(id: Int, ask: JSONObject, onReply: (JSONObject) -> Unit) {
+    override fun ask(id: Int, ask: JSONObject, onReply: (JSONObject) -> Unit) {
+        // Of a private call. It never comes here (see Routes), and if it did, nothing of it would go any further.
+        if (ask.has("isLocal")) return onReply(JSONObject().put("error", "a private call isn't given to Claude."))
         val run = Run()
         runs[id] = run
         threads.execute {
             val began = System.nanoTime()
             var result = "answered"
-            try { onReply(answer(ask, run) { onReply(JSONObject().put("text", it)) }) } catch (e: Exception) {
+            try { run.begins(); onReply(answer(ask, run) { onReply(JSONObject().put("text", it)) }) } catch (e: Exception) {
                 result = if (run.isCancelled) "cancelled" else e.javaClass.simpleName
                 if (!run.isCancelled) code(e)?.let { Usage.problem(UsageArea.REQUEST, it) }
                 if (!run.isCancelled) onReply(JSONObject().put("error", why(e)))
-            } finally { runs.remove(id) }
+            } finally { run.ends(); runs.remove(id) }
             Log.i(Helper.TAG, "Claude (${ask.optString("model")}, ${ask.optString("tools")}) $result after ${(System.nanoTime() - began) / 1_000_000} ms, \$%.4f this month".format(spending.spent))
         }
     }
 
-    fun cancel(id: Int) {
+    override fun cancel(id: Int) {
         val run = runs.remove(id) ?: return
-        run.isCancelled = true
+        run.cancel()
         threads.execute { runCatching { run.stream?.close() } }  // This is the main thread, which may not touch the network.
+    }
+
+    /** Nothing new is sent until `goOn`: the call may be private in a moment, and then the shared code cancels what was asked for it. */
+    fun hold() = lock.withLock { isHeld = true }
+    fun goOn() = lock.withLock { isHeld = false; changed.signalAll() }
+    /** Before anything is sent, which is more than once when a tool is used. */
+    private fun waitToSend(run: Run) {
+        lock.withLock { while (isHeld && !run.isCancelled) changed.await() }
+        if (run.isCancelled) throw InterruptedException()
     }
 
     /** Null if the key works, or why it doesn't. Costs nothing. */
@@ -131,6 +154,7 @@ class Claude(private val key: () -> String?, private val spending: Spending, pri
         val used = JSONArray(); val searches = JSONArray()
         var input = 0L; var written = 0L; var cost = 0.0
         repeat(MOST_TURNS) {
+            if (run.isCancelled) throw InterruptedException()
             if (spending.isOver) throw Refused("limit")
             val left = Duration.ofNanos(maxOf(end - System.nanoTime(), 1_000_000_000))
             val message = try { send(client(key), request.build(), left, run, onText) } catch (e: UnauthorizedException) { onKeyRefused(key); throw e }
@@ -149,6 +173,7 @@ class Claude(private val key: () -> String?, private val spending: Spending, pri
                 BetaStopReason.TOOL_USE -> {
                     request.addMessage(message)
                     request.addUserMessageOfContentBlockParams(message.content().mapNotNull { it.toolUse().orElse(null) }.map { use ->
+                        if (run.isCancelled) throw InterruptedException()
                         used.put(use.name())
                         val result = BetaToolResultBlockParam.builder().toolUseId(use.id())
                         // Only what was offered for this run, whatever the answer asks for.
@@ -176,6 +201,7 @@ class Claude(private val key: () -> String?, private val spending: Spending, pri
     }
 
     private fun send(client: AnthropicClient, params: MessageCreateParams, left: Duration, run: Run, onText: (String) -> Unit): BetaMessage {
+        waitToSend(run)
         val message = BetaMessageAccumulator.create()
         var start: BetaMessage? = null; var written = 0L; var letters = 0
         try { client.beta().messages().createStreaming(params, RequestOptions.builder().timeout(left).build()).use { stream: StreamResponse<BetaRawMessageStreamEvent> ->

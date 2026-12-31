@@ -52,6 +52,10 @@ phone_names.blood 4 pub fn Session.named(
 phone_notes.blood 4 pub fn Session.note(
 phone_notes.blood 4 pub fn Session.tell_flow(
 phone_notes.blood 4 priv fn Session.ask_final(
+phone_private.blood 4 pub fn Session.make_private(
+phone_private.blood 4 pub fn World.write_privately(
+phone_private.blood 4 pub fn Session.private_came(
+phone_private.blood 4 pub fn World.tell_private_notes(
 phone_requests.blood 4 pub fn Session.send(
 phone_requests.blood 4 pub fn Session.failed(
 phone_requests.blood 4 priv fn Session.came(

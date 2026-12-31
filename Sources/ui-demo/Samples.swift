@@ -242,6 +242,11 @@ import SwiftUI
         ],
         transcript: timed(transcriptHebrew, from: day(0, 9, 0)))
 
+    /// A call no AI hears.
+    static func kept(_ privacy: LivePrivacy) -> LiveCall {
+        edited(live(answers: [], notes: LiveNotes())) { $0.privacy = privacy; $0.hasClaude = false; $0.lookupPlaces = .init(); $0.lookups = [] }
+    }
+
     static func edited<T>(_ value: T, _ change: (inout T) -> Void) -> T {
         var copy = value
         change(&copy)

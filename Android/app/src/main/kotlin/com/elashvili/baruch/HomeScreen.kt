@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -72,8 +73,8 @@ import java.time.format.FormatStyle
         if (baruch.choices.heardHebrew && !baruch.choices.saidNoToHebrew && !context.app.models.includesHebrew) item(key = "hebrew") { QuestionBanner("Was someone speaking Hebrew?", "Baruch can write it down too, with a 1.6 GB download on Wi-Fi.", "Settings", { baruch.choices.saidNoToHebrew = true }, openSettings) }
         // Asked for, but the download failed or the model was damaged. Calls go on without it.
         if (context.app.models.lacksHebrew) item(key = "no hebrew") { Banner("The Hebrew model is missing", "Baruch needs it to write down Hebrew, with a 1.6 GB download on Wi-Fi.", "Get it") { context.app.models.fetch() } }
-        if (!baruch.hasKey) item(key = "key") { Banner("No Claude key", "Baruch writes down what is said, without notes or answers.", "Add key", openSettings) }
-        if (baruch.hasKey && baruch.spending.isOver) item(key = "limit") { Banner("This month's limit is used up", "Baruch writes down what is said, without notes or answers.", "Change", openSettings) }
+        if (baruch.lacksKey) item(key = "key") { Banner("No Claude key", "Baruch writes down what is said, without notes or answers.", "Add key", openSettings) }
+        if (baruch.hasKey && !baruch.choices.isPrivate && baruch.spending.isOver) item(key = "limit") { Banner("This month's limit is used up", "Baruch writes down what is said, without notes or answers.", "Change", openSettings) }
         (context.app.updater.state as? Updater.State.Ready)?.let { item(key = "update") { UpdateBanner(it.version) } }
         if (context.app.updater.state == Updater.State.Installing) item(key = "installing") { Banner("Updating Baruch…", "It closes when the new version is in place.") }
         item(key = "form") { StartForm() }
@@ -97,7 +98,8 @@ import java.time.format.FormatStyle
                     onLongClickLabel = "Select", onLongClick = { chosen = chosen + call.id },
                     onClick = { if (chosen.isEmpty()) openCall(call.id) else chosen = if (isChosen) chosen - call.id else chosen + call.id }).padding(8.dp)) {
                     Words(call.title, weight = FontWeight.Medium, lines = 2)
-                    Note(call.status ?: "${time(call.began)} · ${length(call.seconds)} · ${call.appName}", color = if (call.status != null) theme.amber else theme.muted)
+                    val status = if (call.waitsForModel) baruch.local.wait.short else call.status
+                    Note(listOfNotNull("Private".takeIf { call.isPrivate }, status ?: "${time(call.began)} · ${length(call.seconds)} · ${call.appName}").joinToString(" · "), color = if (status != null) theme.amber else theme.muted)
                     call.snippet?.let { Words(it, size = 13.sp, color = theme.body, lines = 2) }
                 }
             }
@@ -138,6 +140,8 @@ import java.time.format.FormatStyle
                 Tabs(listOf("Automatic" to "automatic", "English" to "english", "Hebrew" to "hebrew"), choices.language) { choices.language = it }
             }
             Line()
+            NotesAndAnswers()
+            Line()
             Column(Modifier.fillMaxWidth().padding(16.dp), Arrangement.spacedBy(8.dp)) {
                 Words("Listen to")
                 Tabs(listOf("The call" to false, "Microphone only" to true), roomOnly) { roomOnly = it }
@@ -155,14 +159,50 @@ import java.time.format.FormatStyle
             Line()
             SwitchRow("Keep the recording", "For this call. Otherwise it is deleted ${Recordings.length(choices.keepsSoundFor)} after the call. In many places the others must agree.", baruch.recordings.keepsNext) { baruch.recordings.keepsNext = it }
             Line()
-            FormRow("Files", "Baruch looks in them when the talk needs it.") { AddFiles() }
+            FormRow("Files", if (baruch.choices.isPrivate) "Not used in private calls." else "Baruch looks in them when the talk needs it.") { AddFiles() }
             FileList()
         }
         when (state) {
-            Baruch.Listening.State.OFF -> MainButton(if (baruch.hasKey) "Start listening" else "Start transcript only", enabled = app.models.isReady) { CallService.start(context, roomOnly) }
+            Baruch.Listening.State.OFF -> MainButton(if (baruch.lacksKey) "Start transcript only" else "Start listening", enabled = app.models.isReady) { CallService.start(context, roomOnly) }
             Baruch.Listening.State.WAITING -> MainButton("Waiting for your call. Tap to cancel") { CallService.stop(context) }
             Baruch.Listening.State.ENDING -> MainButton("Writing down the last words…", enabled = false) {}
             else -> MainButton("Getting ready…", enabled = false) {}
+        }
+    }
+}
+
+/** Who writes them. It is remembered, and holds for every call from now on, however it is started. */
+@Composable private fun NotesAndAnswers() {
+    val baruch = LocalContext.current.app.baruch; val choices = baruch.choices
+    Column(Modifier.fillMaxWidth().padding(16.dp), Arrangement.spacedBy(8.dp)) {
+        Words("Notes and answers")
+        Tabs(Choices.picks(CallCore.KNOWS_PRIVATE), choices.pick) { choices.pick = it }
+        if (choices.isPrivate) { Note(promised(baruch.local.wait)); NotesModel() }
+        else Note("From Claude. Sonnet costs half as much as Opus. Haiku costs far less, but its notes leave out more.")
+    }
+}
+
+/** What a private call is. No notes are promised where there can't be any. */
+fun promised(wait: LocalWait) = "Nothing said leaves this phone. " + if (wait == LocalWait.MEMORY || wait == LocalWait.UNUSABLE) "You get the transcript." else "Transcript now, notes after the call."
+
+/** What is still needed for the notes of private calls, and nothing when all is there. Calls never wait for it. */
+@Composable fun NotesModel() {
+    val app = LocalContext.current.app; val local = app.baruch.local; val model = app.models.forNotes; val progress = model.progress
+    when (local.wait) {
+        LocalWait.MEMORY, LocalWait.UNUSABLE -> {
+            Note(local.wait.told, color = theme.amber)
+            if (local.wait == LocalWait.UNUSABLE) SmallButton("Try again") { app.baruch.localPhone.getModel() }
+        }
+        LocalWait.STUCK -> Note(local.wait.told, color = theme.amber)
+        LocalWait.CHARGING, LocalWait.TIME -> {}
+        LocalWait.NOT_WANTED, LocalWait.COMING -> if (progress.isRunning) {
+            LinearProgressIndicator({ progress.share }, Modifier.fillMaxWidth())
+            Note("The model for the notes is on its way, ${size(model.left)} left. It waits for Wi-Fi when there is none. Calls can begin meanwhile, and their notes follow.")
+            TextLink("Use mobile data too") { app.baruch.localPhone.getModel(alsoOnMobileData = true) }
+        } else {
+            progress.problem?.let { Note(it, color = theme.red) }
+            Note("The notes need a model on this phone, a ${size(model.size)} download on Wi-Fi. Without it you get only the transcript.")
+            SmallButton(if (progress.problem == null) "Get the model" else "Try again", isMain = true) { app.baruch.localPhone.getModel() }
         }
     }
 }

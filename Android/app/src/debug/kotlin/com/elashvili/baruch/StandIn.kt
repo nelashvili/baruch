@@ -152,11 +152,31 @@ class StandIn(private val folder: File) {
     }
 }
 
+/**
+ * Takes the place of the model on the phone, for private calls. files/talk.json says in "local" what it replies: "part" for the notes of a part and
+ * "final", and "after" how many seconds. Every request goes to files/stand-in-local.jsonl.
+ */
+class LocalStandIn(private val folder: File) : LocalModel {
+    override fun answer(instructions: String, prompt: String, schema: String, attempt: Int, begun: (() -> Unit) -> Unit, ended: () -> Unit): String {
+        val talk = JSONObject(File(folder, "talk.json").readText()).getJSONObject("local")
+        val kind = if (JSONObject(schema).getJSONObject("properties").has("points")) "part" else "final"
+        val stopped = java.util.concurrent.CountDownLatch(1)
+        begun(stopped::countDown)
+        val isStopped = try { stopped.await((talk.optDouble("after", 0.5) * 1000).toLong(), java.util.concurrent.TimeUnit.MILLISECONDS) } finally { ended() }
+        File(folder, LOG).appendText("${JSONObject().put("kind", kind).put("isStopped", isStopped).put("attempt", attempt).put("instructions", instructions).put("prompt", prompt)}\n")
+        check(!isStopped)
+        return talk.getJSONObject(kind).toString()
+    }
+    override fun close() {}
+    companion object { const val LOG = "stand-in-local.jsonl" }
+}
+
 /** Puts the stand-in in its place as soon as the app starts, before anything can be asked. */
 class StandInStart : ContentProvider() {
     override fun onCreate(): Boolean {
         val app = context!!.app; val claude = app.baruch.claude; val real = claude.connect
         claude.connect = { key -> if (key == StandIn.KEY) AnthropicOkHttpClient.builder().apiKey(key).baseUrl(app.standIn.address).maxRetries(1).build() else real(key) }
+        if (File(app.filesDir, "talk.json").let { it.exists() && JSONObject(it.readText()).has("local") }) app.baruch.localPhone.apply { open = { LocalStandIn(app.filesDir) }; standsIn = true }
         return true
     }
     override fun query(uri: Uri, projection: Array<String>?, selection: String?, args: Array<String>?, order: String?) = null

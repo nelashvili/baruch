@@ -29,20 +29,27 @@ struct MadeUpCalls {
     nonisolated private static let folder = ProcessInfo.processInfo.environment["BARUCH_MADE_UP_CALL"].map { URL(filePath: $0, directoryHint: .isDirectory) }
 
     @Test(.enabled(if: folder != nil)) func aWholeCall() async throws {
-        let folder = try #require(Self.folder), program = try #require(ClaudeCLI.Provider(rawValue: ProcessInfo.processInfo.environment["BARUCH_MADE_UP_PROGRAM"] ?? ""))
+        let folder = try #require(Self.folder), picked = try #require(AssistantProvider(rawValue: ProcessInfo.processInfo.environment["BARUCH_MADE_UP_PROGRAM"] ?? ""))
+        // In a private call Claude Code is there too, and must never be asked.
+        let isPrivate = picked == .private, program = picked.command ?? .claude
         let talk = try JSONDecoder().decode(Talk.self, from: Data(contentsOf: folder.appending(path: "talk.json")))
         let news = News(folder.appending(path: "news.txt"))
 
         // The choices are the test runner's own, and are put back.
-        let keys = ["provider", "language", "userName", "meetingApp", "heardHebrew"], before = keys.map { UserDefaults.standard.object(forKey: $0) }
+        let keys = ["provider", "language", "userName", "meetingApp", "heardHebrew", "privateNotesModel"], before = keys.map { UserDefaults.standard.object(forKey: $0) }
         defer { for (key, value) in zip(keys, before) { UserDefaults.standard.set(value, forKey: key) } }
-        UserDefaults.standard.set(program.rawValue, forKey: "provider")
+        UserDefaults.standard.set(picked.rawValue, forKey: "provider")
+        UserDefaults.standard.set("gemma", forKey: "privateNotesModel")
 
         let cli = ClaudeCLI(executable: folder.appending(path: program.rawValue), provider: program, environment: ["HOME": folder.path, "COPILOT_HOME": folder.appending(path: "copilot-home").path])
-        let library = CallLibrary(store: FolderStore(folder: folder.appending(path: "Calls"))) { cli }
+        let library = CallLibrary(store: FolderStore(folder: folder.appending(path: "Calls"))) {
+            if isPrivate { await news.write("lookedForAI", [:]) }
+            return cli
+        }
         await library.load()
         let session = CallSession(library: library)
-        let model = AppModel(session: session, library: library)
+        let engine = PrivateEngine(hasServer: { true }, isDownloaded: { true }, sizeOnDisk: { 0 }, download: { _ in }, delete: {}, gemma: { StandInModel(news: news) }, appleProblem: { "It isn't there." })
+        let model = AppModel(session: session, library: library, privateEngine: engine)
         (session.usesMicrophone, session.playsThem, session.myVoiceFile) = (false, true, folder.appending(path: "my-voice.json"))
         (session.answersAutomatically, session.looksThingsUp, session.searchesWeb) = (true, true, true)
         (session.writesBriefing, session.translatesWithAssistant, session.tellsVoicesApart) = (true, true, true)
@@ -97,6 +104,7 @@ struct MadeUpCalls {
                     }
                     if Int(Date().timeIntervalSince(begin) / 20) > pictures {
                         pictures += 1
+                        if isPrivate { news.write("connections", ["open": await Self.connections()]) }
                         for (name, tab) in [("notes", LivePanelView.Tab.notes), ("transcript", .transcript)] {
                             try? picture(LivePanelView(call, levels: { .init() }, tab: tab, actions: model.liveActions), to: folder.appending(path: "\(pictures * 20)-\(name).png"))
                         }
@@ -112,6 +120,7 @@ struct MadeUpCalls {
         acts.forEach { $0.cancel() }
         if let call = model.liveCall { news.live(call) }
         watch.cancel()
+        if isPrivate { for _ in 0..<100 where library.call(id)?.final == nil { try await Task.sleep(for: .milliseconds(50)) } }
         func written() async { while session.isWritingFinalNotes || library.writing.contains(id) { try? await Task.sleep(for: .milliseconds(50)) } }
         await written()
         news.write("written", ["isWritten": library.call(id)?.final != nil])
@@ -131,6 +140,30 @@ struct MadeUpCalls {
         for _ in 0..<60 where !alive().isEmpty { try await Task.sleep(for: .milliseconds(50)) }
         news.write("programs", ["alive": alive().count])
         #expect(!Recordings.isActive && session.state == .idle)
+    }
+
+    /// In place of the model on this Mac.
+    private struct StandInModel: LocalModel {
+        let news: News, isApples = false
+        func limits(takesMoreRoom: Bool) -> PrivateNotes.Limits { .init() }
+        func write(_ request: LocalRequest) async throws -> Data {
+            await news.write("askedOnThisMac", ["kind": request.kind.rawValue, "prompt": request.prompt])
+            return Data(#"{"title":"Launch with Norwind","summary":["Written on this Mac, code word LOCALWREN.","The launch moves by one week"],"decisions":["The launch moves by one week"],"actionItems":[{"task":"Send the test report","owner":"Me","due":null}]}"#.utf8)
+        }
+        func end() async { await news.write("ended", [:]) }
+    }
+
+    /// Where this process is connected to, other than this Mac itself.
+    nonisolated private static func connections() async -> [String] {
+        await Task.detached {
+            let lsof = Process(), out = Pipe()
+            (lsof.executableURL, lsof.standardOutput, lsof.standardError) = (URL(filePath: "/usr/sbin/lsof"), out, FileHandle.nullDevice)
+            lsof.arguments = ["-nP", "-a", "-p", "\(getpid())", "-i", "-Fn"]
+            guard (try? lsof.run()) != nil else { return ["lsof didn't run"] }
+            let text = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            lsof.waitUntilExit()
+            return text.split(separator: "\n").filter { $0.hasPrefix("n") && $0.contains("->") && !$0.contains("->127.0.0.1") && !$0.contains("->[::1]") }.map(String.init)
+        }.value
     }
 
     /// As ui-demo makes its pictures: in a window that is never put on screen.

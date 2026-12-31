@@ -716,7 +716,7 @@ enum PromptsInSwift {
     // MARK: Data
 
     /// Wraps data in a tag. Angle brackets inside are swapped so the data can't close the tag and pose as instructions.
-    private static func section(_ name: String, _ text: String) -> String? {
+    static func section(_ name: String, _ text: String) -> String? {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return nil }
         let safe = text.replacingOccurrences(of: "<", with: "‹").replacingOccurrences(of: ">", with: "›")

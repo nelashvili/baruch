@@ -25,5 +25,9 @@ class CallCore(private val tell: (String, Int, ByteArray) -> Unit) {
     private external fun send(command: ByteArray)
     private external fun answer(request: Int, reply: ByteArray)
 
-    private companion object { init { System.loadLibrary("BaruchBridge") } }
+    companion object {
+        /** It would give a private call to Claude, so with it there are none. */
+        const val KNOWS_PRIVATE = false
+        init { System.loadLibrary("BaruchBridge") }
+    }
 }

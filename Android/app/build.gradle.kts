@@ -50,6 +50,8 @@ dependencies {
     implementation("org.bouncycastle:bcpkix-jdk15to18:1.81")
     // Claude, from Anthropic.
     implementation("com.anthropic:anthropic-java:3.27.0")
+    // The notes of private calls, from Google: runs a model on the phone.
+    implementation("com.google.ai.edge.litertlm:litertlm-android:0.21.0")
     implementation(platform("androidx.compose:compose-bom:2026.12.00"))
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-core")

@@ -2,7 +2,8 @@ namespace baruch_core.phone.asks
 
 // Requests to the AI on the phone. Only this file can make one, and which tools it gets goes with what it was made from: one that may search the
 // web is made from a `WebQuery` and nothing else of the call, so what was found in the accounts, in the files or in the briefing can't be in
-// it. core/refused has the attempts. PhoneAssistant.swift says what the fields are for whoever sends it.
+// it. core/refused has the attempts. One for the model on the phone is only made by `Ask.on_phone`, and `Session.send` sends the words of a private
+// call in no other. PhoneAssistant.swift says what the fields are for whoever sends it.
 
 @derive(Copy, Eq, Show)
 pub enum Model { Main, Small, Matter }
@@ -29,6 +30,18 @@ pub struct Ask {
     priv allowed: Vec<str>
     priv job: baruch_core.pauses.Job
     priv is_by_hand: bool
+    /// For the model on the phone: this one never goes to the web.
+    priv is_local: bool
+    /// Only for that one: another number has it answer otherwise.
+    priv attempt: u64 = 0
+}
+
+/// Final notes of a private call, or of a part of it.
+pub fn Ask.on_phone(r: baruch_core.private_notes.Request, attempt: u64) -> Ask {
+    Ask {
+        instructions: r.instructions(), prompt: r.prompt(), schema: .Some(r.schema()), effort: .Low, seconds: baruch_core.private_notes.SECONDS_FOR_REQUEST, model: .Main,
+        tools: .Nothing, allowed: [], job: .FinalNotes, is_by_hand: true, is_local: true, attempt,
+    }
 }
 
 /// Without any tool.
@@ -47,7 +60,7 @@ pub fn Ask.plain(p: Plain) -> Ask {
     Ask {
         instructions: baruch_core.prompts.write(p.instructions), prompt: baruch_core.prompts.write(p.prompt),
         schema: if p.schema is .Some(s) { Option.Some(baruch_core.prompts.write(s)) } else { .None }, effort: p.effort, seconds: p.seconds, model: p.model,
-        tools: .Nothing, allowed: [], job: p.job, is_by_hand: p.is_by_hand,
+        tools: .Nothing, allowed: [], job: p.job, is_by_hand: p.is_by_hand, is_local: false,
     }
 }
 
@@ -55,7 +68,7 @@ pub fn Ask.plain(p: Plain) -> Ask {
 pub fn Ask.web(query: baruch_core.lookups.words.WebQuery, language: baruch_core.prompts.Language, today: str, job: baruch_core.pauses.Job, seconds: f64, is_by_hand: bool) -> Ask {
     Ask {
         instructions: baruch_core.prompts.write(.WebInstructions { language, today: today.clone() }), prompt: baruch_core.prompts.write(.Web { query: query.text() }),
-        schema: .None, effort: .Low, seconds, model: .Main, tools: .Web, allowed: [], job, is_by_hand,
+        schema: .None, effort: .Low, seconds, model: .Main, tools: .Web, allowed: [], job, is_by_hand, is_local: false,
     }
 }
 
@@ -71,7 +84,7 @@ pub fn Ask.accounts(
     let prompt = baruch_core.prompts.write(.Accounts { now: now.clone(), user_name: people.user_name.clone(), participants: people.participants.clone(), query: query.text() })
     Ask {
         instructions: baruch_core.prompts.write(.AccountsInstructions { language }), prompt, schema: .None, effort: .Low, seconds, model: .Main, tools: .Accounts,
-        allowed: tools.names.clone(), job: .Lookup, is_by_hand,
+        allowed: tools.names.clone(), job: .Lookup, is_by_hand, is_local: false,
     }
 }
 
@@ -80,7 +93,7 @@ pub fn Ask.briefing(setting: baruch_core.prompts.Setting, app: str, language: ba
     Ask {
         instructions: baruch_core.prompts.write(.BriefingInstructions { language }),
         prompt: baruch_core.prompts.write(.Briefing { now: now.clone(), setting: setting.clone(), app: app.clone(), title: "" }), schema: .None, effort: .Low, seconds,
-        model: .Main, tools: .Accounts, allowed: tools.names.clone(), job: .Briefing, is_by_hand: false,
+        model: .Main, tools: .Accounts, allowed: tools.names.clone(), job: .Briefing, is_by_hand: false, is_local: false,
     }
 }
 
@@ -98,12 +111,13 @@ pub fn Ask.side(topic: baruch_core.topics.Topic, language: baruch_core.prompts.L
             shown: known.shown.clone(), query: topic.query.text(), wants_cv: topic.wants_cv, web: topic.web.text(),
         }),
         // The side agent keeps its model whatever the user picks for the notes.
-        schema: .None, effort: .Low, seconds, model: .Matter, tools: .Side, allowed: tools.names.clone(), job: .Topic, is_by_hand: false,
+        schema: .None, effort: .Low, seconds, model: .Matter, tools: .Side, allowed: tools.names.clone(), job: .Topic, is_by_hand: false, is_local: false,
     }
 }
 
 pub fn Ask.job(a: Ask) -> baruch_core.pauses.Job { a.job }
 pub fn Ask.is_by_hand(a: Ask) -> bool { a.is_by_hand }
+pub fn Ask.is_local(a: Ask) -> bool { a.is_local }
 pub fn Ask.seconds(a: Ask) -> f64 { a.seconds }
 pub fn Ask.has_schema(a: Ask) -> bool { a.schema is .Some(_) }
 pub fn Ask.key(a: Ask) -> baruch_core.pauses.Key { baruch_core.pauses.Key { model: a.model.name(), uses_tools: a.tools != .Nothing } }
@@ -120,6 +134,11 @@ pub fn Ask.json(a: Ask) -> str {
     w.put_text("model", a.model.name())
     w.put_text("tools", match a.tools { .Nothing => "none", .Accounts => "accounts", .Web => "web", .Side => "side" })
     w.put_texts("allowed", a.allowed)
+    if a.is_local {
+        w.put_text("job", "final_notes")
+        w.put_flag("isLocal", true)
+        w.put_count("attempt", a.attempt)
+    }
     w.close()
     w.text()
 }

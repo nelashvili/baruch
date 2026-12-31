@@ -102,7 +102,7 @@ import kotlin.concurrent.thread
         }
         if (report == null) return@Column Busy()
         Words(report.title, Modifier.fillMaxWidth().clickable(onClickLabel = "Rename the call") { isRenaming = true }, 22.sp, weight = FontWeight.SemiBold)
-        Note("${date(report.began)} · ${length(report.seconds)} · ${report.appName}")
+        Note((if (report.isPrivate) "Private · " else "") + "${date(report.began)} · ${length(report.seconds)} · ${report.appName}")
         RecordingCard(id)
         // Another call can be opened from a notification, and it may have no translation.
         val tab = if (picked == Tab.TRANSLATION && !report.hasTranslation) Tab.TRANSCRIPT else picked
@@ -117,8 +117,12 @@ import kotlin.concurrent.thread
 }
 
 @Composable private fun Notes(report: Report, isUnsaved: Boolean, write: () -> Unit) {
-    when (report.state) {
-        "writing" -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) { Busy(); Note("Writing up the call. " + if (isUnsaved) "The transcript isn't saved yet." else "The transcript is already saved.") }
+    val local = LocalContext.current.app.baruch.local
+    if (report.waitsForModel) {
+        Banner(local.wait.short, if (local.wait == LocalWait.NOT_WANTED) null else local.wait.told)
+        if (local.wait == LocalWait.NOT_WANTED || local.wait == LocalWait.COMING || local.wait == LocalWait.UNUSABLE) NotesModel()
+    } else when (report.state) {
+        "writing" -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) { Busy(); Note((if (report.isPrivate) "Writing up the call on this phone, which takes some minutes. " else "Writing up the call. ") + if (isUnsaved) "The transcript isn't saved yet." else "The transcript is already saved.") }
         "failed" -> Banner("The notes couldn't be written", report.error?.sentence(), "Try again", write)
         "missing" -> Banner("This call ended before its final notes were written", if (isUnsaved) "The transcript isn't saved yet." else null, "Write them now", write)
     }

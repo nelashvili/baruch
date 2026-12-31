@@ -56,7 +56,7 @@ extension SavedCall {
         ]
         if !participants.isEmpty { parts.append("\(words.with): \(participants.joined(separator: ", "))") }
         if let final {
-            parts += ["## \(words.summary)", final.summary.isEmpty ? words.notEnough : final.summary]
+            parts += ["## \(words.summary)", summaryToShare.isEmpty ? words.notEnough : summaryToShare]
             parts += ["## \(words.decisions)", list(final.decisions, none: words.noDecisions)]
             let tasks = final.actionItems.map { item in
                 let details = [item.owner, item.due].compactMap { $0 }.joined(separator: ", ")
@@ -95,7 +95,7 @@ extension SavedCall {
     /// The notes without the transcript: what someone else would want to get.
     private var sections: [(title: String?, lines: [String])] {
         let words = CallWords(notesLanguage)
-        let summary = (final?.summary ?? notes.summary).split(whereSeparator: \.isNewline).map(String.init)
+        let summary = summaryToShare.split(whereSeparator: \.isNewline).map(String.init)
         let tasks = (final?.actionItems ?? []).map { item in
             // "Me" means nothing to whoever gets it.
             let isMine = ["Me", "אני"].contains(item.owner ?? "") && !userName.isEmpty

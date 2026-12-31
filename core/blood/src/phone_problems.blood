@@ -66,6 +66,16 @@ pub fn Failure.message(f: Failure) -> str {
     }
 }
 
+/// The same when the model on the phone was asked.
+pub fn Failure.of_phone(f: Failure) -> str {
+    match f {
+        .TimedOut => "The model on this phone took too long. Try again.",
+        .Failed { reason, .. } if reason == .WrongFormat || reason == .NoAnswer => "The model on this phone gave no usable notes. Try again.",
+        .Failed { message, .. } => "The model on this phone couldn't write the notes: $message",
+        _ => "The model on this phone couldn't write the notes. Try again.",
+    }
+}
+
 /// None for what is no failure.
 pub fn Failure.in_pauses(f: Failure) -> Option<baruch_core.pauses.Problem> {
     match f {

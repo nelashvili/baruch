@@ -36,7 +36,7 @@ You need a Mac with Apple silicon and macOS 26 or later.
 
 1. Download the `.dmg` from the [latest release](https://github.com/nelashvili/baruch/releases/latest), open it and drag **Baruch** onto **Applications**.
 2. Open Baruch and allow the microphone, and the recording of the screen and system audio. It hears the others on the call through the second one.
-3. For notes and answers, install one of these and log in to it: [Claude Code](https://code.claude.com/docs/en/setup), Codex CLI, Antigravity CLI or GitHub Copilot CLI. Without one you get the transcript.
+3. For notes and answers, install one of these and log in to it: [Claude Code](https://code.claude.com/docs/en/setup), Codex CLI, Antigravity CLI or GitHub Copilot CLI. Without one, pick **Private, on this Mac**: you get the transcript, and notes after the call.
 4. Click **Start listening**.
 
 Baruch then updates itself, never by itself during a call. **Update automatically** in Settings turns that off. Version 0.3 and earlier can't, so replace those by hand once.
@@ -49,6 +49,7 @@ Baruch then updates itself, never by itself during a call. **Update automaticall
 - **Translates** an English call into Hebrew, or the other way around.
 - **Writes the notes** after the call: a summary, decisions, and who does what by when.
 - **Works in a room too,** with only the microphone.
+- **Keeps a call private** if you pick **Private** instead of an AI: nothing said leaves your device, and a model on it writes the notes after the call. [How that works](docs/details.md#private-calls).
 
 Suggestions, facts and translations can be wrong, so check what you rely on. [How each part works](docs/details.md), with its limits and test results.
 
@@ -69,7 +70,7 @@ Baruch also runs on an Android phone, without the Mac. It takes notes on phone c
 
 The call in the pictures is made up, and so is the bank.
 
-**You need** Android 14 or later, a phone from about 2022 on, 5 GB of free space, and Wi-Fi for setting up. It was tested on one phone, a Pixel 10 Pro XL. Notes and answers need your own [Claude API key](https://platform.claude.com/settings/keys): a few dollars for an hour of talk, up to the monthly limit you set.
+**You need** Android 14 or later, a phone from about 2022 on, 5 GB of free space, and Wi-Fi for setting up. It was tested on one phone, a Pixel 10 Pro XL. Notes and answers need your own [Claude API key](https://platform.claude.com/settings/keys): a few dollars for an hour of talk, up to the monthly limit you set. Private calls need no key, but a further 3.5 GB for the model that writes their notes.
 
 1. On the phone, open the [Android releases](https://github.com/nelashvili/baruch/releases?q=android) and download the newest `Baruch-….apk`, not the one with `-update` in its name.
 2. Open it, and allow your browser to install apps.
@@ -80,10 +81,10 @@ After a restart, the phone needs Wi-Fi once before Baruch can hear calls. It upd
 ## Privacy
 
 - **Sound stays on your device.** The Mac never saves it. The phone keeps a call's recording for 10 minutes, or up to 72 hours if you choose so, and then deletes it unless you keep it.
-- **The words go to the AI you chose,** for notes and answers. With Claude, so do lines to translate, unless you turn that off.
+- **The words go to the AI you chose,** for notes and answers. In a [private call](docs/details.md#private-calls) they go to nobody. With Claude, so do lines to translate, unless you turn that off.
 - **It only reads.** Baruch can't send or change anything in your accounts or files, even if an email tries to trick it: Claude Code may only use a fixed list of tools that read, and every other one is blocked before it runs. The other AI programs have no way into your accounts. A setting for Claude Code, off unless you turn it on, lifts this. [How that works](docs/details.md#reading-only).
 - **Lookups** can read the accounts you connected in claude.ai, files on your Mac and past calls, and send what they find to Anthropic. On a phone they read past calls and, if you allow it, the calendar. Web searches go to a search service, and a private detail could end up in one. Turn off **Look things up** or **Search the web too** in Settings for calls where that matters.
-- **Calls are saved on your device** until you delete them. On a phone, uninstalling Baruch deletes them too; on a Mac, use **Uninstall…** under **Data on this Mac** in Settings.
+- **Calls are saved on your device** until you delete them. On a phone, uninstalling Baruch deletes them too; on a Mac, use **Remove Baruch…** in the menu, which asks about the calls.
 - **Baruch's windows are hidden from screen sharing.** Try it with your meeting app before you rely on it.
 - **Anonymous usage is shared,** unless you turn off **Share anonymous usage** in Settings. It is only metadata, under a random ID: which features are used and what fails, about once a day. It never has words, names or files in it. [Everything that is sent](docs/details.md#usage).
 - **For updates,** Baruch asks GitHub for its list of releases.

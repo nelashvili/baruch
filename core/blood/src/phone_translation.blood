@@ -134,7 +134,7 @@ pub fn Session.translation_came(mut s: Session, mut w: World, request: u64, what
 
 // MARK: For the user
 
-priv fn Session.can_translate(s: Session, w: World) -> bool { w.settings.has_key && w.settings.translates_with_assistant }
+priv fn Session.can_translate(s: Session, w: World) -> bool { !s.is_private && w.settings.has_key && w.settings.translates_with_assistant }
 
 /// Whether the user can choose what to read in. With a language picked before the call that is settled.
 pub fn Session.offers_translation(s: Session, w: World) -> bool { s.can_translate(w) && s.picked is .None && s.stage == .Listening }
@@ -155,7 +155,7 @@ pub fn Session.is_translation_paused(s: Session, w: World) -> bool { s.translati
 /// Translates this call, with what was said so far, or stops.
 pub fn Session.translate(mut s: Session, mut w: World, into: Option<baruch_core.prompts.Language>) {
     let wanted: Option<u64> = if into is .Some(l) { .Some(number(l)) } else { .None }
-    if s.stage != .Listening { return }
+    if s.stage != .Listening || s.is_private { return }
     s.starts_translating = false
     if wanted == s.translations.into() { return }
     s.start_translating(mut w, into)

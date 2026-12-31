@@ -23,10 +23,12 @@ public struct MenuBarView: View {
     let call: LiveCall?
     let detectedApp: MeetingApp?
     let recent: [PastCall]
+    /// Private is picked for the next call.
+    let isPrivate: Bool
     let actions: Actions
 
-    public init(call: LiveCall?, detectedApp: MeetingApp?, recent: [PastCall], actions: Actions) {
-        (self.call, self.detectedApp, self.recent, self.actions) = (call, detectedApp, recent, actions)
+    public init(call: LiveCall?, detectedApp: MeetingApp?, recent: [PastCall], isPrivate: Bool = false, actions: Actions) {
+        (self.call, self.detectedApp, self.recent, self.isPrivate, self.actions) = (call, detectedApp, recent, isPrivate, actions)
     }
 
     public var body: some View {
@@ -70,7 +72,10 @@ public struct MenuBarView: View {
                 Spacer()
                 ElapsedTime(clock: call.clock)
             }
-            Text(call.title).font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(1)
+            HStack(spacing: 6) {
+                if call.isPrivate { Label("Private", systemImage: "lock.fill").font(.system(size: 12, weight: .medium)).foregroundStyle(Theme.brandText).fixedSize() }
+                Text(call.title).font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(1)
+            }
             HStack(spacing: 6) {
                 if call.status == .paused, let resume = actions.resume {
                     Button("Resume", systemImage: "play.fill", action: resume).buttonStyle(PillButtonStyle(kind: .primary))
@@ -94,7 +99,7 @@ public struct MenuBarView: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(detectedApp.map { String(localized: "On a call in \($0.name)?") } ?? String(localized: "Not listening"))
                         .font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
-                    Text(detectedApp == nil ? "Nothing is being recorded." : "It's using the microphone.")
+                    Text(detectedApp == nil ? "Nothing is being recorded." : isPrivate ? "Private: nothing said leaves this Mac." : "It's using the microphone.")
                         .font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(1)
                 }
             }

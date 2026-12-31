@@ -33,7 +33,7 @@ struct Line: Identifiable {
 public final class CallSession {
     public enum State: Equatable { case idle, preparing, listening, stopping }
 
-    public private(set) var state = State.idle
+    public private(set) var state = State.idle { didSet { library.privateNotes.isHeld = state != .idle } }
     private(set) var apps: [SCRunningApplication] = []
     private(set) var lines: [Line] = []
     /// What is being said in Hebrew right now, for the screen only. See `ShownDraft`.
@@ -107,6 +107,15 @@ public final class CallSession {
     /// Called when listening ends, whether the user stopped it or it ended by itself.
     @ObservationIgnored var onEnd: () -> Void = {}
     private var saving: Task<Void, Never>?
+
+    /// Whether the next call is private: nothing said in it goes to an AI, and a model on this Mac writes its notes.
+    package var startsPrivate = false
+    /// Whether this call is, or the last one was. It can become so while it goes on, and never the other way round.
+    package private(set) var isPrivate = false
+    /// The call was made private after it began, when an AI had already got some of it.
+    private(set) var wasShared = false
+    /// The only way from this call to an AI.
+    private var gate = AssistantGate()
 
     /// Live notes from Claude. Nil until Claude is ready.
     private(set) var notes: CallNotes?
@@ -259,6 +268,7 @@ public final class CallSession {
     package func start() async {
         guard state == .idle, usesOnlyMicrophone || appID != nil else { return }
         state = .preparing
+        beginPrivacy()
         (error, stoppedEarly) = (nil, false)
         (ending, tally) = (.user, CallTally())
         Usage.forgetProblems()
@@ -318,6 +328,8 @@ public final class CallSession {
         }
         try Task.checkCancellation()
         language = languageChoice.fixed ?? .english
+        // The model for private notes takes as much memory as the speech models need now.
+        try await library.privateNotes.makeRoom()
         do { try await startEngine(for: spokenChoice) } catch {
             // Telling the two apart takes Apple's models for both, and one may be missing without internet.
             guard spokenChoice != languageChoice, !Task.isCancelled else { throw error }
@@ -430,6 +442,7 @@ public final class CallSession {
 
     /// Everything that follows once sound is coming in. Tests call it directly, to run a call without recording.
     func beginCall() {
+        if state == .idle { beginPrivacy() }
         callID = UUID()
         began = Date()
         state = .listening
@@ -437,8 +450,34 @@ public final class CallSession {
         isTranslationChosen = false
         awaitsAssistant = false
         keepSaving()
-        if takesNotes { startNotes() }
+        if takesNotes, !isPrivate { startNotes() }
         onBegin()
+    }
+
+    private func beginPrivacy() {
+        gate = AssistantGate()  // The one before stays open: the final notes of the last call may still be on their way.
+        (isPrivate, wasShared) = (startsPrivate, false)
+        if isPrivate { gate.close() }
+    }
+
+    /// From now on nothing of the call going on gets to an AI, and what the AI made of it goes. What it already got can't be taken back.
+    func makePrivate() {
+        guard !isPrivate, state == .listening || state == .stopping else { return }
+        (isPrivate, wasShared) = (true, notes != nil)
+        gate.close()
+        notesSetup?.cancel()
+        briefingRun?.cancel()
+        (notesSetup, briefingRun, startBriefingAgain, briefing) = (nil, nil, nil, nil)
+        spoken.cancel()
+        callTranslator.use(nil)
+        notes?.lookups.stop()
+        notes?.letGoOfFiles()
+        notes?.cancel()
+        (notes, assistant, setupError, notesUpdatedAt) = (nil, nil, nil, nil)
+        (awaitsAssistant, knownQuestions) = (false, [])
+        translator.setQuestions([])
+        translator.recheck()
+        save()
     }
 
     /// Ends the call, or gives up one that is still getting ready. That one leaves nothing behind, and `state` is `idle` when
@@ -481,6 +520,7 @@ public final class CallSession {
     /// Can be called again after a failure. The result is saved with the call even if another one starts meanwhile.
     func writeFinalNotes(after prepare: () async -> Void = {}) async {
         guard takesNotes, finalNotes == nil, let id = callID else { return }
+        guard !isPrivate else { return library.privateNotes.go() }  // They take a while, and nobody has to wait for them.
         let summary = await library.writeNotes(for: id, using: notes, after: prepare)
         if callID == id, let summary { finalNotes = summary }
     }
@@ -489,7 +529,7 @@ public final class CallSession {
     /// False when there was nothing to try again.
     @discardableResult
     func retryNotes() -> Bool {
-        guard state == .listening, notes == nil, setupError != nil else { return false }
+        guard state == .listening, !isPrivate, !startsPrivate, notes == nil, setupError != nil else { return false }
         setupError = nil
         startNotes()
         return true
@@ -597,12 +637,14 @@ public final class CallSession {
         call.background = background
         let names = speakerNames
         call.transcript = lines.map { .init(id: $0.id, isMe: side(of: $0) == .me, time: $0.time, text: $0.text, name: names[$0.id], translation: translator.lines[$0.id]?.text) }
-        if let notes {
+        if isPrivate {
+            (call.isPrivate, call.notes, call.lookups) = (true, .init(), nil)
+        } else if let notes {
             call.notes = .init(notes.notes)
             let found = notes.lookups.shown.compactMap(SavedCall.Lookup.init)
             call.lookups = found.isEmpty ? nil : found
         }
-        call.files = files.isEmpty ? nil : files.map(\.name)
+        call.files = files.isEmpty || isPrivate ? nil : files.map(\.name)
         guard call != old || state == .stopping || library.isUnsaved(callID) else { return }
         call.duration = Date().timeIntervalSince(began)
         library.save(call)
@@ -610,12 +652,15 @@ public final class CallSession {
 
     /// Finds Claude in the background, so a slow or missing Claude never delays the transcript.
     private func startNotes() {
+        guard !isPrivate else { return }
         awaitsAssistant = true
+        let gate = gate
         notesSetup = Task { [weak self] in
             do {
-                guard let found = try await self?.library.findAssistant() else { return }
+                guard let picked = try await self?.library.assistant(isPrivate: gate.isClosed) else { return }
+                let found = gate.guarding(picked)
                 guard try await found.account().isLoggedIn else { throw ClaudeError.notLoggedIn }
-                guard let self, !Task.isCancelled else { return }
+                guard let self, !Task.isCancelled, !isPrivate else { return }
                 let assistant = CountingAssistant(found, in: tally.requests)
                 let language = notesLanguage  // Only now: it may have been detected in the meantime.
                 var configuration = CallNotes.Configuration(
@@ -830,7 +875,7 @@ public final class CallSession {
     }
 
     private func listenForNames() {
-        guard tellsVoicesApart, let assistant, state == .listening else { return }
+        guard tellsVoicesApart, !isPrivate, let assistant, state == .listening else { return }
         let labels = labels
         spoken.update(labeledLines(room: labels.roomVoices), unnamed: labels.unnamed.subtracting(given.voices.keys), participants: participants, userName: userName,
                       language: notesLanguage, using: assistant)
@@ -839,7 +884,7 @@ public final class CallSession {
 
     /// A last look for names once the call is over, before the final notes. Gives up soon, so they aren't held up.
     private func finishNames() async {
-        guard tellsVoicesApart, let assistant, let id = callID else { return spoken.cancel() }
+        guard tellsVoicesApart, !isPrivate, let assistant, let id = callID else { return spoken.cancel() }
         let spoken = spoken, labels = labels
         let lines = labeledLines(room: labels.roomVoices), unnamed = labels.unnamed.subtracting(given.voices.keys)
         let work = Task {

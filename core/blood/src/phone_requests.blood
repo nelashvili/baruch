@@ -20,6 +20,9 @@ pub fn World.later(mut w: World, session: u64, what: Later) { w.queue.push(Waiti
 /// What comes of it goes to `Session.came`, unless it is cancelled before.
 pub fn Session.send(mut s: Session, mut w: World, purpose: Purpose, ask: asks.Ask, transcripts: Option<Transcripts>) {
     if w.is_careful { return w.later(s.key, .Held { purpose }) }
+    // Every request comes by here. What is private only goes to the model on the phone, and nothing else does.
+    let is_private = s.is_private || w.is_private(s.call)
+    if ask.is_local() != is_private || (is_private && !w.settings.has_local_model) { return w.later(s.key, .Held { purpose }) }
     let key = ask.key()
     let begun = baruch_core.pauses.begin(baruch_core.pauses.Begin { pauses: s.pauses.clone(), key: key.clone(), job: ask.job(), is_by_hand: ask.is_by_hand(), now: w.date })
     s.pauses = begun.pauses.clone()
@@ -123,7 +126,7 @@ pub fn Session.replied(mut s: Session, mut w: World, place: u64, text: str, erro
     s.tokens += tokens
     s.ended(w, one, .Worked)
     // The price on screen is that of the notes, the answers and what was looked up.
-    match one.purpose { .Flow { .. } | .Lookup { .. } | .Topic { .. } => s.usd += usd, .Names | .Briefing | .Translation { .. } => {} }
+    match one.purpose { .Flow { .. } | .Lookup { .. } | .Topic { .. } => s.usd += usd, .Names | .Briefing | .Translation { .. } | .Private => {} }
     s.came(mut w, one.purpose, .Replied(Reply { text: text.clone(), json }))
 }
 
@@ -135,6 +138,7 @@ priv fn Session.came(mut s: Session, mut w: World, purpose: Purpose, what: Came)
         .Names => s.names_came(mut w, what),
         .Briefing => s.briefing_came(mut w, what),
         .Translation { request } => s.translation_came(mut w, request, what),
+        .Private => s.private_came(mut w, what),
     }
 }
 

@@ -52,6 +52,11 @@ import androidx.compose.ui.unit.sp
         CallIsOver()
         SectionLabel("Claude")
         ClaudeCard()
+        Note("Pick who writes the notes and answers on the start screen: Claude, or for private calls this phone.", Modifier.padding(horizontal = 16.dp))
+        if (CallCore.KNOWS_PRIVATE) {
+            SectionLabel("Private calls")
+            PrivateCard()
+        }
         SectionLabel("During a call")
         Card {
             SwitchRow("Proactive mode", (if (choices.looksThingsUp) "Suggests answers, keeps a summary, looks things up as people talk, and prepares a short briefing as a call starts." else "Suggests answers and keeps a summary as people talk.") + " Off, only the transcript goes on, and the notes come after the call.", choices.isProactive) { change { choices.isProactive = it }(); Usage.changed(UsageSetting.PROACTIVE, it) }
@@ -151,6 +156,24 @@ import androidx.compose.ui.unit.sp
     }
 }
 
+@Composable private fun PrivateCard() {
+    val app = LocalContext.current.app; val local = app.baruch.local; val model = app.models.forNotes
+    var isDeleting by remember { mutableStateOf(false) }
+    val space = remember(model.isThere) { size(app.baruch.localPhone.space()) }
+    Card {
+        if (model.isThere) {
+            FormRow("Model for the notes", "Gemma, on this phone. It takes $space.") { SmallButton("Delete model") { isDeleting = true } }
+            if (local.wait == LocalWait.UNUSABLE) Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp), Arrangement.spacedBy(8.dp)) { NotesModel() }
+        } else Column(Modifier.padding(16.dp), Arrangement.spacedBy(8.dp)) {
+            Words("Model for the notes")
+            NotesModel()
+            if (model.progress.isRunning || model.progress.problem != null) TextLink("Don't get it") { app.baruch.localPhone.deleteModel() }
+        }
+    }
+    if (isDeleting) AlertDialog({ isDeleting = false }, title = { Text("Delete the model?") }, text = { Text("It frees $space. Private calls then have only their transcript, until you get it again.") }, containerColor = theme.card,
+        confirmButton = { TextButton({ isDeleting = false; app.baruch.localPhone.deleteModel() }) { Text("Delete", color = theme.red) } }, dismissButton = { TextButton({ isDeleting = false }) { Text("Cancel") } })
+}
+
 @Composable private fun ClaudeCard() {
     val context = LocalContext.current; val baruch = context.app.baruch
     var isChanging by remember { mutableStateOf(false) }
@@ -167,9 +190,6 @@ import androidx.compose.ui.unit.sp
                 if (isChanging) { TextLink("Remove the key") { baruch.setKey(null); isChanging = false }; TextLink("Cancel") { isChanging = false } }
             }
         }
-        Line()
-        FormRow("Model", "Writes the notes and answers. Sonnet costs half as much as Opus. Haiku costs far less, but its notes leave out more.")
-        Row(Modifier.fillMaxWidth().padding(start = 16.dp, bottom = 16.dp)) { Tabs(Claude.MODELS, baruch.choices.model) { baruch.choices.model = it } }
         Line()
         FormRow("Monthly limit", "$%.2f used this month. At the limit, notes and answers stop, and the transcript goes on.".format(baruch.spending.spent))
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, bottom = 16.dp)) {

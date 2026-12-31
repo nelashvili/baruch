@@ -1,0 +1,395 @@
+namespace baruch_core.phone
+
+// Private calls. Only the transcript is made while one goes on. After it a model on the phone writes the final notes, from the saved call: of
+// parts of the transcript one after the other, and then of those together (private_notes.blood). `Session.send` sees to it that nothing else is asked.
+//
+// A private call that has lines, no final notes and no failure is one whose notes are still to be written. What the model has finished of them is in
+// the call's file. So a call that starts, a model that is gone or an app that ends only stops the request, and later it goes on from there: Android
+// may end the app every few minutes.
+
+/// What the model is at.
+@derive(Copy, Eq)
+priv enum Doing { Part { place: u64 }, Merge { group: u64 }, Final }
+
+/// The final notes of a private call on their way.
+pub struct PrivateNotes {
+    priv language: baruch_core.prompts.Language
+    priv parts: Vec<Vec<baruch_core.prompts.Line>>
+    /// Of each part, and later of each group of them.
+    priv notes: Vec<baruch_core.private_notes.PartNotes>
+    /// Those that are being merged, and what came of them so far.
+    priv groups: Vec<baruch_core.private_notes.Span>
+    priv merged: Vec<baruch_core.private_notes.PartNotes>
+    /// All of those in the order in which they came, as they are kept.
+    priv finished: Vec<baruch_core.private_notes.PartNotes>
+    priv doing: Doing
+    priv is_second_try: bool
+    /// What the saved parts have to be made from to be of use.
+    priv of: str
+    /// Goes on from those that failed before: the same request gives the same again.
+    priv first_attempt: u64
+}
+
+pub fn no_notes() -> baruch_core.prompts.Notes { baruch_core.prompts.Notes { summary: "", decisions: [], follow_ups: [] } }
+
+/// By what is saved of it.
+pub fn World.is_private(w: World, id: str) -> bool {
+    for e in w.entries { if e.id == id { return e.is_private } }
+    false
+}
+
+// MARK: Turning a call private
+
+/// Everything that goes on for it is called off. The notes, answers, cards and translations go, and only the names on the lines stay. It is the same
+/// after a trap: nothing in it needs care.
+pub fn Session.make_private(mut s: Session, mut w: World) {
+    if s.stage != .Listening || s.is_private { return }
+    s.is_private = true
+    // Its final notes may have been asked for already, and those have a session of their own.
+    let call = s.call.clone()
+    let mine: Vec<u64> = [s.key]
+    for one in w.writings { if one.id == call && one.session != 0 { mine.push(one.session) } }
+    w.writings.retain { one => one.id != call }
+    w.failures.retain { f => f.id != call }
+    for one in w.open.clone() {
+        if !mine.contains(one.session) { continue }
+        if !w.take_back(one.id) { w.call_off(one) }
+        if one.folder is .Some(folder) { w.out.push(.RemoveTranscripts { folder: folder.clone() }) }
+    }
+    w.open.retain { one => !mine.contains(one.session) }
+    w.queue.retain { one => !mine.contains(one.session) }
+    let new = Session.new(mut w, s.call)
+    s.has_notes = false
+    s.needs_key = false
+    s.account_tools = []
+    s.start_over()
+    s.pause_failures = []
+    s.pauses_before = .None
+    s.first_notes_at = .None
+    s.settings_before = .None
+    s.briefing = .None
+    s.is_briefing = false
+    s.is_naming = false
+    s.naming = []
+    s.last_look = .None
+    s.is_last_look = false
+    s.flow = new.flow.clone()
+    s.is_automatic = false
+    s.notes = no_notes()
+    s.is_updating = false
+    s.notes_error = .None
+    s.answers = []
+    s.current_answer = .None
+    s.memory = []
+    s.note_lines = []
+    s.heard = []
+    s.renamings = []
+    s.asked = []
+    s.answer_ids = []
+    s.asking = []
+    s.updates = []
+    s.flow_failures = []
+    s.allows_accounts = false
+    s.allows_web = false
+    s.lookups = new.lookups.clone()
+    s.topics = new.topics.clone()
+    s.card = new.card.clone()
+    s.shown = []
+    s.ended = []
+    s.excerpts = []
+    s.brought = []
+    s.brought_about = []
+    s.asked_before_briefing = []
+    s.topic_cards = []
+    s.unread = []
+    s.has_translator = false
+    s.translates = false
+    s.starts_translating = false
+    s.translations = new.translations.clone()
+    s.is_translation_chosen = false
+    s.asked_questions = []
+    s.questions = []
+    s.known_questions = []
+    s.translating = ""
+    s.translation_failures = []
+    for i in 0..s.lines.len() { s.lines[i].translation = .None }
+    // The file has to say so too, before anything else happens. If just that traps, it does two seconds later.
+    if w.level <= CAREFUL { s.save(mut w) }
+}
+
+/// One that was asked for in this same step hasn't gone out yet, and then never does.
+priv fn World.take_back(mut w: World, id: i64) -> bool {
+    let left: Vec<Out> = []
+    let is_there = false
+    for one in w.out { if one is .Tell { kind, id: asked, .. } && kind == "ask" && asked == id { is_there = true } else { left.push(one.clone()) } }
+    if is_there { w.out = left }
+    is_there
+}
+
+// MARK: Whose turn it is
+
+/// Its notes are still to be written, and nobody is at it.
+pub fn World.waits_for_model(w: World, e: Entry) -> bool {
+    if !e.is_private || !e.has_lines || e.has_final || w.is_writing(e.id) || w.failure(e.id) is .Some(_) { return false }
+    e.private_failures < MOST_FAILURES || w.asked_again.contains(e.id)
+}
+
+/// In as many runs of the app. After that only the user has it tried again.
+priv const MOST_FAILURES: u64 = 2
+
+pub fn World.waits(w: World, id: str) -> bool {
+    for e in w.entries { if e.id == id { return w.waits_for_model(e) } }
+    false
+}
+
+/// The user asks for them once more.
+pub fn World.write_privately(mut w: World, id: str) {
+    if w.is_writing(id) { return }
+    w.failures.retain { f => f.id != id }
+    if !w.asked_again.contains(id) { w.asked_again.push(id.clone()) }
+}
+
+/// The model is there, and no call needs the phone.
+priv fn Phone.may_ask_phone(p: Phone) -> bool { p.world.settings.has_local_model && p.world.is_loaded && p.sessions[p.sessions.len() - 1].stage == .Idle }
+
+/// Whose notes are to begin now: what the user asked for, and then the newest. One at a time.
+pub fn Phone.next_private(p: Phone) -> Option<str> {
+    if !p.may_ask_phone() { return .None }
+    for one in p.world.writings { if one.is_private && one.is_written is .None { return .None } }
+    let first: Option<str> = .None
+    for e in p.world.entries {
+        if !p.world.waits_for_model(e) { continue }
+        if p.world.asked_again.contains(e.id) { return .Some(e.id.clone()) }
+        if first is .None { first = .Some(e.id.clone()) }
+    }
+    first
+}
+
+/// Whether there was one. After traps it is tried as often as what phone_care.blood makes good.
+pub fn Phone.begin_private_notes(mut p: Phone) -> bool {
+    let .Some(id) = p.next_private() else { return false }
+    if p.world.ms < p.world.private_rests_until { return false }
+    if p.world.level > 0 {
+        // This may be why the event trapped, so it isn't done with it again. If it always is, the user is told.
+        p.world.private_rests_until = p.world.ms + TRIES_AGAIN
+        p.world.private_tries += 1
+        if p.world.private_tries < MOST_TRIES { return false }
+        p.world.private_tries = 0
+        p.world.not_written_privately(id)
+        return false
+    }
+    p.world.private_tries = 0
+    let .Some(call) = p.world.call(id) else {
+        p.world.not_written_privately(id)
+        return true
+    }
+    let s = Session.new(mut p.world, id)
+    s.is_private = true
+    s.user_name = call.user_name.clone()
+    s.participants = call.participants.clone()
+    s.background = call.background.clone()
+    s.microphone_only = call.microphone_only ?? false
+    s.private_notes = .Some(p.world.notes_so_far(call))
+    p.world.writings.push(Writing {
+        id, names_of: 0, session: s.key, is_live: false, began: p.world.ms, renamings: [], is_translating: false, is_ready: true, is_written: .None, is_private: true,
+    })
+    s.ask_phone(mut p.world)
+    // The one on screen stays the last.
+    let _ = try p.sessions.insert(0, s)
+    true
+}
+
+priv fn World.not_written_privately(mut w: World, id: str) {
+    w.count_failure(id)
+    w.failures.push(Failed { id: id.clone(), failure: wrong_format() })
+    w.failed(.Notes, wrong_format(), false)
+}
+
+/// Once for each run of the app in the file. Not if saving is what may trap: then it just isn't counted.
+pub fn World.count_failure(mut w: World, id: str) {
+    w.asked_again.retain { a => a != id }
+    let is_first = !w.failed_here.contains(id)
+    w.failed_here.push(id.clone())
+    if !is_first || w.level > CAREFUL { return }
+    let .Some(call) = w.call(id) else { return }
+    call.private_failures += 1
+    w.save(call)
+}
+
+/// After every event, whatever it was and however careful: what may not go on any more ends. The call then waits as before.
+pub fn Phone.hold_private_notes(mut p: Phone) {
+    if !p.may_ask_phone() { p.world.writings.retain { one => !(one.is_private && one.is_written is .None) } }
+    let nobodys: Vec<Open> = []
+    for one in p.world.open { if one.purpose == .Private && !p.world.is_writing_privately(one.session) { nobodys.push(one.clone()) } }
+    for one in nobodys {
+        p.world.open.retain { o => o.id != one.id }
+        p.world.call_off(one)
+    }
+}
+
+priv fn World.is_writing_privately(w: World, session: u64) -> bool {
+    for one in w.writings { if one.is_private && one.session == session && one.is_written is .None { return true } }
+    false
+}
+
+// MARK: From part to part
+
+/// Every line that is saved is in one of the parts.
+priv fn parts_of(call: SavedCall) -> PrivateNotes {
+    let lines = [baruch_core.prompts.Line { time: "", speaker: if l.is_me { .Me } else { .Them }, name: l.name.clone(), text: l.text.clone() } for l in call.transcript]
+    let spans = baruch_core.private_notes.split([baruch_core.text.count(baruch_core.prompts.said(line)) + 1 for line in lines])
+    let parts = [lines.slice(span.from, span.to) for span in spans]
+    let doing: Doing = if parts.len() < 2 { .Final } else { .Part { place: 0 } }
+    let of = baruch_core.private_notes.fingerprint(call.notes_language(), call.microphone_only ?? false, lines)
+    PrivateNotes { language: call.notes_language(), parts, notes: [], groups: [], merged: [], finished: [], doing, is_second_try: false, of, first_attempt: 0 }
+}
+
+/// From where the model was, if what it finished is still of the same lines.
+priv fn World.notes_so_far(w: World, call: SavedCall) -> PrivateNotes {
+    let new = parts_of(call)
+    // Each failure was two attempts. The first one here is in the file too.
+    let here = [0u64 for id in w.failed_here if id == call.id].len()
+    new.first_attempt = 2 * (call.private_failures + (if here > 1 { here - 1 } else { 0u64 }))
+    let .Some(saved) = call.private_parts else { return new }
+    if saved.of != new.of { return new }
+    let p = new.clone()
+    for one in saved.notes {
+        // More than there can be.
+        if p.doing == .Final { return new }
+        p.take(one)
+    }
+    p
+}
+
+/// What is finished, into the file of the call.
+priv fn World.keep_parts(mut w: World, id: str, p: PrivateNotes) {
+    let .Some(call) = w.call(id) else { return }
+    call.private_parts = .Some(PrivateParts { of: p.of.clone(), notes: p.finished.clone() })
+    w.save(call)
+}
+
+priv fn PrivateNotes.texts(p: PrivateNotes) -> Vec<str> { [p.notes[i].text(i + 1) for i in 0..p.notes.len()] }
+
+priv fn PrivateNotes.given(p: PrivateNotes) -> baruch_core.private_notes.Given {
+    match p.doing {
+        .Part { place } => .Transcript(p.parts[place].clone()),
+        .Merge { group } => .Parts(baruch_core.private_notes.joined(p.texts().slice(p.groups[group].from, p.groups[group].to))),
+        .Final => if p.parts.len() == 1 { .Transcript(p.parts[0].clone()) } else { .Parts(baruch_core.private_notes.joined(p.texts())) },
+    }
+}
+
+priv fn Session.ask_phone(mut s: Session, mut w: World) {
+    let .Some(p) = s.private_notes.clone() else { return }
+    let setting = baruch_core.prompts.Setting { user_name: s.user_name.clone(), participants: s.participants.clone(), background: s.background.clone() }
+    let ask = asks.Ask.on_phone(baruch_core.private_notes.Request { language: p.language, microphone_only: s.microphone_only, setting, given: p.given(), is_final: p.doing == .Final }, p.first_attempt + (if p.is_second_try { 1u64 } else { 0u64 }))
+    s.send(mut w, .Private, ask, .None)
+}
+
+/// The next thing to ask for, once this part or group is noted.
+priv fn PrivateNotes.take(mut p: PrivateNotes, new: baruch_core.private_notes.PartNotes) {
+    let group = 0u64
+    if p.doing != .Final { p.finished.push(new.clone()) }
+    match p.doing {
+        .Part { place } => {
+            p.notes.push(new.clone())
+            if place + 1 < p.parts.len() { return p.doing = .Part { place: place + 1 } }
+            p.groups = []
+        }
+        .Merge { group: done } => {
+            p.merged.push(new.clone())
+            group = done + 1
+        }
+        .Final => return,
+    }
+    // At most as often as there are parts: each round leaves half of them or less.
+    while true {
+        // One that is left over needs no merging.
+        while group < p.groups.len() && p.groups[group].to - p.groups[group].from == 1 {
+            p.merged.push(p.notes[p.groups[group].from].clone())
+            group += 1
+        }
+        if group < p.groups.len() { return p.doing = .Merge { group } }
+        if p.groups.len() > 0 { p.notes = std.mem.replace(mut p.merged, []) }
+        p.groups = baruch_core.private_notes.groups([baruch_core.text.count(text) for text in p.texts()]) ?? []
+        if p.groups.len() == 0 { return p.doing = .Final }
+        group = 0
+    }
+}
+
+pub fn Session.private_came(mut s: Session, mut w: World, what: Came) {
+    let .Some(p) = s.private_notes.clone() else { return }
+    let failure = match what {
+        // It wasn't asked at all.
+        .Failed(.Paused) => {
+            let mine = s.key
+            w.writings.retain { one => one.session != mine }
+            w.private_rests_until = w.ms + RESTS
+            return
+        }
+        .Failed(failure) => failure.clone(),
+        .Replied(reply) => {
+            if p.doing == .Final {
+                if private_notes_in(reply.json) is .Some((notes, title)) { return w.final_came(s.key, notes, title) }
+            } else if part_notes_in(reply.json) is .Some(new) {
+                p.take(new)
+                w.keep_parts(s.call, p)
+                p.is_second_try = false
+                s.private_notes = .Some(p)
+                return s.ask_phone(mut w)
+            }
+            wrong_format()
+        }
+    }
+    if p.is_second_try { return w.final_failed(s.key, failure) }
+    p.is_second_try = true
+    s.private_notes = .Some(p)
+    s.ask_phone(mut w)
+}
+
+priv fn part_notes_in(json: [u8]) -> Option<baruch_core.private_notes.PartNotes> {
+    try {
+        let j = Json.of(json)?
+        Option.Some(baruch_core.private_notes.PartNotes { points: points(j.texts(0, "points")?), decisions: points(j.texts(0, "decisions")?), tasks: points(j.texts(0, "tasks")?) })
+    } catch { _ => .None }
+}
+
+/// The summary comes as a list, and is kept as the text that it is in every other call: a sentence, and then points.
+pub fn private_notes_in(json: [u8]) -> Option<(FinalNotes, Option<str>)> {
+    try {
+        let j = Json.of(json)?
+        let said = points(j.texts(0, "summary")?)
+        if said.len() == 0 { return .None }
+        let summary = said[0].clone()
+        for i in 1..said.len() { summary.push("\n- ${said[i]}") }
+        let items: Vec<baruch_core.calls.Item> = []
+        for place in j.list(0, "actionItems")? {
+            let .Some(task) = cleaned(j.text(place, "task")?) else { continue }
+            items.push(baruch_core.calls.Item { task, owner: cleaned(j.maybe_text(place, "owner")? ?? ""), due: cleaned(j.maybe_text(place, "due")? ?? "") })
+        }
+        let title = cleaned(j.maybe_text(0, "title")? ?? "")
+        Option.Some((FinalNotes { summary, decisions: points(j.texts(0, "decisions")?), items, corrections: .None }, title))
+    } catch { _ => .None }
+}
+
+/// Each in one line, without what a list puts before it.
+priv fn points(texts: Vec<str>) -> Vec<str> {
+    let result: Vec<str> = []
+    for text in texts {
+        let .Some(line) = cleaned(text) else { continue }
+        if cleaned(baruch_core.private_notes.cleaned_point(line)) is .Some(point) && point != "-" { result.push(point) }
+    }
+    result
+}
+
+/// They are there.
+pub fn World.tell_private_notes(mut w: World, one: Writing) {
+    if one.is_written != .Some(true) { return }
+    let .Some(call) = w.call(one.id) else { return }
+    let told = Writer.new()
+    told.open()
+    told.put_text("id", call.id)
+    told.put_text("title", call.title)
+    told.put_flag("isNamed", !baruch_core.text.same(call.title, call.first_title()))
+    told.close()
+    w.tell("notesWritten", told.text())
+}

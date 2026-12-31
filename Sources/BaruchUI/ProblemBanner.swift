@@ -7,6 +7,8 @@ public struct ProblemBanner: View {
     private var provider: AssistantProvider {
         .picked(stored: storedProvider, useCodex: useCodex)
     }
+    /// Private may be picked for the next call while this one has an AI.
+    private var providerName: String { provider == .private ? String(localized: "The AI") : provider.label }
     let problem: Problem
     var compact = false
     /// After the call there is nothing left to transcribe.
@@ -94,8 +96,8 @@ public struct ProblemBanner: View {
         switch problem {
         case .microphonePermission: String(localized: "\(Brand.name) can't use the microphone")
         case .screenRecordingPermission: String(localized: "\(Brand.name) can't hear the meeting")
-        case .claudeNotInstalled: String(localized: "\(provider.label) isn't installed")
-        case .claudeNotLoggedIn: String(localized: "\(provider.label) isn't logged in")
+        case .claudeNotInstalled: String(localized: "\(providerName) isn't installed")
+        case .claudeNotLoggedIn: String(localized: "\(providerName) isn't logged in")
         case .usageLimit(_, .fiveHour): String(localized: "\(aiName)'s five-hour limit is reached")
         case .usageLimit(_, .weekly): String(localized: "\(aiName)'s weekly limit is reached")
         case .usageLimit(_, .model(let model)): String(localized: "\(aiName)'s limit for \(model) is reached")
@@ -133,11 +135,11 @@ public struct ProblemBanner: View {
             return String(localized: "Install GitHub Copilot CLI, then run “copilot login” in Terminal to enable notes and answers.")
         case .claudeNotLoggedIn where provider == .copilot:
             return String(localized: "Run “copilot login” in Terminal to enable notes and answers.")
-        case .claudeNotInstalled where callEnded: return String(localized: "To write the notes, install \(provider.label) by pasting this in Terminal:")
+        case .claudeNotInstalled where callEnded: return String(localized: "To write the notes, install \(providerName) by pasting this in Terminal:")
         case .claudeNotLoggedIn where callEnded: return String(localized: "To write the notes, paste this in Terminal and log in:")
         case .claudeNotInstalled:
-            return compact ? String(localized: "Still transcribing. Notes and answers need \(provider.label), which isn't installed.")
-                : String(localized: "You can still get a transcript. Notes and answers need \(provider.label); paste this in Terminal:")
+            return compact ? String(localized: "Still transcribing. Notes and answers need \(providerName), which isn't installed.")
+                : String(localized: "You can still get a transcript. Notes and answers need \(providerName); paste this in Terminal:")
         case .claudeNotLoggedIn:
             return compact ? String(localized: "Still transcribing. For notes, run “claude auth login” in Terminal.")
                 : String(localized: "You can still get a transcript. For notes and answers, paste this in Terminal and log in:")
@@ -155,7 +157,7 @@ public struct ProblemBanner: View {
     }
 
     /// The plan is Claude's, not the command's.
-    private var aiName: String { provider == .claude ? "Claude" : provider.label }
+    private var aiName: String { provider == .claude ? "Claude" : providerName }
 
     /// Claude's own words, when nothing better is known.
     /// What a program says often has no full stop, and more follows here.

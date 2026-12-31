@@ -62,7 +62,7 @@ enum class SetupStep(val number: Int) : UsageName {
             else -> null
         }
         fun next(context: Context): SetupStep? = with(context.app) {
-            next(baruch.choices.hasBegun, helper.hasDeveloperOptions ?: (helper.isPaired || baruch.choices.hasDeveloperOptions), helper.isPaired, helper.hasWifi(), baruch.hasKey || baruch.choices.goesWithoutKey, models.isReady)
+            next(baruch.choices.hasBegun, helper.hasDeveloperOptions ?: (helper.isPaired || baruch.choices.hasDeveloperOptions), helper.isPaired, helper.hasWifi(), baruch.hasKey || baruch.choices.goesWithoutKey || baruch.choices.isPrivate, models.isReady)
         }
     }
 }
@@ -123,6 +123,11 @@ enum class SetupStep(val number: Int) : UsageName {
                 Steps("Tap \"Get a key\" and sign in, or make an account.", "Add some credit under Billing.", "Create a key, copy it, and paste it here.")
                 SmallButton("Get a key") { context.browse(KEYS) }
                 KeyField(onSaved = onChange)
+                if (CallCore.KNOWS_PRIVATE) {
+                    Note("Or keep your calls private. ${promised(baruch.local.wait)} Claude isn't asked then, so there are no suggested answers. You can change this before each call.")
+                    // Whoever picks Claude later is told that the key is missing, without going through this again.
+                    SmallButton("Keep calls private, without a key", Modifier.fillMaxWidth()) { baruch.choices.pick = Choices.PRIVATE; baruch.choices.goesWithoutKey = true; onChange() }
+                }
                 TextLink("Go on without it. Baruch then only writes down what is said.") { baruch.choices.goesWithoutKey = true; onChange() }
             }
             SetupStep.MODELS -> {
@@ -181,7 +186,7 @@ enum class SetupStep(val number: Int) : UsageName {
     }
 }
 
-private fun size(bytes: Long) = if (bytes >= 1e8) "%.1f GB".format(bytes / 1e9) else "%.0f MB".format(bytes / 1e6)
+fun size(bytes: Long) = if (bytes >= 1e8) "%.1f GB".format(bytes / 1e9) else "%.0f MB".format(bytes / 1e6)
 const val KEYS = "https://platform.claude.com/settings/keys"
 fun Context.browse(link: String) { runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link))) } }
 private fun Context.open(screen: String, highlight: String? = null) =

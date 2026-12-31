@@ -599,7 +599,7 @@ private extension ClaudeError {
     init(_ error: any Error) { self = error as? ClaudeError ?? .failed(error.localizedDescription) }
 }
 
-private extension String {
+extension String {
     /// One line without stray spaces, or nil if nothing is left.
     func cleaned() -> String? {
         let text = split(whereSeparator: \.isWhitespace).joined(separator: " ")
@@ -617,6 +617,6 @@ private extension LiveNotes {
     }
 }
 
-private extension [String] {
+extension [String] {
     func cleaned() -> [String] { compactMap { $0.cleaned() } }
 }

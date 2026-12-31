@@ -8,14 +8,17 @@ swift_flags=()
 core/build.sh mac
 swift build -c release ${swift_flags[@]+"${swift_flags[@]}"} --product Baruch
 ./whisper-server.sh
+./llama-server.sh
 app=build/Baruch.app
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/Licenses"
-cp .build/release/Baruch .build/whisper/whisper-server "$app/Contents/MacOS/"
+cp .build/release/Baruch .build/whisper/whisper-server .build/llama/llama-server "$app/Contents/MacOS/"
 cp App/Info.plist "$app/Contents/"
 cp App/AppIcon.icns "$app/Contents/Resources/"
 cp LICENSE "$app/Contents/Resources/Licenses/Baruch.txt"
 cp .build/whisper/LICENSE "$app/Contents/Resources/Licenses/whisper.cpp.txt"
+cp .build/llama/LICENSE "$app/Contents/Resources/Licenses/llama.cpp.txt"
+cp .build/llama/LICENSES-more "$app/Contents/Resources/Licenses/llama.cpp-ThirdParty.txt"
 fluid=.build/checkouts/FluidAudio
 cp "$fluid/LICENSE" "$app/Contents/Resources/Licenses/FluidAudio.txt"
 cp -R "$fluid/ThirdPartyLicenses" "$app/Contents/Resources/Licenses/FluidAudio-ThirdParty"
@@ -30,7 +33,9 @@ identity="${SIGN_IDENTITY:-$(security find-identity -v -p codesigning | awk '/Ap
 timestamp=--timestamp=none
 [ -z "${RELEASE:-}" ] || timestamp=--timestamp
 # What is inside is signed first, since the app's signature covers it.
-codesign --force --options runtime "$timestamp" --identifier com.elashvili.baruch.whisper-server --sign "${identity:--}" "$app/Contents/MacOS/whisper-server"
+for server in whisper-server llama-server; do
+    codesign --force --options runtime "$timestamp" --identifier "com.elashvili.baruch.$server" --sign "${identity:--}" "$app/Contents/MacOS/$server"
+done
 codesign --force --options runtime "$timestamp" --entitlements App/Baruch.entitlements --sign "${identity:--}" "$app"
 codesign --verify --strict "$app"
 echo "Built $PWD/$app"

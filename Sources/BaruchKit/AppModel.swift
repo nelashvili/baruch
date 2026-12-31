@@ -35,7 +35,9 @@ public final class AppModel {
                 if !isLive { Usage.provider = setup.provider.usage }  // The call going on keeps the AI it began with.
                 Usage.tell(.settingChanged, [.setting: .name(UsageSetting.provider), .provider: setup.provider.usage, .duringCall: .flag(isLive)])
                 defaults.set(setup.provider.rawValue, forKey: "provider")
-                account = .checking
+                account = setup.provider == .private ? .notNeeded : .checking
+                session.startsPrivate = setup.provider == .private
+                if setup.provider == .private, privateModel == nil { showsPrivateSetup = true }
                 setup.model = Self.storedModel(of: setup.provider)
                 Task { await checkAccount() }
             } else if setup.model != oldValue.model, setup.model != Self.storedModel(of: setup.provider) {
@@ -73,6 +75,17 @@ public final class AppModel {
         didSet { if showsHebrewSetup, !oldValue { Usage.tell(.hebrewOffer, [.step: .name(UsageStep.shown)]) } }
     }
 
+    /// The question which model writes the notes of private calls.
+    var showsPrivateSetup = false
+    /// What the user chose there. Nil until they were asked.
+    private(set) var privateModel: PrivateModel?
+    /// The file may have been deleted since, by another copy of Baruch.
+    var gemma: HebrewSetup.Download { gemmaDownloaded == .done && !privateEngine.isDownloaded() ? .notStarted : gemmaDownloaded }
+    private var gemmaDownloaded = HebrewSetup.Download.notStarted
+    @ObservationIgnored private var gemmaDownload: Task<Void, Never>?
+    /// Tests put a model of their own here.
+    @ObservationIgnored var privateEngine: PrivateEngine
+
     /// What the user gave for the next call, or for the one going on.
     let shelf = FileShelf()
 
@@ -88,7 +101,7 @@ public final class AppModel {
     /// Why the last call left nothing behind.
     private var notice: String?
     /// Whether any call so far had Hebrew in it, for users who have no Hebrew keyboard.
-    private var heardHebrew = HostSettings.defaults.bool(forKey: Key.heardHebrew)
+    private var heardHebrew: Bool
     @ObservationIgnored private var download: Task<Void, Never>?
 
     private enum Key {
@@ -97,14 +110,19 @@ public final class AppModel {
         static let app = "meetingApp", language = "language", userName = "userName", setupDone = "setupDone"
         /// Set once a call had Hebrew in it.
         static let heardHebrew = "heardHebrew", openedBefore = "openedBefore"
+        static let privateModel = "privateNotesModel"
+        /// Set from the start of the download until it is done or the user stops it, so only one that Baruch's end or an error stopped goes on by itself.
+        static let gemmaIsWanted = "privateNotesModelIsWanted"
     }
-    private var defaults: UserDefaults { HostSettings.defaults }
+    /// Tests that change what is picked give their own, so others that run meanwhile don't get it.
+    @ObservationIgnored private let defaults: UserDefaults
 
     /// `store` nil keeps calls in memory only.
     public convenience init(store: (any CallStore)?) {
         let unlocking = Unlocking(), missing = MissingModels()
         let library = CallLibrary(store: store) {
-            let command = Self.picked.command, stored = Self.storedModel(of: Self.picked)
+            let command = try Self.program(of: Self.picked)
+            let stored = Self.storedModel(of: Self.picked)
             // Without a list the choice is taken at its word. If it isn't there, the first request says so.
             var cli = try await ClaudeCLI.find(provider: command, model: ModelLists.shared[command].map { command.model(for: stored, in: $0).model.id } ?? stored)
             cli.onMissingModel = { model in Task { @MainActor in missing.told?(command, model) } }
@@ -115,21 +133,26 @@ public final class AppModel {
         missing.told = { [weak self] in self?.isMissing($1, of: $0) }
     }
 
-    init(session: CallSession, library: CallLibrary, unlocking: Unlocking = .init()) {
-        self.unlocking = unlocking
+    init(session: CallSession, library: CallLibrary, unlocking: Unlocking = .init(), privateEngine: PrivateEngine = .init(), defaults: UserDefaults = HostSettings.defaults) {
+        (self.unlocking, self.privateEngine, self.defaults) = (unlocking, privateEngine, defaults)
+        privateModel = defaults.string(forKey: Key.privateModel).flatMap(PrivateModel.init)
+        heardHebrew = defaults.bool(forKey: Key.heardHebrew)
         (self.session, self.library) = (session, library)
-        let defaults = HostSettings.defaults
         // Whole before it is assigned: a later change would be saved as the user's choice, also when it came from a launch argument.
         var setup = CallSetup(language: defaults.string(forKey: Key.language).flatMap(LanguageSetting.init) ?? .automatic,
                           userName: defaults.string(forKey: Key.userName) ?? NSFullUserName())
-        setup.provider = Self.picked
-        setup.model = Self.storedModel(of: setup.provider)
+        setup.provider = Self.picked(in: defaults)
+        setup.model = defaults.string(forKey: Self.modelKey(setup.provider))
         (setup.looksThingsUp, setup.searchesWeb, setup.isProactive) = (session.looksThingsUp, session.searchesWeb, session.answersAutomatically)
         setup.translatesWithAssistant = session.translatesWithAssistant
         if setup.provider != .claude { defaults.removeObject(forKey: Self.unlockedKey) }  // As when another AI is picked.
         setup.isClaudeUnlocked = defaults.bool(forKey: Self.unlockedKey) && setup.provider == .claude
         unlocking.isOn = setup.isClaudeUnlocked
         self.setup = setup
+        if setup.provider == .private { account = .notNeeded }
+        session.startsPrivate = setup.provider == .private
+        gemmaDownloaded = privateEngine.isDownloaded() ? .done : .notStarted
+        library.privateNotes.findModel = { [weak self] in self?.modelForPrivateNotes }
         Usage.provider = setup.provider.usage
         shelf.onChange = { [weak session] in session?.files = $0 }
         session.onBegin = { [weak self] in self?.callBegan() }
@@ -148,9 +171,9 @@ public final class AppModel {
     @ObservationIgnored let unlocking: Unlocking
 
     /// Who writes the notes: the user's choice, or else the first one offered.
-    nonisolated private static var picked: AssistantProvider {
-        let defaults = HostSettings.defaults
-        return .picked(stored: defaults.string(forKey: "provider"), useCodex: defaults.bool(forKey: "useCodex"))
+    nonisolated private static var picked: AssistantProvider { picked(in: HostSettings.defaults) }
+    nonisolated private static func picked(in defaults: UserDefaults) -> AssistantProvider {
+        .picked(stored: defaults.string(forKey: "provider"), useCodex: defaults.bool(forKey: "useCodex"))
     }
 
     // MARK: Models
@@ -182,6 +205,7 @@ public final class AppModel {
     private var goneModel: (provider: ClaudeCLI.Provider, name: String)?
 
     public var models: ModelOptions {
+        guard let command else { return .init() }
         let list = offered(command)
         return .init(choices: list.map { .init(id: $0.id, name: $0.name) }, used: command.model(for: setup.model, in: list).model.id,
                      gone: goneModel?.provider == command ? goneModel?.name : nil)
@@ -189,8 +213,7 @@ public final class AppModel {
 
     /// Asks the program that is picked what models it has.
     public func listModels() async {
-        let command = command
-        guard command.listsModels, let cli = try? await library.findAssistant() as? ClaudeCLI, cli.provider == command, let list = await cli.listModels() else { return }
+        guard let command, command.listsModels, let cli = try? await library.assistant(isPrivate: false) as? ClaudeCLI, cli.provider == command, let list = await cli.listModels() else { return }
         offer(list, of: command)
     }
 
@@ -224,8 +247,10 @@ public final class AppModel {
         lookForVoice()
     }
 
-    /// The command in use.
-    private var command: ClaudeCLI.Provider { setup.provider.command }
+    /// The command in use. Nil with Private.
+    private var command: ClaudeCLI.Provider? { setup.provider.command }
+    /// Of the call going on, for what went wrong in it.
+    private var callCommand: ClaudeCLI.Provider { (session.isPrivate ? nil : callProvider.command) ?? command ?? .claude }
 
     /// What the session had before the user changed it for the call going on.
     @ObservationIgnored private var usual: [ReferenceWritableKeyPath<CallSession, Bool>: Bool] = [:]
@@ -266,6 +291,7 @@ public final class AppModel {
         // Whoever isn't asked isn't marked as asked either, so a Hebrew keyboard added later brings the question.
         showsHebrewSetup = !defaults.bool(forKey: Key.setupDone) && HebrewUse.isLikely
         await library.load()
+        if privateModel == .gemma, gemma != .done, defaults.bool(forKey: Key.gemmaIsWanted), gemmaProblem == nil { downloadGemma() }  // It goes on where it stopped.
         isLoaded = true
         tellOpened()
     }
@@ -307,7 +333,8 @@ public final class AppModel {
         if !CGPreflightScreenCaptureAccess() { permissionProblems.append(.screenRecordingPermission) }
         if [.denied, .restricted].contains(AVCaptureDevice.authorizationStatus(for: .audio)) { permissionProblems.append(.microphonePermission) }
         await checkAccount()
-        if command.listsModels, ModelLists.shared[command] == nil { Task { await listModels() } }
+        if let command, command.listsModels, ModelLists.shared[command] == nil { Task { await listModels() } }
+        library.privateNotes.go()  // Apple's model may be there now.
     }
 
     /// Runs while the choice of app is on screen.
@@ -336,11 +363,12 @@ public final class AppModel {
     }
 
     /// The login is only ever shown on screen.
-    private func checkAccount() async {
+    func checkAccount() async {
         let provider = setup.provider
+        guard provider != .private else { return account = .notNeeded }
         let result: BaruchUI.ClaudeAccount
         do {
-            let found = try await library.findAssistant().account()
+            let found = try await library.assistant(isPrivate: false).account()
             result = found.isLoggedIn
                 ? .signedIn(name: found.email ?? found.organization ?? String(localized: "Logged in"), detail: found.plan?.capitalized) : .notLoggedIn
         } catch ClaudeError.notInstalled {
@@ -355,8 +383,8 @@ public final class AppModel {
 
     var preCall: PreCall {
         var problems = permissionProblems
-        if account == .notInstalled { problems.append(Problem(.notInstalled, from: command)) }
-        if account == .notLoggedIn { problems.append(Problem(.notLoggedIn, from: command)) }
+        if account == .notInstalled { problems.append(.claudeNotInstalled) }
+        if account == .notLoggedIn { problems.append(.claudeNotLoggedIn) }
         if case .unavailable(let reason) = account { problems.append(.transcriptOnly(reason)) }
         // With the permission missing, the list fails too and the banner above already says why.
         if !permissionProblems.contains(.screenRecordingPermission), let error = session.appListError { problems.append(.other(error)) }
@@ -415,6 +443,7 @@ public final class AppModel {
         guard setup.microphoneOnly || appID != nil else { return await startWithCall() }
         notice = nil
         shelf.check(setup.background)
+        session.startsPrivate = setup.provider == .private
         session.appID = appID
         session.usesOnlyMicrophone = setup.microphoneOnly
         session.languageChoice = LanguageChoice(rawValue: setup.language.rawValue) ?? .automatic
@@ -494,14 +523,14 @@ public final class AppModel {
         if let problem = sessionProblem { problems.append(problem) }
         // Without Proactive mode nothing goes by itself, so nothing is paused either.
         let pause = session.state == .listening && session.answersAutomatically ? session.notes?.pause : nil
-        if let pause { problems.append(Problem(pause, from: command)) }
-        if pause?.isOnlyLookups != false, let error = session.notesError { problems.append(Problem(error, from: command)) }
+        if let pause { problems.append(Problem(pause, from: callCommand)) }
+        if pause?.isOnlyLookups != false, let error = session.notesError { problems.append(Problem(error, from: callCommand)) }
         if let problem = library.problem { problems.append(.other(problem)) }
         let notes = session.notes
         var call = LiveCall(
             title: title, language: LanguageSetting(rawValue: session.languageChoice.rawValue) ?? .automatic,
             detectedLanguage: SpokenLanguage(rawValue: session.language.rawValue), status: status, clock: clock,
-            answers: notes?.answers.map { SuggestedAnswer($0, from: command) } ?? [], currentAnswerID: notes?.currentAnswerID, answersAutomatically: session.answersAutomatically,
+            answers: notes?.answers.map { SuggestedAnswer($0, from: callCommand) } ?? [], currentAnswerID: notes?.currentAnswerID, answersAutomatically: session.answersAutomatically,
             notes: notes.map { .init(followUps: $0.notes.followUps, summary: $0.notes.summary, decisions: $0.notes.decisions) } ?? .init(),
             notesUpdatedAt: session.notesUpdatedAt, isUpdatingNotes: notes?.isUpdatingNotes ?? false, hasClaude: notes != nil,
             transcript: session.transcript,
@@ -515,10 +544,11 @@ public final class AppModel {
                                      time: shown.began, text: shown.draft.text)
             }
         }
-        call.lookups = notes?.lookups.shown.map { LookedUp($0, from: command) } ?? []
+        call.lookups = notes?.lookups.shown.map { LookedUp($0, from: callCommand) } ?? []
         // Of the assistant this call began with, whatever is picked for the next.
         call.lookupPlaces = notes.map { LookupPlaces($0.lookups.possible) } ?? .init()
-        call.files = shelf.shown
+        call.files = session.isPrivate ? [] : shelf.shown
+        call.privacy = !session.isPrivate ? .none : session.wasShared ? .since(callProvider.label) : .whole
         call.translation = LiveTranslation(
             language: session.translator.into.flatMap { LanguageSetting(rawValue: $0.rawValue) }, isShown: session.showsTranslation,
             choices: session.languageChoice == .automatic ? [.hebrew, .english] : [],
@@ -545,7 +575,8 @@ public final class AppModel {
             keepListening: { [self] in session.keepListening() })
         actions.lookUp = { [self] in session.notes?.lookups.lookUpNow() }
         actions.setLooksThingsUp = { [self] in setForThisCall(\.looksThingsUp, $0) }
-        actions.files = fileActions
+        actions.files = session.isPrivate ? nil : fileActions
+        if !session.isPrivate { actions.makePrivate = { [self] in makePrivate() } }
         actions.renameSpeaker = { [self] was, name in if let id = session.callID { renameSpeaker(was, to: name, in: id) } }
         actions.setSearchesWeb = { [self] in setForThisCall(\.searchesWeb, $0) }
         actions.translate = { [self] in session.translate(to: $0.flatMap { CallLanguage(rawValue: $0.rawValue) }) }
@@ -557,6 +588,13 @@ public final class AppModel {
         callProvider = setup.provider
         Usage.provider = setup.provider.usage
         isCallTold = true
+    }
+
+    /// Turns the call going on private. There is no way back.
+    private func makePrivate() {
+        guard isLive, !session.isPrivate else { return }
+        session.makePrivate()
+        if privateModel == nil { showsPrivateSetup = true }
     }
 
     /// Of the call going on, whatever is picked for the next.
@@ -604,6 +642,8 @@ public final class AppModel {
     public func willQuit() {
         _ = saveAll()
         session.stopWaitingPrograms()
+        gemmaDownload?.cancel()
+        library.privateNotes.stop()
         if isLive { tellCallEnded(.baruchQuit) }
     }
 
@@ -627,12 +667,12 @@ public final class AppModel {
 
     package func pastCalls(matching search: String) -> [PastCall] {
         let query = query(search)
-        let liveID = isLive ? session.callID : nil
+        let liveID = isLive ? session.callID : nil, hasNoNotesModel = privateModel == .apple && modelForPrivateNotes == nil
         return library.calls.compactMap { call in
             guard call.id != liveID, let found = query.isEmpty ? "" : call.match(query) else { return nil }
             return PastCall(id: call.id, title: call.title, appName: call.appName, date: call.began, duration: call.duration,
                             snippet: found.isEmpty ? nil : found,
-                            status: library.writing.contains(call.id) ? String(localized: "Writing the notes…") : call.final == nil ? String(localized: "Final notes not written") : nil)
+                            status: library.writing.contains(call.id) ? String(localized: "Writing the notes…") : library.privateNotes.isWaiting(call) ? (hasNoNotesModel ? String(localized: "Only the transcript") : String(localized: "Private notes are still to come")) : call.final == nil ? String(localized: "Final notes not written") : nil)
         }
     }
 
@@ -658,7 +698,9 @@ public final class AppModel {
         let hasTranslation = call.transcript.contains { $0.translation != nil && BaruchUI.TranscriptLine.isSurelyAnotherLanguage($0.text) }
         let state: CallReport.State = if library.writing.contains(id) { .writing }
             else if call.final != nil { .ready }
-            else if let failure = library.failures[id] { .failed(Problem(failure, from: command)) }
+            else if let failure = library.failures[id] { .failed(call.isPrivate == true || failure == Self.needsAnAI ? .notesFailed(failure.words) : Problem(failure, from: command ?? .claude)) }
+            else if library.privateNotes.isWaiting(call) { .waiting(whyPrivateNotesWait) }
+            else if call.isPrivate == true, library.privateNotes.hasGivenUp(call) { .failed(.notesFailed(String(localized: "The model on this Mac failed several times."))) }
             else { .notWritten }
         var report = CallReport(
             id: id, title: call.title, appName: call.appName, date: call.began, duration: call.duration, state: state,
@@ -679,6 +721,8 @@ public final class AppModel {
         }
         report.files = call.files ?? []
         report.isUnsaved = library.isUnsaved(id)
+        report.isPrivate = call.isPrivate == true
+        report.isByApple = call.isByApple
         return report
     }
 
@@ -690,11 +734,13 @@ public final class AppModel {
             exportMarkdown: { [self] in export(id) },
             retry: { [self] in
                 used(.retry)
-                if !isLive { Usage.provider = setup.provider.usage }
+                if !isLive { Usage.provider = library.call(id)?.isPrivate == true ? AssistantProvider.private.usage : setup.provider.usage }
+                if library.call(id)?.isPrivate == true { return library.privateNotes.retry(id) }
                 Task { await library.writeNotes(for: id) } },
             delete: { [self] in askToDelete([id]) },
             rename: { [self] in library.rename(id, to: $0) },
             fix: { [self] in fix($0) })
+        actions.choosePrivateModel = { [self] in showsPrivateSetup = true }
         actions.renameSpeaker = { [self] in renameSpeaker($0, to: $1, in: id) }
         return actions
     }
@@ -817,15 +863,75 @@ public final class AppModel {
             }
         }
     }
+
+    // MARK: The model for private notes
+
+    /// Private is no AI, so with it picked there is none for the other calls either.
+    nonisolated static func program(of provider: AssistantProvider) throws -> ClaudeCLI.Provider {
+        guard let command = provider.command else { throw needsAnAI }
+        return command
+    }
+
+    func choosePrivateModel(_ model: PrivateModel) {
+        guard model != privateModel else { return }
+        privateModel = model
+        defaults.set(model.rawValue, forKey: Key.privateModel)
+        library.privateNotes.modelChanged()
+    }
+
+    /// Goes on when the sheet closes, and at the next start if Baruch quits before it is done.
+    func downloadGemma() {
+        guard gemma != .done else { return }
+        if case .running = gemma { return }
+        gemmaDownloaded = .running(0)
+        defaults.set(true, forKey: Key.gemmaIsWanted)
+        let earlier = gemmaDownload
+        gemmaDownload = Task {
+            await earlier?.value  // One that was cancelled may still be writing to the same file.
+            guard !Task.isCancelled else { return }
+            do {
+                try await privateEngine.download { progress in
+                    Task { @MainActor in if case .running = self.gemma { self.gemmaDownloaded = .running(progress) } }
+                }
+                guard !Task.isCancelled else { return }
+                gemmaDownloaded = .done
+                defaults.removeObject(forKey: Key.gemmaIsWanted)
+                library.privateNotes.go()
+            } catch {
+                guard !Task.isCancelled else { return }
+                gemmaDownloaded = .failed(error.localizedDescription)
+            }
+        }
+    }
+
+    /// What is there stays, for when the user wants it after all.
+    func cancelGemma() {
+        gemmaDownload?.cancel()
+        gemmaDownloaded = .notStarted
+        defaults.removeObject(forKey: Key.gemmaIsWanted)
+    }
+
+    /// The user doesn't want it any more, so from now on it is as if they had declined it.
+    func deleteGemma() {
+        cancelGemma()
+        choosePrivateModel(.apple)
+        let earlier = gemmaDownload
+        gemmaDownload = Task {
+            await earlier?.value
+            do { try privateEngine.delete() } catch { gemmaDownloaded = .failed(error.localizedDescription) }
+        }
+    }
 }
 
 extension AssistantProvider {
-    var command: ClaudeCLI.Provider {
+    /// Nil for Private, which is no AI. Whoever needs one has to say what happens then.
+    var command: ClaudeCLI.Provider? {
         switch self {
         case .claude: .claude
         case .codex: .codex
         case .agy: .agy
         case .copilot: .copilot
+        case .private: nil
         }
     }
 }

@@ -96,7 +96,8 @@ public struct SettingsView: View {
     }
 
     private var proactiveDetail: Text {
-        provider == .claude && setup.looksThingsUp ? Text("Suggests answers, keeps a summary as people talk, and prepares a short briefing as a call starts. Off, only the transcript goes on, and the notes come after the call.")
+        provider == .private ? Text("Suggests answers and keeps a summary as people talk. A private call has only the transcript, and its notes come after it.")
+            : provider == .claude && setup.looksThingsUp ? Text("Suggests answers, keeps a summary as people talk, and prepares a short briefing as a call starts. Off, only the transcript goes on, and the notes come after the call.")
             : Text("Suggests answers and keeps a summary as people talk. Off, only the transcript goes on, and the notes come after the call.")
     }
 
@@ -107,6 +108,7 @@ public struct SettingsView: View {
         case .claude: Text("Finds facts as people talk, also without a question: in your calendar, email, chat, files and past calls. Read-only.")
         case .agy: Text("Finds facts as people talk. Antigravity CLI looks only on the web.")
         case .codex, .copilot: Text("Finds facts as people talk. Works with Claude Code or Antigravity CLI, not with \(provider.label).")
+        case .private: Text("Finds facts as people talk. Works with Claude Code or Antigravity CLI, never in a private call.")
         }
     }
 

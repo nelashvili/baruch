@@ -322,9 +322,21 @@ priv fn transcript(lines: Vec<Line>) -> str {
     let result = ""
     for i in 0..lines.len() {
         if i > 0 { result.push("\n") }
-        result.push("[${lines[i].time}] ${label(lines[i]).replace(":", " ")}: ${in_one_line(lines[i].text)}")
+        result.push("[${lines[i].time}] ${said(lines[i])}")
     }
     result
+}
+
+/// Who said it and what, without the time.
+pub fn said(line: Line) -> str { "${label(line).replace(":", " ")}: ${in_one_line(line.text)}" }
+
+/// For a private call: about one text, in a section of that name. Only the final notes get who was there and the background.
+pub fn about(setting: Option<Setting>, name: str, text: str, task: str) -> str {
+    let p = Parts.new()
+    if setting is .Some(s) { p.setting(s) }
+    p.section(name, text)
+    p.add(task)
+    p.text
 }
 
 priv fn described(n: Notes) -> str {

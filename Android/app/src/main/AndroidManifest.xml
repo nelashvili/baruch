@@ -27,6 +27,9 @@
     <!-- No backup: the key that opens adb must never leave the phone. -->
     <application android:name=".BaruchApp" android:label="Baruch" android:icon="@mipmap/icon" android:allowBackup="false"
         android:dataExtractionRules="@xml/no_backup" android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+        <!-- The phone's own, to run the model for private notes on the graphics chip. -->
+        <uses-native-library android:name="libvndksupport.so" android:required="false"/>
+        <uses-native-library android:name="libOpenCL.so" android:required="false"/>
         <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTask" android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
@@ -35,9 +38,11 @@
         </activity>
         <service android:name=".PairingService" android:exported="false" android:foregroundServiceType="shortService"/>
         <service android:name=".CallService" android:exported="false" android:foregroundServiceType="specialUse">
-            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Writes down a call the user is in, and helps with it, until the user stops it or the call ends."/>
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Writes down a call the user is in, and helps with it, until the user stops it or the call ends. After a private call it writes the notes on the phone itself, which takes minutes."/>
         </service>
         <service android:name=".Models$FetchJob" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE"/>
+        <service android:name=".Models$NotesJob" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE"/>
+        <service android:name=".LocalPhone$WriteJob" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE"/>
         <service android:name=".AfterRestart$HelperJob" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE"/>
         <service android:name=".Recordings$SweepJob" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE"/>
         <service android:name=".OverNotes$SaveJob" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE"/>

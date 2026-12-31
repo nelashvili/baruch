@@ -21,6 +21,8 @@ pub struct Settings {
     pub monthly_limit: Option<f64> = .None
     /// Read-only tools of the accounts the user connected.
     pub account_tools: Vec<str> = []
+    /// A model on the phone can write the notes of private calls.
+    pub has_local_model: bool = false
 }
 
 /// The user's voice, as MyVoice.swift keeps it.
@@ -53,6 +55,8 @@ pub enum Purpose {
     Names
     Briefing
     Translation { request: u64 }
+    /// The final notes of a private call, or of a part of it. One at a time.
+    Private
 }
 
 /// One that the host is answering.
@@ -110,6 +114,10 @@ pub struct Entry {
     pub began: f64
     pub duration: f64
     pub has_final: bool
+    pub is_private: bool
+    /// Whether anything was said.
+    pub has_lines: bool
+    pub private_failures: u64
     pub box: u64
     /// What a search for `searched` found, so that not every call is searched again for each change.
     pub searched: str
@@ -133,6 +141,8 @@ pub struct Writing {
     pub is_ready: bool
     /// None until they are written, or not.
     pub is_written: Option<bool>
+    /// By the model on the phone: phone_private.blood. It is here only while that is at work.
+    pub is_private: bool = false
 }
 
 pub struct Failed {
@@ -145,6 +155,7 @@ pub struct Over {
     pub id: str
     pub is_saved: bool
     pub is_written: bool
+    pub is_private: bool
 }
 
 // MARK: The world
@@ -184,6 +195,13 @@ pub struct World {
     pub overs: Vec<Over>
     pub failures: Vec<Failed>
     pub writings: Vec<Writing>
+    /// Private calls whose notes the user asked for once more.
+    pub asked_again: Vec<str>
+    /// Private calls whose notes failed since the app started, once for each time.
+    pub failed_here: Vec<str>
+    /// After a trap: no notes of a private call begin before, and how often that was so.
+    pub private_rests_until: i64
+    pub private_tries: u64
     pub my_voice: Option<MyVoice>
     /// Whether there is a file, also one that can't be read.
     pub has_my_voice: bool
@@ -431,6 +449,10 @@ pub struct Session {
     pub lines: Vec<CallLine> = []
     pub last_line: u64 = 0
     pub needs_key: bool = false
+    /// Nothing of it is ever sent anywhere: phone_private.blood. There is no way back.
+    pub is_private: bool = false
+    /// While the model on the phone writes its final notes.
+    pub private_notes: Option<PrivateNotes> = .None
     pub briefing: Option<str> = .None
     pub is_briefing: bool = false
     pub briefing_began: i64 = 0

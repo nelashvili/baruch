@@ -18,11 +18,31 @@ class OverNotes(private val context: Context, private val baruch: Baruch) {
     private val notes = context.getSystemService(NotificationManager::class.java)
     /** Those that were told of as not saved. */
     private val unsaved = mutableMapOf<String, Over>()
+    /** Private calls of which it was said that their notes are being written. */
+    private val awaited = mutableMapOf<String, Over>()
+    init { notes.createNotificationChannel(CallService.channel()) }
 
-    fun tell(call: Over) {
+    /** The model on this phone wrote its notes. */
+    fun written(call: Over) { awaited -= call.id; if (call.id !in baruch.deleted && !(baruch.isInFront && baruch.report?.id == call.id)) tell(call) else drop(call.id) }
+
+    /** The model has stopped. What it wrote was told, so the rest failed or has to wait again. */
+    fun localRests() {
+        for ((id, call) in awaited.toMap()) {
+            // A search may leave it out.
+            val how = after(baruch.calls.find { it.id == id }, baruch.local.mayWrite)
+            if (how == Rest.WRITES) continue
+            awaited -= id
+            if (how != Rest.WRITTEN) tell(call, if (how == Rest.WAITS) null else "The notes couldn't be written. Open the call to try again.")
+        }
+    }
+
+    fun tell(call: Over) = tell(call, null)
+    private fun tell(call: Over, problem: String?) {
         val isUnsaved = call.id in baruch.unsaved
         if (isUnsaved) unsaved[call.id] = call else unsaved -= call.id
-        val (what, more) = AfterCall.told(call.isWritten, isUnsaved, baruch.hasKey, baruch.recordings[call.id]?.until?.let { "The recording is deleted ${Recordings.length(baruch.choices.keepsSoundFor)} after the call unless you keep it." })
+        val wait = baruch.local.wait
+        if (call.isPrivate && !call.isWritten && problem == null && wait == LocalWait.TIME) awaited[call.id] = call
+        val (what, more) = AfterCall.told(call.isWritten, isUnsaved, baruch.hasKey, wait = if (call.isPrivate) problem ?: wait.told else null, recording = baruch.recordings[call.id]?.until?.let { "The recording is deleted ${Recordings.length(baruch.choices.keepsSoundFor)} after the call unless you keep it." })
         notify(call.id, call.name, what, more, isUnsaved)
     }
 
@@ -54,7 +74,18 @@ class OverNotes(private val context: Context, private val baruch: Baruch) {
             .addExtras(Bundle().apply { putBoolean(UNSAVED, isUnsaved); putString(NAME, name) }).build())
     }
 
-    companion object { const val NOTE = 11; private const val UNSAVED = "baruch.unsaved"; private const val NAME = "baruch.name" }
+    enum class Rest { WRITES, WRITTEN, WAITS, FAILED }
+    companion object {
+        /** How it is with the notes of a private call that weren't told of when the model stopped. Without knowing the call: it only stops with some left when it may not write. */
+        fun after(call: PastCall?, mayWrite: Boolean) = when {
+            call == null -> if (mayWrite) Rest.FAILED else Rest.WAITS
+            call.isWriting -> Rest.WRITES
+            call.waitsForModel -> Rest.WAITS
+            call.status != null -> Rest.FAILED
+            else -> Rest.WRITTEN
+        }
+        const val NOTE = 11; private const val UNSAVED = "baruch.unsaved"; private const val NAME = "baruch.name"
+    }
 
     /**
      * Tries again to save what isn't. Android stops an app that does nothing, and with it the shared code's own tries every half

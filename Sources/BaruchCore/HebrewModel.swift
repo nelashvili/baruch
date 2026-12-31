@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 
 /// The optional Whisper model tuned for Hebrew by ivrit.ai.
@@ -24,15 +23,8 @@ public enum HebrewModel {
     }
 
     static func fetch(_ download: ResumingDownload, to file: URL, sha256: String, progress: @escaping @Sendable (Double) -> Void) async throws {
-        do { try await download.run(progress: progress) } catch is ResumingDownload.Refused {
-            throw TranscriberError(.modelNotDownloaded, String(localized: "The Hebrew model could not be downloaded."))
-        }
-        guard try checksum(of: download.partial) == sha256 else {
-            try? FileManager.default.removeItem(at: download.partial)  // Going on from it would never help.
-            throw TranscriberError(.modelDamaged, String(localized: "The downloaded Hebrew model is damaged. Please try again."))
-        }
-        try? FileManager.default.removeItem(at: file)
-        try FileManager.default.moveItem(at: download.partial, to: file)
+        try await download.fetch(to: file, sha256: sha256, refused: String(localized: "The Hebrew model could not be downloaded."),
+                                 damaged: String(localized: "The downloaded Hebrew model is damaged. Please try again."), progress: progress)
     }
 
     /// Runs the model once and lets it go. macOS prepares it for the graphics chip on its first start, which takes some ten
@@ -40,13 +32,5 @@ public enum HebrewModel {
     public static func warmUp() async {
         guard isReady else { return }
         try? await WhisperServer.start(language: "he", model: fileURL).stop()
-    }
-
-    private static func checksum(of url: URL) throws -> String {
-        let file = try FileHandle(forReadingFrom: url)
-        defer { try? file.close() }
-        var hash = SHA256()
-        while let data = try file.read(upToCount: 8 << 20), !data.isEmpty { hash.update(data: data) }
-        return hash.finalize().map { String(format: "%02x", $0) }.joined()
     }
 }

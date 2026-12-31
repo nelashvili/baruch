@@ -49,6 +49,19 @@ pub struct SavedCall {
     pub microphone_only: Option<bool>
     pub lookups: Option<Vec<SavedLookup>>
     pub files: Option<Vec<str>>
+    /// No AI company ever gets a word of it, and it stays so. The field is only there when it is true.
+    pub is_private: bool
+    /// Of a private call without its final notes: what the model on the phone has finished. As private as the transcript, and only in the file.
+    pub private_parts: Option<PrivateParts>
+    /// In how many runs of the app its notes failed.
+    pub private_failures: u64
+}
+
+pub struct PrivateParts {
+    /// `private_notes.fingerprint` of what they were made from.
+    pub of: str
+    /// Of each part and then of each group that was merged, in the order in which they came.
+    pub notes: Vec<baruch_core.private_notes.PartNotes>
 }
 
 // MARK: Languages
@@ -103,12 +116,32 @@ pub fn SavedCall.read(file: [u8]) -> SavedCall fails { Unreadable } {
         for place in places { all.push(j.saved_lookup(place)?) }
         lookups = .Some(move all)
     }
+    let is_private = j.maybe_flag(0, "isPrivate")? ?? false
     SavedCall {
         id: j.id(0, "id")?, title: j.text(0, "title")?, app_name: j.text(0, "appName")?, began: j.number(0, "began")?, duration: j.number(0, "duration")?,
         is_hebrew: j.flag(0, "isHebrew")?, language: j.maybe_language(0, "language")?, user_name: j.text(0, "userName")?, participants: j.texts(0, "participants")?,
         background: j.text(0, "background")?, transcript, notes: j.notes(notes)?, final_notes, microphone_only: j.maybe_flag(0, "microphoneOnly")?, lookups,
-        files: j.maybe_texts(0, "files")?,
+        files: j.maybe_texts(0, "files")?, is_private,
+        private_parts: if is_private { j.private_parts() } else { .None }, private_failures: if is_private { j.private_failures() } else { 0 },
     }
+}
+
+/// None if there is anything wrong with it: then the model begins again, and the call is read all the same.
+priv fn Json.private_parts(j: Json) -> Option<PrivateParts> {
+    try {
+        let at = j.place(0, "privateParts")?
+        let notes: Vec<baruch_core.private_notes.PartNotes> = []
+        for one in j.list(at, "notes")? {
+            notes.push(baruch_core.private_notes.PartNotes { points: j.texts(one, "points")?, decisions: j.texts(one, "decisions")?, tasks: j.texts(one, "tasks")? })
+        }
+        Option.Some(PrivateParts { of: j.text(at, "of")?, notes })
+    } catch { _ => .None }
+}
+
+priv fn Json.private_failures(j: Json) -> u64 {
+    let n = try { j.whole(0, "privateFailures")? } catch { _ => 0 }
+    // No call fails that often. A number out of nowhere must not trap later.
+    std.num.min(std.num.max(n, 0), 1000).to_u64()
 }
 
 pub fn Json.notes(j: Json, at: u64) -> baruch_core.prompts.Notes fails { Unreadable } {
@@ -141,11 +174,12 @@ priv fn Json.saved_lookup(j: Json, at: u64) -> SavedLookup fails { Unreadable } 
 
 pub fn SavedCall.written(c: SavedCall) -> Vec<u8> {
     let w = Writer.new()
-    c.write(mut w)
+    c.write(mut w, true)
     w.bytes()
 }
 
-pub fn SavedCall.write(c: SavedCall, mut w: Writer) {
+/// `is_file` is with what nobody is shown.
+pub fn SavedCall.write(c: SavedCall, mut w: Writer, is_file: bool) {
     w.open()
     w.put_text("id", c.id)
     w.put_text("title", c.title)
@@ -209,6 +243,26 @@ pub fn SavedCall.write(c: SavedCall, mut w: Writer) {
         w.close_list()
     }
     if c.files is .Some(files) { w.put_texts("files", files) }
+    if c.is_private { w.put_flag("isPrivate", true) }
+    if c.is_private && is_file {
+        if c.private_parts is .Some(parts) {
+            w.name("privateParts")
+            w.open()
+            w.put_text("of", parts.of)
+            w.name("notes")
+            w.open_list()
+            for one in parts.notes {
+                w.open()
+                w.put_texts("points", one.points)
+                w.put_texts("decisions", one.decisions)
+                w.put_texts("tasks", one.tasks)
+                w.close()
+            }
+            w.close_list()
+            w.close()
+        }
+        if c.private_failures > 0 { w.put_count("privateFailures", c.private_failures) }
+    }
     w.close()
 }
 
@@ -330,8 +384,9 @@ pub fn SavedCall.file_name(c: SavedCall, zone: Zone) -> str {
 // MARK: For a call that continues it
 
 /// The notes as the side agent gets them, and the transcript that goes in a file. None without notes, which also leaves out a call that was
-/// over before anything was said.
+/// over before anything was said. And never of a private one.
 pub fn SavedCall.earlier(c: SavedCall, zone: Zone) -> Option<(baruch_core.calls.Earlier, str)> {
+    if c.is_private { return .None }
     let summary = c.summary()
     if summary.len() == 0 { return .None }
     let people = c.participants.clone()

@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 
 /// Runs a program and streams its output lines. Ending or cancelling the stream kills the program.
 enum ChildProcess {
@@ -43,6 +44,8 @@ enum ChildProcess {
     static func start(
         _ executable: URL, _ arguments: [String], environment: [String: String], directory: URL
     ) throws -> Waiting {
+        // Of a private call no program is started any more. Some get their words on the command line.
+        if let gate = AssistantGate.current, gate.isClosed { throw AssistantGate.closed }
         let (output, continuation) = AsyncThrowingStream.makeStream(of: Output.self)
         let process = Process()
         let stdin = Pipe(), stdout = Pipe(), stderr = Pipe()
@@ -81,8 +84,12 @@ enum ChildProcess {
         _ = fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1)
         #endif
         let begin: @Sendable (Data, Duration) -> Void = { input, timeout in
+            let gate = AssistantGate.current  // Of the request, which may not be the one that started the program.
+            running.shared.gate.withLock { $0 = gate }
             DispatchQueue.global().asyncAfter(deadline: .now() + timeout.seconds, execute: running.timer)
             DispatchQueue.global().async {
+                // The call may have been made private, or the request given up, while this was queued.
+                guard gate?.isClosed != true, !running.shared.isStopped.withLock({ $0 }) else { return running.stop() }
                 try? writer.write(contentsOf: input)
                 try? writer.close()
             }
@@ -122,12 +129,20 @@ enum ChildProcess {
     private struct Running: @unchecked Sendable {
         let process: Process
         let timer: DispatchWorkItem
+        let shared = Shared()
+        final class Shared: Sendable {
+            let isStopped = Mutex(false)
+            let gate = Mutex<AssistantGate?>(nil)
+        }
 
         func stop() {
             timer.cancel()
+            shared.isStopped.withLock { $0 = true }
             guard process.isRunning else { return }
-            process.terminate()
-            DispatchQueue.global().asyncAfter(deadline: .now() + 1) {
+            // A program that looks something up asks again and again. Of a private call it must not ask once more while it ends.
+            let isPrivate = shared.gate.withLock { $0?.isClosed == true }
+            if !isPrivate { process.terminate() }
+            DispatchQueue.global().asyncAfter(deadline: .now() + (isPrivate ? 0 : 1)) {
                 guard process.isRunning else { return }
                 #if os(macOS)
                 // `copilot` is a launcher, and what it started would live on without it.
@@ -135,6 +150,8 @@ enum ChildProcess {
                 let count = proc_listchildpids(process.processIdentifier, &children, Int32(children.count * MemoryLayout<pid_t>.stride))
                 for child in children.prefix(max(0, Int(count))) where child > 0 { Darwin.kill(child, SIGKILL) }
                 Darwin.kill(process.processIdentifier, SIGKILL)
+                #else
+                process.terminate()
                 #endif
             }
         }

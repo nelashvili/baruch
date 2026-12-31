@@ -23,7 +23,8 @@ import kotlin.math.sqrt
 
 /**
  * Listens to a call, also with the app closed, and stays until its notes are written, so that Android lets them finish,
- * and for a while until the call is saved (AfterCall.kt). The next call can begin meanwhile. Nothing runs in between.
+ * and for a while until the call is saved (AfterCall.kt). The next call can begin meanwhile. Nothing runs in between. The notes of
+ * private calls are written on this phone, which takes minutes, so it also stays for those, whenever they are written.
  */
 class CallService : LifecycleService() {
     private val main = Handler(Looper.getMainLooper())
@@ -42,7 +43,9 @@ class CallService : LifecycleService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
+        baruch.onLocalBusy = ::rest
         when (intent?.action) {
+            WRITE -> { getSystemService(NotificationManager::class.java).createNotificationChannel(channel()); startForeground(NOTE, shown.takeIf { isRunning } ?: note(WRITING, canStop = false), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE) }
             STOP -> { isStopped = true; next = null }
             KEEP -> synchronized(this) { end.keepListening() }
             else -> {
@@ -54,32 +57,43 @@ class CallService : LifecycleService() {
                 }
             }
         }
+        // Those two only come to one that is already there.
+        if (intent?.action != STOP && intent?.action != KEEP) baruch.local.hasService = true
         rest()
         return START_NOT_STICKY
     }
 
+    override fun onDestroy() { super.onDestroy(); baruch.onLocalBusy = {}; baruch.local.hasService = false }
+
     private fun begin(roomOnly: Boolean) {
+        baruch.local.callBegins()
         isRunning = true; baruch.isInCall = true; isStopped = false; ending = Baruch.Ending.USER; end = CallEnd(); next = null; after.begin(); main.removeCallbacks(restLater)
         Usage.forgetProblems()
         getSystemService(NotificationManager::class.java).apply {
-            createNotificationChannel(NotificationChannel(CHANNEL, "During a call", NotificationManager.IMPORTANCE_LOW))
+            createNotificationChannel(channel())
             cancel(CallNews.NOTE)
         }
         startForeground(NOTE, note("Getting ready…"), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         awake.acquire(6 * 3_600_000L)
         baruch.onDone = ::finished
         baruch.onUnsaved = ::rest
+        baruch.onMadePrivate = { listening?.let { (what, since) -> update(what(true), since) } }
         baruch.listening = Listening(Listening.State.STARTING)
         thread(name = "call") { listen(roomOnly) }
     }
 
     /** Ends when there is nothing left to do. */
     private fun rest() {
-        val stage = after.next(isRunning, baruch.unsaved.isNotEmpty(), SystemClock.uptimeMillis())
+        val stage = after.next(isRunning, baruch.unsaved.isNotEmpty(), SystemClock.uptimeMillis(), writesHere = baruch.local.isBusy)
         if (stage == AfterCall.Next.WORK) return
+        if (stage == AfterCall.Next.WRITE) {
+            baruch.isInCall = false
+            if (!awake.isHeld) awake.acquire(6 * 3_600_000L)
+            return update(WRITING, canStop = false)
+        }
         if (awake.isHeld) awake.release()
         baruch.isInCall = false
-        if (stage == AfterCall.Next.REST) return stopSelf()
+        if (stage == AfterCall.Next.REST) { baruch.local.hasService = false; return stopSelf() }
         update("A call isn't saved yet", canStop = false)
         if (!main.hasCallbacks(restLater)) main.postDelayed(restLater, AfterCall.LONGEST)
     }
@@ -95,6 +109,7 @@ class CallService : LifecycleService() {
             baruch.listening = Listening()
             isRunning = false
             next?.let(::begin)
+            if (!isRunning) baruch.local.callIsOver()
             rest()
         }
     }
@@ -102,6 +117,7 @@ class CallService : LifecycleService() {
     /** What to tell the user if it didn't work. */
     private fun run(roomOnly: Boolean): String? {
         fun fails(code: UsageCode, why: String): String { Usage.problem(UsageArea.START, code, goesOn = false); return why }
+        if (baruch.choices.isPrivate && !CallCore.KNOWS_PRIVATE) return "This version of Baruch can't keep a call private. Pick something else under Notes and answers."
         if (!Speech.isSupported) return fails(UsageCode.PHONE_TOO_OLD, Speech.TOO_OLD)
         if (!app.models.isReady) return fails(UsageCode.MODELS_MISSING, "Baruch still needs its speech models. Open Baruch to get them.")
         val ready = app.helper.ensureRunning()
@@ -131,10 +147,13 @@ class CallService : LifecycleService() {
             baruch.listening = Listening(Listening.State.ON, isLoading = true)
             if (baruch.choices.showsPanel) panel.show()
         }
-        update(if (roomOnly) "Listening to the room" else "Listening to your $name call", since = startedAt)
+        val what = { isPrivate: Boolean -> listeningTo(name.takeIf { !roomOnly }, isPrivate) }
+        listening = what to startedAt
+        update(what(baruch.choices.isPrivate), since = startedAt)
         val recorder = Recorder(baruch.recordings.newFile(id), if (roomOnly) 1 else 2)
         val problem = try { transcribe(roomOnly, startedAt, ::kind, recorder) } catch (e: Exception) { Log.e(Helper.TAG, "The call", e); ending = Baruch.Ending.PROBLEM; Usage.problem(UsageArea.SOUND, UsageCode.OTHER, goesOn = false); "Something went wrong, and Baruch stopped listening." }
         val isWhole = recorder.finish()
+        listening = null
         // Whatever happened, or the next call would be taken for more of this one.
         main.post {
             after.writing += id
@@ -142,7 +161,7 @@ class CallService : LifecycleService() {
             if (!isWhole || recorder.hasFailed) Usage.problem(UsageArea.SAVING, UsageCode.RECORDING_NOT_SAVED)
             val isWanted = baruch.recordings.keepsNext
             AfterCall.lostSound(isWanted, isThere = baruch.recordings.settle(id, isWhole), hasFailed = recorder.hasFailed)?.let(::tell)
-            update("Writing the notes", canStop = false)
+            update(if (baruch.live?.isPrivate == true) "Saving the call" else "Writing the notes", canStop = false)
             baruch.end(ending)
             // In case no answer ever comes. Names and notes together give up sooner than this.
             main.postDelayed({ if (after.writing.remove(id)) rest() }, 5 * 60_000L)
@@ -153,7 +172,7 @@ class CallService : LifecycleService() {
     private fun transcribe(roomOnly: Boolean, startedAt: Long, kind: () -> Side.Kind?, recorder: Recorder): String? {
         // The language picked is for the notes. What is spoken is always recognized.
         val expected = when (baruch.choices.language) { "english" -> CallLanguage.ENGLISH; "hebrew" -> CallLanguage.HEBREW; else -> null }
-        val transcriber = LiveTranscriber(expected, baruch.choices.tellsVoicesApart, { Speech(app.models.folder) }) { baruch.heard(it, startedAt / 1000.0) }
+        val transcriber = LiveTranscriber(expected, baruch.choices.tellsVoicesApart, { baruch.local.notes.makeRoom(); Speech(app.models.folder) }) { baruch.heard(it, startedAt / 1000.0) }
         transcriber.onReady = { main.post { baruch.secondsToStart = ((System.currentTimeMillis() - startedAt) / 1000).toInt(); baruch.listening = baruch.listening.copy(isLoading = false) } }
         val problem = try { hear(roomOnly, startedAt, kind, transcriber, recorder) } finally {
             show(Listening(Listening.State.ENDING))
@@ -247,6 +266,8 @@ class CallService : LifecycleService() {
     // MARK: Its notification
 
     @Volatile private var shown: Notification? = null
+    /** What it says while a call goes on, by whether that is private, and since when. */
+    @Volatile private var listening: Pair<(Boolean) -> String, Long>? = null
     private fun update(text: String, since: Long? = null, canStop: Boolean = true) = getSystemService(NotificationManager::class.java).notify(NOTE, note(text, since, canStop))
     private fun note(text: String, since: Long? = null, canStop: Boolean = true): Notification = Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.note).setContentTitle(text)
         .setOngoing(true).setContentIntent(open(this)).setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
@@ -257,12 +278,20 @@ class CallService : LifecycleService() {
     companion object {
         /** Tests set it, so that nothing said in the room is heard, kept or sent. */
         @Volatile var mutesMe = false
-        private const val STOP = "stop"; private const val KEEP = "keep"; private const val ROOM = "room"
+        private const val STOP = "stop"; private const val KEEP = "keep"; private const val ROOM = "room"; private const val WRITE = "write"
+        private const val WRITING = "Writing the notes on this phone"
+        fun channel() = NotificationChannel(CHANNEL, "During a call", NotificationManager.IMPORTANCE_LOW)
+        /** `app` is null for people in one room. */
+        fun listeningTo(app: String?, isPrivate: Boolean) = (if (isPrivate) "Private: listening" else "Listening") + if (app == null) " to the room" else " to your $app call"
         const val CHANNEL = "call"; private const val NOTE = 10
         private const val LONGEST_WAIT = 15 * 60_000L
 
         fun intent(context: Context, roomOnly: Boolean = false) = Intent(context, CallService::class.java).putExtra(ROOM, roomOnly)
         fun start(context: Context, roomOnly: Boolean = false) { context.startForegroundService(intent(context, roomOnly)) }
+        /** For notes of private calls while no call goes on. Android refuses it when Baruch isn't on the screen; then WriteJob gives the time. */
+        fun write(context: Context) {
+            try { context.startForegroundService(Intent(context, CallService::class.java).setAction(WRITE)) } catch (e: IllegalStateException) { Log.i(Helper.TAG, "The notes are written without a notification") }
+        }
         fun stop(context: Context) { context.startService(Intent(context, CallService::class.java).setAction(STOP)) }
         fun keepListening(context: Context) { context.startService(Intent(context, CallService::class.java).setAction(KEEP)) }
         fun open(context: Context, call: String? = null): PendingIntent = PendingIntent.getActivity(context, call.hashCode(),

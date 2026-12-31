@@ -182,7 +182,7 @@ priv fn Json.as_flag(j: Json, at: u64, name: str) -> bool fails { Unreadable } {
     match j.nodes[at].token { .Yes => true, .No => false, _ => fail Unreadable { field: name.clone() } }
 }
 
-priv fn Json.as_list(j: Json, at: u64, name: str) -> Vec<u64> fails { Unreadable } {
+pub fn Json.as_list(j: Json, at: u64, name: str) -> Vec<u64> fails { Unreadable } {
     if j.nodes[at].token != .List { fail Unreadable { field: name.clone() } }
     let places: Vec<u64> = []
     let place = at + 1
@@ -193,7 +193,7 @@ priv fn Json.as_list(j: Json, at: u64, name: str) -> Vec<u64> fails { Unreadable
     places
 }
 
-priv fn Json.as_texts(j: Json, at: u64, name: str) -> Vec<str> fails { Unreadable } {
+pub fn Json.as_texts(j: Json, at: u64, name: str) -> Vec<str> fails { Unreadable } {
     let texts: Vec<str> = []
     for place in j.as_list(at, name)? { texts.push(j.as_text(place, name)?) }
     texts

@@ -1,0 +1,36 @@
+{
+ "id": "A0A0A0A0-0000-4000-8000-000000000003",
+ "isPrivate": true,
+ "isHebrew": false,
+ "language": "english",
+ "title": "Norwind talk PRIVOTTER",
+ "appName": "Zoom",
+ "userName": "Sam",
+ "participants": [
+  "Dana"
+ ],
+ "background": "",
+ "began": 819500000,
+ "duration": 600,
+ "notes": {
+  "summary": "",
+  "decisions": [],
+  "followUps": []
+ },
+ "final": {
+  "summary": "The PRIVOTTER discount for Norwind.",
+  "decisions": [
+   "PRIVOTTER"
+  ],
+  "actionItems": []
+ },
+ "transcript": [
+  {
+   "id": "A0A0A0A0-0000-4000-8000-000000000004",
+   "isMe": false,
+   "name": "Dana",
+   "time": 819500005,
+   "text": "The PRIVOTTER discount for Norwind and the launch."
+  }
+ ]
+}

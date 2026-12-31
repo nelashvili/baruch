@@ -1,0 +1,114 @@
+{
+ "about": "A call that becomes private halfway: what is said after that is never given to Claude, and the notes are the phone's.",
+ "userName": "Sam",
+ "start": {
+  "participants": "Dana",
+  "background": ""
+ },
+ "language": "english",
+ "shows": true,
+ "delete": false,
+ "end": 60,
+ "lines": [
+  {
+   "after": 3,
+   "me": false,
+   "text": "Hi Sam, this is Dana from Norwind.",
+   "seconds": 3,
+   "voice": 1
+  },
+  {
+   "after": 8,
+   "me": false,
+   "text": "When exactly do you plan to launch the new version?",
+   "seconds": 4,
+   "voice": 1
+  },
+  {
+   "after": 35,
+   "me": false,
+   "text": "Now that it is private, the word is PRIVHERON. What do you think about it, and when can we talk?",
+   "seconds": 4,
+   "voice": 1
+  },
+  {
+   "after": 42,
+   "me": true,
+   "text": "PRIVHERON is fine with me.",
+   "seconds": 3
+  },
+  {
+   "after": 50,
+   "me": false,
+   "text": "Then what is the price of PRIVHERON today?",
+   "seconds": 3,
+   "voice": 1
+  }
+ ],
+ "does": [
+  {
+   "after": 30,
+   "do": "answerNow"
+  },
+  {
+   "after": 30,
+   "do": "makePrivate"
+  },
+  {
+   "after": 45,
+   "do": "answerNow"
+  }
+ ],
+ "then": [
+  {
+   "after": 1,
+   "do": "open"
+  }
+ ],
+ "replies": [
+  {
+   "kind": "answer",
+   "has": "plan to launch",
+   "in": "question",
+   "reply": "ANSWERBEFORE is our plan."
+  }
+ ],
+ "local": {
+  "after": 1,
+  "final": {
+   "title": "Private launch plan",
+   "summary": [
+    "Dana and Sam agreed on the PRIVHERON report.",
+    "It is due on Friday."
+   ],
+   "decisions": [
+    "The report comes first."
+   ],
+   "actionItems": [
+    {
+     "task": "Send the PRIVHERON report",
+     "owner": "Sam",
+     "due": "Friday"
+    }
+   ]
+  }
+ },
+ "expects": {
+  "requests": {
+   "answer": 1
+  },
+  "shown": [
+   "ANSWERBEFORE"
+  ],
+  "local": {
+   "final": 1
+  },
+  "saved": [
+   "Private launch plan",
+   "The report comes first.",
+   "PRIVHERON"
+  ],
+  "private": true,
+  "privateAfter": 30
+ }
+}

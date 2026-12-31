@@ -304,6 +304,10 @@ public struct ClaudeCLI: Assistant {
         /// a lookup for a question don't get them, so they may read here.
         static let savedCalls = "Read(~/Library/Application Support/Baruch/Calls/**)"
 
+        /// Private calls are for no AI, whichever run it is, and also not from the Trash. So the ending of their names says what they are.
+        package static let privateFolder = "PrivateCalls", privateEnding = "baruch-private.json"
+        static let privateCalls = ["Read(~/Library/Application Support/Baruch/\(privateFolder)/**)", "Read(//**/*.\(privateEnding))"]
+
         var arguments: [String] { arguments(searchesWeb: false) }
 
         func arguments(searchesWeb: Bool, isSideAgent: Bool = false) -> [String] {
@@ -315,7 +319,7 @@ public struct ClaudeCLI: Assistant {
                 "--permission-mode", "dontAsk",
             ]
             if supportsPermissionPrompts { arguments += ["--permission-prompts", "none"] }
-            let deniedPaths = Self.expandedDeniedReads(Self.deniedReads + (isSideAgent ? [Self.savedCalls] : []))
+            let deniedPaths = Self.expandedDeniedReads(Self.deniedReads + Self.privateCalls + (isSideAgent ? [Self.savedCalls] : []))
             arguments += [
                 "--allowedTools", (files + mcpTools.filter { !offWeb.contains($0) }).joined(separator: ","),
                 "--disallowedTools", (Self.deniedBuiltInTools + ["WebFetch"] + deniedPaths + (isUnlocked ? offWeb : denyPatterns + deniedMCPTools)).joined(separator: ","),

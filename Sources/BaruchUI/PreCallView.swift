@@ -50,7 +50,7 @@ public struct PreCallView: View {
         .scrollBounceBehavior(.basedOnSize)
         .defaultScrollAnchor(.center, for: .alignment)
         .background(Theme.window)
-        .modifier(TakesFiles(actions: actions.files, isPicking: $isPicking))
+        .modifier(TakesFiles(actions: isPrivate ? nil : actions.files, isPicking: $isPicking))
         .tint(Theme.accent)
     }
 
@@ -80,7 +80,7 @@ public struct PreCallView: View {
                 }
                 Divider().overlay(Theme.border)
             }
-            row("Notes and answers", detail: Text("\(setup.provider.label) gets the live transcript.")) {
+            row("Notes and answers", detail: isPrivate ? Text("Nothing said leaves this Mac. Transcript now, notes after the call.") : Text("\(setup.provider.label) gets the live transcript.")) {
                 Picker("Notes and answers", selection: $setup.provider) {
                     ForEach(AssistantProvider.allCases) { Text($0.label).tag($0) }
                 }
@@ -88,7 +88,7 @@ public struct PreCallView: View {
                 .disabled(model.isStarting || model.isWaiting)
             }
             // Off, there is nothing to see during the call but the transcript, so that is said before it.
-            if !setup.isProactive {
+            if !setup.isProactive, !isPrivate {
                 Text("Proactive mode is off. The notes come after the call.")
                     .font(.system(size: 11)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 16).padding(.bottom, 10)
@@ -111,7 +111,7 @@ public struct PreCallView: View {
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
-            .help("Optional. Helps \(Brand.name) suggest better answers.")
+            .help(isPrivate ? "Optional. Helps with the notes, and stays on this Mac." : "Optional. Helps \(Brand.name) suggest better answers.")
             .accessibilityLabel("Your name and background").accessibilityValue(showsDetails ? "Expanded" : "Collapsed")
             if showsDetails {
                 Divider().overlay(Theme.border)
@@ -119,7 +119,8 @@ public struct PreCallView: View {
                 Divider().overlay(Theme.border)
                 background
             }
-            if let files = actions.files {
+            // Only answers and lookups use them, and a private call has neither.
+            if let files = actions.files, !isPrivate {
                 Divider().overlay(Theme.border)
                 row("Files", detail: setup.isProactive ? Text("\(Brand.name) looks in them when the talk needs it.") : Text("\(Brand.name) looks in them when you ask.")) {
                     Button("Add…") { isPicking = true }.buttonStyle(PillButtonStyle()).accessibilityLabel("Add files…")
@@ -179,7 +180,7 @@ public struct PreCallView: View {
                 .frame(height: 68)
                 .overlay(alignment: .topLeading) {
                     if setup.background.isEmpty {
-                        Text(actions.files == nil ? "Who's on the call, what it's about, numbers you may need…" : "Who's on the call, what it's about, numbers you may need, the path of a file…")
+                        Text(actions.files == nil || isPrivate ? "Who's on the call, what it's about, numbers you may need…" : "Who's on the call, what it's about, numbers you may need, the path of a file…")
                             .font(.system(size: 13)).foregroundStyle(Theme.muted)
                             .padding(.leading, 5)
                             .allowsHitTesting(false).accessibilityHidden(true)
@@ -264,10 +265,11 @@ public struct PreCallView: View {
     }
 
     private var selectedApp: MeetingApp? { setup.microphoneOnly ? nil : model.apps.first { $0.id == setup.appID ?? model.automaticApp?.id } }
+    private var isPrivate: Bool { setup.provider == .private }
     private var hasClaude: Bool {
         switch model.account {
         case .notInstalled, .notLoggedIn, .unavailable: false
-        case .checking, .signedIn: true
+        case .checking, .signedIn, .notNeeded: true
         }
     }
     private var canStart: Bool {

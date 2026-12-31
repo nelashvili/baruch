@@ -30,9 +30,8 @@ final class LazyWhisper: @unchecked Sendable {
 
 /// Runs whisper.cpp's server on this Mac so the model loads once per call. Listens on localhost only.
 final class WhisperServer: @unchecked Sendable {
-    private let process: Process
-    private let lifeline: Pipe
-    private let endpoint: URL
+    private let server: LocalServer
+    private var endpoint: URL { server.endpoint }
 
     static func start(language: String, model: URL) async throws -> WhisperServer {
         guard let binary = HebrewModel.serverBinary else { throw TranscriberError(.whisperMissing, String(localized: "Whisper is not installed.")) }
@@ -40,30 +39,17 @@ final class WhisperServer: @unchecked Sendable {
     }
 
     static func start(binary: String, language: String, model: URL) async throws -> WhisperServer {
-        let server = try WhisperServer(binary: binary, model: model, language: language, port: freePort())
+        let server = try WhisperServer(binary: binary, model: model, language: language)
         do { try await server.waitUntilReady() } catch { server.stop(); throw error }
         return server
     }
 
-    private init(binary: String, model: URL, language: String, port: UInt16) throws {
-        endpoint = URL(string: "http://127.0.0.1:\(port)")!
-        process = Process()
-        lifeline = Pipe()
-        // The shell ends the server when our end of the pipe closes, even if the app crashes, and ends itself when the
-        // server does, which is how `waitUntilReady` notices.
-        process.executableURL = URL(fileURLWithPath: "/bin/sh")
-        process.arguments = ["-c", "exec 3<&0; \"$@\" 3<&- & server=$!; { read _ <&3; kill $server; } & wait $server; kill $!", "sh",
-                             binary, "-m", model.path, "-l", language,
-                             "--host", "127.0.0.1", "--port", String(port), "-sns"]
-        // Another program the app starts must not keep the pipe open.
-        _ = fcntl(lifeline.fileHandleForWriting.fileDescriptor, F_SETFD, FD_CLOEXEC)
-        process.standardInput = lifeline
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
-        try process.run()
+    private init(binary: String, model: URL, language: String) throws {
+        guard let port = LocalServer.freePort() else { throw TranscriberError(.noPort, String(localized: "No free port for Whisper.")) }
+        server = try LocalServer(binary: binary, port: port, arguments: ["-m", model.path, "-l", language, "--host", "127.0.0.1", "--port", String(port), "-sns"])
     }
 
-    func stop() { try? lifeline.fileHandleForWriting.close() }
+    func stop() { server.stop() }
 
     /// Transcribes 16 kHz mono samples. `speech` is how sure `SpeechCheck` was that anyone spoke. Gives an empty text
     /// when Whisper seems to have made it up.
@@ -148,30 +134,7 @@ final class WhisperServer: @unchecked Sendable {
     }
 
     private func waitUntilReady() async throws {
-        let deadline = ContinuousClock.now + .seconds(60)
-        while process.isRunning, ContinuousClock.now < deadline {
-            if let (_, response) = try? await URLSession.shared.data(from: endpoint),
-               (response as? HTTPURLResponse)?.statusCode == 200 { return }
-            try await Task.sleep(for: .milliseconds(200))
-        }
-        throw TranscriberError(.whisperNotStarted, String(localized: "Whisper did not start."))
-    }
-
-    private static func freePort() throws -> UInt16 {
-        let fd = socket(AF_INET, SOCK_STREAM, 0)
-        guard fd >= 0 else { throw TranscriberError(.noPort, String(localized: "No free port for Whisper.")) }
-        defer { close(fd) }
-        var address = sockaddr_in()
-        address.sin_family = sa_family_t(AF_INET)
-        address.sin_addr.s_addr = inet_addr("127.0.0.1")
-        var length = socklen_t(MemoryLayout<sockaddr_in>.size)
-        let ok = withUnsafeMutablePointer(to: &address) {
-            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                bind(fd, $0, length) == 0 && getsockname(fd, $0, &length) == 0
-            }
-        }
-        guard ok else { throw TranscriberError(.noPort, String(localized: "No free port for Whisper.")) }
-        return UInt16(bigEndian: address.sin_port)
+        guard try await server.isReady(within: .seconds(60)) else { throw TranscriberError(.whisperNotStarted, String(localized: "Whisper did not start.")) }
     }
 
     private static func wav(_ samples: [Float]) -> Data {

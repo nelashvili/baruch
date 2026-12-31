@@ -22,6 +22,8 @@ public struct LiveCallActions {
     public var translate: (@MainActor (LanguageSetting?) -> Void)?
     /// The languages that `LiveTranslation.State.needsDownload` asked for are there now.
     public var translationDownloaded: (@MainActor () -> Void)?
+    /// Keeps the rest of the call from every AI. There is no way back.
+    public var makePrivate: (@MainActor () -> Void)?
 
     /// `share(nil)` means the user stopped presenting.
     public init(stop: @escaping @MainActor () -> Void, answerNow: @escaping @MainActor () -> Void, updateNotes: @escaping @MainActor () -> Void,
@@ -60,6 +62,7 @@ public struct LivePanelView: View {
     /// The result the user put away. The next one shows again.
     @State private var hiddenLookup: LookedUp.ID?
     @State private var isPicking = false
+    @State private var asksToMakePrivate = false
     private let foldDelay: Double
     private struct FoldKey: Equatable { let id: UUID, isSpent: Bool }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -80,7 +83,7 @@ public struct LivePanelView: View {
                 // In a short window this part scrolls, or it would push the header and the footer out.
                 FadingScroll(newest: call.currentAnswerID ?? call.answers.last?.id) {
                     VStack(spacing: 0) {
-                        answersSwitch
+                        if call.isPrivate { privacyNote } else { answersSwitch }
                         if let reason = call.microphoneOnly { microphoneOnly(reason).padding(.horizontal, 16).padding(.bottom, 10) }
                         ForEach(call.problems, id: \.self) {
                             ProblemBanner($0, compact: true, onFix: actions.fix).padding(.horizontal, 12).padding(.bottom, 10)
@@ -158,6 +161,12 @@ public struct LivePanelView: View {
             } else if awaitsTranslation { tab = .translation }
         }
         .modifier(TakesFiles(actions: takesFiles ? actions.files : nil, isPicking: $isPicking))
+        .alert("Make this call private?", isPresented: $asksToMakePrivate) {
+            Button("Make Private") { actions.makePrivate?() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("From now on nothing said goes to an AI. Its notes and answers so far are deleted, and this Mac writes the notes after the call. What was already sent can't be taken back, and you can't undo this.")
+        }
         .tint(Theme.accent)
     }
 
@@ -172,11 +181,17 @@ public struct LivePanelView: View {
 
     // MARK: Tabs
 
-    private var shownTab: Tab { tab == .translation && !call.translation.isShown ? .transcript : tab }
+    private var shownTab: Tab {
+        switch tab {
+        case .translation where !call.translation.isShown: .transcript
+        case .notes where call.isPrivate: .transcript  // There are none during the call.
+        default: tab
+        }
+    }
 
     private var tabs: some View {
         HStack(spacing: 8) {
-            PillTabs(title: "Show", options: [(String(localized: "Summary"), .notes), (String(localized: "Transcript"), .transcript)]
+            PillTabs(title: "Show", options: (call.isPrivate ? [] : [(String(localized: "Summary"), Tab.notes)]) + [(String(localized: "Transcript"), .transcript)]
                 + (call.translation.isShown ? [(String(localized: "Translation"), Tab.translation)] : []),
                      selection: Binding { shownTab } set: { tab = $0 })
                 .fixedSize()
@@ -282,6 +297,25 @@ public struct LivePanelView: View {
         .padding(.horizontal, 16).padding(.bottom, 10)
     }
 
+    /// Always in sight, in place of the switch for what an AI does.
+    private var privacyNote: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Image(systemName: "lock.fill").font(.system(size: 11)).foregroundStyle(Theme.brandText).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Private").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.text)
+                Group {
+                    if case .since(let name) = call.privacy {
+                        Text("Nothing more leaves this Mac. What \(name) already got can't be taken back. The notes come after the call.")
+                    } else { Text("Nothing said leaves this Mac. The notes come after the call.") }
+                }
+                .font(.system(size: 11)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 16).padding(.bottom, 10)
+        .accessibilityElement(children: .combine)
+    }
+
     private var proactiveDetail: Text {
         Text("Suggests answers and keeps a summary as people talk. Off, the notes come after the call.")
     }
@@ -310,13 +344,17 @@ public struct LivePanelView: View {
 
     private var menu: some View {
         Menu {
-            Button("Answer what was just said", action: actions.answerNow).disabled(!canAsk)
+            if !call.isPrivate {
+                Button("Answer what was just said", action: actions.answerNow).disabled(!canAsk)
+            }
             if call.answers.count > 1 {
                 Button("Earlier answer") { stepAnswer(by: -1) }.disabled(answerIndex == 0)
                 Button("Later answer") { stepAnswer(by: 1) }.disabled(answerIndex == call.answers.count - 1)
             }
-            Divider()
-            Button("Update the summary now", action: actions.updateNotes).disabled(!canAsk || call.isUpdatingNotes)
+            if !call.isPrivate {
+                Divider()
+                Button("Update the summary now", action: actions.updateNotes).disabled(!canAsk || call.isUpdatingNotes)
+            }
             if let pause = actions.pause { Button("Pause listening", action: pause).disabled(call.status != .listening) }
             if !call.lookupPlaces.isEmpty, let setLooksThingsUp = actions.setLooksThingsUp {
                 Section("For this call only") {
@@ -347,6 +385,7 @@ public struct LivePanelView: View {
                 }
             }
             Divider()
+            if actions.makePrivate != nil, !call.isPrivate { Button("Make This Call Private…") { asksToMakePrivate = true }.disabled(call.status == .preparing) }
             SettingsLink { Text("Settings…") }
         } label: {
             Label("More", systemImage: "ellipsis")

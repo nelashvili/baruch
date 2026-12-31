@@ -37,7 +37,7 @@ pub fn Phone.new(up: SetUp, ms: i64, date: f64) -> Phone {
     let world = World {
         settings: up.settings.clone(), ms, date, zone: up.zone.clone(), seed: up.seed, made: 0, folder: up.folder.clone(), transcripts: up.transcripts.clone(), last_request: 0,
         last_session: 0, current: 1, open: [], queue: [], out: [], left_over: [], files_left_over: [], told: Told.new(), entries: [], is_loaded: false, unreadable: 0, problem: .None, unsaved: [], saves_again_at: .None, overs: [],
-        failures: [], writings: [], my_voice: .None, has_my_voice: false, finders: Finders.none(), level: 0, is_careful: false,
+        failures: [], writings: [], asked_again: [], failed_here: [], private_rests_until: 0, private_tries: 0, my_voice: .None, has_my_voice: false, finders: Finders.none(), level: 0, is_careful: false,
     }
     let first = Session.new(mut world, "")
     Phone { world, sessions: [first], open: .None, query: "", news_at: .Some(ms), rests_until: 0, sent: [[0u8; 32], [0u8; 32], [0u8; 32], [0u8; 32]] }
@@ -63,6 +63,7 @@ pub fn Phone.step(mut p: Phone, event: Event, level: u64) {
         .Zone { json } => if zone_in(json) is .Some(zone) { p.world.zone = zone },
         .Tick => p.pass_time(level),
     }
+    p.hold_private_notes()
     if level < CAREFUL { p.go_on() }
     p.clear_up()
     if p.news_at is .None { p.news_at = .Some(p.world.ms + 100) }
@@ -88,7 +89,7 @@ priv fn Phone.go_on(mut p: Phone) {
         for i in 0..p.sessions.len() {
             if p.sessions[i].translates_until is .Some(until) && (p.world.ms >= until || !p.sessions[i].translations.has_lines_left()) { p.sessions[i].finish_translating(mut p.world) }
         }
-        if !p.begin_final_notes() { break }
+        if !p.begin_final_notes() && !p.begin_private_notes() { break }
     }
     p.world.settle()
 }
@@ -100,6 +101,11 @@ priv fn Phone.begin_final_notes(mut p: Phone) -> bool {
         if !one.is_ready || one.session != 0 || one.is_written is .Some(_) { continue }
         let .Some(call) = p.world.call(one.id) else {
             // Deleted meanwhile.
+            p.world.writings[i].is_written = .Some(false)
+            return true
+        }
+        if call.is_private {
+            // Those have a way of their own, and aren't written here.
             p.world.writings[i].is_written = .Some(false)
             return true
         }
@@ -178,6 +184,8 @@ pub enum Due {
     /// Of a call that couldn't be saved when it ended.
     End { session: u64 }
     Unsaved
+    /// The notes of a private call can begin. `go_on` sees to it.
+    PrivateNotes
 }
 
 priv fn sooner(mut best: Option<(i64, Due)>, at: Option<i64>, due: Due) {
@@ -206,6 +214,7 @@ priv fn Phone.next_due(p: Phone) -> Option<(i64, Due)> {
         sooner(mut best, s.ends_at, .End { session: s.key })
     }
     sooner(mut best, p.world.saves_again_at, .Unsaved)
+    sooner(mut best, if p.next_private() is .Some(_) { .Some(p.world.private_rests_until) } else { .None }, .PrivateNotes)
     best
 }
 
@@ -250,7 +259,7 @@ priv fn Phone.pass_time(mut p: Phone, level: u64) {
             .Topic { session } => p.with(session) { mut s, mut w => s.tell_topics(mut w, .Tick, .None) },
             .Translation { session } => p.with(session) { mut s, mut w => s.tell_translations(mut w, .Tick) },
             .Names { session } => p.with(session) { mut s, mut w => s.give_up_last_look(mut w) },
-            .LastWords => {}
+            .LastWords | .PrivateNotes => {}
             .End { session } => p.with(session) { mut s, mut w => s.end(mut w, true) },
             .Unsaved => p.world.save_again(.None),
         }
@@ -311,6 +320,7 @@ pub fn Json.settings(j: Json, at: u64) -> Settings fails { Unreadable } {
         user_name: j.text(at, "userName")?, is_proactive: j.flag(at, "isProactive")?, looks_things_up: j.flag(at, "looksThingsUp")?, searches_web: j.flag(at, "searchesWeb")?,
         writes_briefing: j.flag(at, "writesBriefing")?, tells_voices_apart: j.flag(at, "tellsVoicesApart")?, translates_with_assistant: j.flag(at, "translatesWithAssistant")?,
         has_key: j.flag(at, "hasKey")?, key_number: if j.find(at, "keyNumber") is .Some(_) { j.whole(at, "keyNumber")? } else { 0 }, monthly_limit: j.maybe_number(at, "monthlyLimit")?, account_tools: j.texts(at, "accountTools")?,
+        has_local_model: j.maybe_flag(at, "hasLocalModel")? ?? false,
     }
 }
 
@@ -323,6 +333,7 @@ priv fn Json.start(j: Json, at: u64) -> Start fails { Unreadable } {
     Start {
         id: j.id(at, "id")?, app_name: j.text(at, "appName")?, participants: j.texts(at, "participants")?, background: j.text(at, "background")?,
         language: j.maybe_language(at, "language")?, microphone_only: j.flag(at, "microphoneOnly")?,
+        is_private: j.maybe_flag(at, "isPrivate")? ?? false,
     }
 }
 
@@ -374,9 +385,9 @@ priv struct Command {
     line: Option<Heard>
 }
 
-priv const COMMANDS: [str; 20] = [
+priv const COMMANDS: [str; 21] = [
     "setUp", "settings", "start", "line", "stop", "answerNow", "updateNotes", "lookUp", "renameSpeaker", "renameCall", "delete", "writeNotes", "open", "search", "share", "addFile",
-    "removeFile", "forgetVoice", "translate", "saveAgain",
+    "removeFile", "forgetVoice", "translate", "saveAgain", "makePrivate",
 ]
 
 priv fn command_in(json: [u8]) -> Command fails { Unreadable } {
@@ -406,6 +417,8 @@ priv fn Phone.do_command(mut p: Phone, c: Command) {
         let old = p.world.settings.clone()
         if new == old { return }
         p.world.settings = new.clone()
+        // Nothing in a call goes by that one.
+        if new == (Settings { has_local_model: new.has_local_model, ..old.clone() }) { return }
         if is_careful { p.sessions[last].settings_changed_carefully(p.world, old) } else { p.sessions[last].settings_changed(mut p.world, old) }
     } else if c.kind == "start" {
         let .Some(start) = c.start else { return }
@@ -425,6 +438,8 @@ priv fn Phone.do_command(mut p: Phone, c: Command) {
         p.sessions.push(s)
     } else if c.kind == "line" {
         if c.line is .Some(line) { p.sessions[last].hear(mut p.world, line) }
+    } else if c.kind == "makePrivate" {
+        p.sessions[last].make_private(mut p.world)
     } else if c.kind == "stop" {
         let ending = c.text ?? "user"
         if !["user", "by_itself", "app_quit", "baruch_quit", "problem"].to_vec().contains(ending) { ending = "user" }
@@ -484,6 +499,7 @@ priv fn Phone.do_more(mut p: Phone, c: Command, last: u64) {
     } else if c.kind == "writeNotes" {
         let .Some(id) = c.id else { return }
         if !p.world.has_call(id) { return }
+        if p.world.is_private(id) { return p.world.write_privately(id) }
         if id == p.sessions[last].call && p.sessions[last].stage == .Idle { return p.sessions[last].write_final(mut p.world, false) }
         if p.world.is_writing(id) { return }
         if p.world.call(id) is .Some(call) && call.final_notes is .None { p.world.start_writing(id, 0, false) }

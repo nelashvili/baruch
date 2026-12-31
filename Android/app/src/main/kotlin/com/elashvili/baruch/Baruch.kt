@@ -17,7 +17,10 @@ class Baruch(private val context: Context) {
     val accounts = Accounts(context, PastCalls(File(context.filesDir, "calls")) { nowId })
     val choices = Choices(context.getSharedPreferences("choices", Context.MODE_PRIVATE))
     val claude = Claude({ secrets["claude"] }, spending, { choices.model }) { accounts.tools() }
-    private val shared = SharedCall(claude)
+    /** The notes of private calls. */
+    val localPhone = LocalPhone(context, this)
+    val local = LocalWork(localPhone)
+    private val shared = SharedCall(Routes(claude, local.notes))
     var inCall by mutableStateOf(InCall(choices.isProactive, choices.looksThingsUp, choices.searchesWeb)); private set
 
     var live by mutableStateOf<Live?>(null); private set
@@ -36,11 +39,12 @@ class Baruch(private val context: Context) {
     var myLevel by mutableFloatStateOf(0f)
     var theirLevel by mutableFloatStateOf(0f)
     /** Baruch's own window is in front, so the panel would only cover it. */
-    var isInFront by mutableStateOf(false)
+    var isInFront by mutableStateOf(false); private set
+    fun isInFront(new: Boolean) { isInFront = new; local.isInFront = new }
     /** From the start of a call until its notes are written. */
     var isInCall = false
     /** Something would be lost if Baruch ended now. */
-    val isWorking get() = isInCall || isWriting
+    val isWorking get() = isInCall || isWriting || local.isBusy
     private var isWriting = false
     /** Something typed, added or chosen for the next call, which isn't saved anywhere. */
     val hasDraft get() = participants.isNotEmpty() || background.isNotEmpty() || !live?.files.isNullOrEmpty() || recordings.keepsNext
@@ -61,6 +65,10 @@ class Baruch(private val context: Context) {
     /** Called when a call is over. `unsaved` says if it isn't on the disk. */
     var onDone: (Over) -> Unit = {}
     val overNotes = OverNotes(context, this)
+    /** Called when the model on this phone begins to write, or has stopped. */
+    var onLocalBusy: () -> Unit = {}
+    /** Called when the call going on has become private. */
+    var onMadePrivate: () -> Unit = {}
     /** Called when `unsaved` has changed. */
     var onUnsaved: () -> Unit = {}
     /** For checks: all news as it comes. */
@@ -70,27 +78,33 @@ class Baruch(private val context: Context) {
         shared.onNews = ::receive
         Usage.isInCall = { live?.isOn == true }
         claude.onKeyRefused = { key -> android.os.Handler(android.os.Looper.getMainLooper()).post { if (key == secrets["claude"]) isKeyRefused = true } }
+        local.onMayWrite = ::tellInCall
+        local.onBusy = { if (!local.isBusy) overNotes.localRests(); onLocalBusy() }
+        context.app.models.forNotes.onChange = local::look
         shared.setUp(context.filesDir, settings())
     }
 
     private fun receive(kind: String, json: JSONObject) {
         spy(kind, json)
         when (kind) {
-            "live" -> live = Live(json)
+            "live" -> { val was = live; live = Live(json); if (live!!.isPrivate) makingPrivate.isDone(); if (live!!.isPrivate && was?.isPrivate == false && was.id == live!!.id) onMadePrivate() }
             "lines" -> lines = json.list("lines") { Said(it.getString("id"), it.getBoolean("isMe"), java.time.Instant.ofEpochMilli((it.getDouble("time") * 1000).toLong()), it.getString("text"), it.text("name"), it.text("translation")) }
             "usage" -> Usage.shared(json, if (json.getString("name") != "call_ended") emptyMap() else mapOf(
                 UsageKey.HEBREW_MODEL to UsageValue.flag(context.app.models.hasHebrew), UsageKey.SECONDS_TO_START to UsageValue.number(secondsToStart),
                 // Roughly those of both: the shared code tells only its range.
                 UsageKey.PROBLEMS to (UsageValue.shared(json.getJSONObject("values").optString("problems").takeIf { it != "0" }) ?: amount(Usage.problemCount))))
-            "calls" -> { calls = json.list("calls", ::PastCall); isWriting = json.getBoolean("isWriting"); libraryProblem = LibraryProblem.of(json); val wasLoaded = isLoaded; isLoaded = json.getBoolean("isLoaded"); savedCalls = if (json.getString("query").isEmpty()) calls.size else savedCalls; tellOpened(); tellUnsaved(json.texts("unsaved").toSet()); if (isLoaded && !wasLoaded) overNotes.correct() }
+            "calls" -> { calls = json.list("calls", ::PastCall); isWriting = json.getBoolean("isWriting"); libraryProblem = LibraryProblem.of(json); val wasLoaded = isLoaded; isLoaded = json.getBoolean("isLoaded"); savedCalls = if (json.getString("query").isEmpty()) calls.size else savedCalls; tellOpened(); tellUnsaved(json.texts("unsaved").toSet()); if (isLoaded && json.getString("query").isEmpty()) local.saw(calls); if (isLoaded && !wasLoaded) overNotes.correct() }
             "report" -> report = Report(json)
             "shared" -> onShared(json)
             "fileProblem" -> notice = "${json.getString("name")}: ${json.getString("why")}"
             "done" -> {
                 val id = json.getString("id")
                 tellUnsaved(if (json.optBoolean("isUnsaved")) unsaved + id else unsaved - id)
-                onDone(Over(id, json.getBoolean("isSaved"), json.getBoolean("isWritten"), json.text("title"), json.optBoolean("isNamed"), json.text("began")?.toDouble()?.let(::instant)))
+                val isPrivate = json.optBoolean("isPrivate")
+                if (isPrivate) local.ended(json.getBoolean("isSaved"))
+                onDone(Over(id, json.getBoolean("isSaved"), json.getBoolean("isWritten"), json.text("title"), json.optBoolean("isNamed"), json.text("began")?.toDouble()?.let(::instant), isPrivate))
             }
+            "notesWritten" -> { val id = json.getString("id"); local.wrote(id); overNotes.written(Over(id, isSaved = true, isWritten = true, json.text("title"), json.optBoolean("isNamed"), calls.find { it.id == id }?.began, isPrivate = true)) }
         }
     }
 
@@ -133,6 +147,7 @@ class Baruch(private val context: Context) {
     private fun settings(): JSONObject = JSONObject().put("userName", choices.userName).put("isProactive", choices.isProactive).put("looksThingsUp", choices.looksThingsUp)
         .put("searchesWeb", choices.searchesWeb).put("writesBriefing", choices.writesBriefing).put("tellsVoicesApart", choices.tellsVoicesApart)
         .put("translatesWithAssistant", choices.translatesCalls).put("monthlyLimit", spending.limit)
+        .put("hasLocalModel", local.mayWrite)
         .put("hasKey", secrets["claude"] != null).put("keyNumber", keyNumber).put("accountTools", org.json.JSONArray(accounts.tools().map { it.name }))
 
     /** After any choice changed. */
@@ -168,17 +183,23 @@ class Baruch(private val context: Context) {
 
     // MARK: The call going on
 
+    /** Claude can't be asked, and is what the user picked. */
+    val lacksKey get() = !hasKey && !choices.isPrivate
+
     fun begin(id: String, appName: String, app: UsageApp, microphoneOnly: Boolean) {
-        secondsToStart = 0
+        secondsToStart = 0; makingPrivate.isDone()
         inCall = InCall(choices.isProactive, choices.looksThingsUp, choices.searchesWeb)  // The last call may have had its own.
         tellInCall()
         val people = participants.split(',', '\n').map(String::trim).filter(String::isNotEmpty)
+        // By what is picked now, and for as long as there is this call.
+        val isPrivate = choices.isPrivate && CallCore.KNOWS_PRIVATE
         shared.send("start", "start" to JSONObject().put("id", id).put("appName", appName).put("participants", org.json.JSONArray(people)).put("background", background.trim())
-            .put("language", choices.language.takeIf { it != "automatic" } ?: JSONObject.NULL).put("microphoneOnly", microphoneOnly))
+            .put("language", choices.language.takeIf { it != "automatic" } ?: JSONObject.NULL).put("microphoneOnly", microphoneOnly)
+            .apply { if (isPrivate) put("isPrivate", true) })
         nowId = id
         Usage.tell(UsageEvent.CALL_STARTED, UsageKey.APP to UsageValue.name(app), UsageKey.LANGUAGE to UsageValue.name(UsageLanguage.of(choices.language)),
-            UsageKey.PROACTIVE to UsageValue.flag(choices.isProactive), UsageKey.LOOKS_THINGS_UP to UsageValue.flag(choices.looksThingsUp), UsageKey.SEARCHES_WEB to UsageValue.flag(choices.searchesWeb),
-            UsageKey.TRANSLATES_WITH_AI to UsageValue.flag(choices.translatesCalls), UsageKey.SIGNED_IN to UsageValue.flag(hasKey),
+            UsageKey.PROACTIVE to UsageValue.flag(choices.isProactive && !isPrivate), UsageKey.LOOKS_THINGS_UP to UsageValue.flag(choices.looksThingsUp && !isPrivate), UsageKey.SEARCHES_WEB to UsageValue.flag(choices.searchesWeb && !isPrivate),
+            UsageKey.TRANSLATES_WITH_AI to UsageValue.flag(choices.translatesCalls && !isPrivate), UsageKey.SIGNED_IN to UsageValue.flag(hasKey),
             UsageKey.HAS_NAMES to UsageValue.flag(people.isNotEmpty()), UsageKey.HAS_BACKGROUND to UsageValue.flag(background.isNotBlank()), UsageKey.FILES to amount(live?.files?.size ?: 0))
         participants = ""; background = ""
     }
@@ -189,8 +210,15 @@ class Baruch(private val context: Context) {
         .apply { if (line.voice != null) put("voice", org.json.JSONArray().apply { line.voice.forEach { put(it.toDouble()) } }) })
 
     /** `ending` is one of CallTally.Ending. */
-    fun end(ending: Ending) = shared.send("stop", "text" to ending.told)
+    fun end(ending: Ending) {
+        live?.let { if (it.isPrivate && it.id != null && it.began != null) local.ends(it.id, (System.currentTimeMillis() - it.began.toEpochMilli()) / 1000.0) }
+        shared.send("stop", "text" to ending.told)
+    }
     enum class Ending { USER, BY_ITSELF, PROBLEM }
+    /** The call going on. There is no way back. */
+    fun makePrivate() = makingPrivate.begin()
+    val makingPrivate = MakingPrivate({ shared.send("makePrivate") }, { live?.isPrivate == true || live?.isOn != true }, { isHeld -> if (isHeld) claude.hold() else claude.goOn() }) { wait, what ->
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(what, wait) }
     fun answerNow() = shared.send("answerNow")
     fun lookUp() = shared.send("lookUp")
     /** "english", "hebrew", or null to stop. For the call going on. */

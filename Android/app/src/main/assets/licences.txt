@@ -7,6 +7,8 @@ spake2-android, Muntashir Al-Islam. GNU LGPL 3.0. It is used unchanged: https://
 Conscrypt, The Android Open Source Project. Apache License 2.0
 Bouncy Castle, The Legion of the Bouncy Castle. MIT License
 Anthropic Java SDK, Anthropic. Apache License 2.0
+LiteRT-LM and LiteRT, Google. Apache License 2.0. What they are built with: https://github.com/google-ai-edge/LiteRT-LM
+Gson, Google. Apache License 2.0
 OkHttp and Okio, Square. Apache License 2.0
 Jackson, FasterXML. Apache License 2.0
 Kotlin, JetBrains. Apache License 2.0
@@ -25,6 +27,9 @@ Whisper large-v3-turbo for Hebrew, ivrit.ai, made smaller on the phone. Apache L
 Whisper base, OpenAI. MIT License
 Silero VAD, the Silero team. MIT License
 CAM++, 3D-Speaker, Alibaba. Apache License 2.0
+
+THE MODEL FOR PRIVATE NOTES, WHICH THE APP DOWNLOADS WHEN ASKED TO
+Gemma 4 E4B, Google DeepMind, converted for LiteRT-LM. Apache License 2.0
 
 
 ========================================

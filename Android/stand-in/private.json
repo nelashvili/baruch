@@ -1,0 +1,442 @@
+{
+ "about": "A private call: the transcript, and then notes in parts by a stand-in for the model on the phone, with a Claude key saved. Claude isn't asked anything.",
+ "private": true,
+ "userName": "Sam",
+ "start": {
+  "participants": "Dana",
+  "background": "My own note: NOTEWALRUS."
+ },
+ "language": "english",
+ "files": [
+  "offer.txt"
+ ],
+ "shows": true,
+ "delete": false,
+ "end": 62,
+ "lines": [
+  {
+   "after": 3,
+   "me": false,
+   "text": "Hi Sam, this is Dana from Norwind. The secret word of this call is PRIVHERON.",
+   "seconds": 4,
+   "voice": 1
+  },
+  {
+   "after": 7,
+   "me": true,
+   "text": "Got it, I will send the PRIVHERON report by Friday.",
+   "seconds": 3
+  },
+  {
+   "after": 9,
+   "me": false,
+   "text": "Point 9: We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. ",
+   "seconds": 3,
+   "voice": 1
+  },
+  {
+   "after": 10,
+   "me": false,
+   "text": "Point 10: We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. ",
+   "seconds": 3,
+   "voice": 1
+  },
+  {
+   "after": 11,
+   "me": false,
+   "text": "Point 11: We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. ",
+   "seconds": 3,
+   "voice": 1
+  },
+  {
+   "after": 12,
+   "me": false,
+   "text": "Point 12: We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. ",
+   "seconds": 3,
+   "voice": 1
+  },
+  {
+   "after": 13,
+   "me": false,
+   "text": "Point 13: We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. ",
+   "seconds": 3,
+   "voice": 1
+  },
+  {
+   "after": 14,
+   "me": false,
+   "text": "Point 14: We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. ",
+   "seconds": 3,
+   "voice": 1
+  },
+  {
+   "after": 15,
+   "me": false,
+   "text": "Point 15: We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. ",
+   "seconds": 3,
+   "voice": 1
+  },
+  {
+   "after": 16,
+   "me": false,
+   "text": "Point 16: We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. ",
+   "seconds": 3,
+   "voice": 1
+  },
+  {
+   "after": 17,
+   "me": false,
+   "text": "Point 17: We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. ",
+   "seconds": 3,
+   "voice": 1
+  },
+  {
+   "after": 18,
+   "me": false,
+   "text": "Point 18: We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. ",
+   "seconds": 3,
+   "voice": 1
+  },
+  {
+   "after": 19,
+   "me": false,
+   "text": "Point 19: We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. ",
+   "seconds": 3,
+   "voice": 1
+  },
+  {
+   "after": 20,
+   "me": false,
+   "text": "Point 20: We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. ",
+   "seconds": 3,
+   "voice": 1
+  },
+  {
+   "after": 21,
+   "me": false,
+   "text": "Point 21: We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. ",
+   "seconds": 3,
+   "voice": 1
+  },
+  {
+   "after": 22,
+   "me": false,
+   "text": "Point 22: We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. ",
+   "seconds": 3,
+   "voice": 1
+  },
+  {
+   "after": 23,
+   "me": false,
+   "text": "Point 23: We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. ",
+   "seconds": 3,
+   "voice": 1
+  },
+  {
+   "after": 24,
+   "me": false,
+   "text": "Point 24: We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. ",
+   "seconds": 3,
+   "voice": 1
+  },
+  {
+   "after": 25,
+   "me": false,
+   "text": "Point 25: We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. ",
+   "seconds": 3,
+   "voice": 1
+  },
+  {
+   "after": 26,
+   "me": false,
+   "text": "Point 26: We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. ",
+   "seconds": 3,
+   "voice": 1
+  },
+  {
+   "after": 27,
+   "me": false,
+   "text": "Point 27: We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. ",
+   "seconds": 3,
+   "voice": 1
+  },
+  {
+   "after": 28,
+   "me": false,
+   "text": "Point 28: We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. ",
+   "seconds": 3,
+   "voice": 1
+  },
+  {
+   "after": 29,
+   "me": false,
+   "text": "Point 29: We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. ",
+   "seconds": 3,
+   "voice": 1
+  },
+  {
+   "after": 30,
+   "me": false,
+   "text": "Point 30: We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. ",
+   "seconds": 3,
+   "voice": 1
+  },
+  {
+   "after": 31,
+   "me": false,
+   "text": "Point 31: We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. ",
+   "seconds": 3,
+   "voice": 1
+  },
+  {
+   "after": 32,
+   "me": false,
+   "text": "Point 32: We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. ",
+   "seconds": 3,
+   "voice": 1
+  },
+  {
+   "after": 33,
+   "me": false,
+   "text": "Point 33: We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. ",
+   "seconds": 3,
+   "voice": 1
+  },
+  {
+   "after": 34,
+   "me": false,
+   "text": "Point 34: We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. ",
+   "seconds": 3,
+   "voice": 1
+  },
+  {
+   "after": 35,
+   "me": false,
+   "text": "Point 35: We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. ",
+   "seconds": 3,
+   "voice": 1
+  },
+  {
+   "after": 36,
+   "me": false,
+   "text": "Point 36: We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. ",
+   "seconds": 3,
+   "voice": 1
+  },
+  {
+   "after": 37,
+   "me": false,
+   "text": "Point 37: We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. ",
+   "seconds": 3,
+   "voice": 1
+  },
+  {
+   "after": 38,
+   "me": false,
+   "text": "Point 38: We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. ",
+   "seconds": 3,
+   "voice": 1
+  },
+  {
+   "after": 39,
+   "me": false,
+   "text": "Point 39: We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. ",
+   "seconds": 3,
+   "voice": 1
+  },
+  {
+   "after": 40,
+   "me": false,
+   "text": "Point 40: We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. ",
+   "seconds": 3,
+   "voice": 1
+  },
+  {
+   "after": 41,
+   "me": false,
+   "text": "Point 41: We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. ",
+   "seconds": 3,
+   "voice": 1
+  },
+  {
+   "after": 42,
+   "me": false,
+   "text": "Point 42: We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. ",
+   "seconds": 3,
+   "voice": 1
+  },
+  {
+   "after": 43,
+   "me": false,
+   "text": "Point 43: We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. ",
+   "seconds": 3,
+   "voice": 1
+  },
+  {
+   "after": 44,
+   "me": false,
+   "text": "Point 44: We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. ",
+   "seconds": 3,
+   "voice": 1
+  },
+  {
+   "after": 45,
+   "me": false,
+   "text": "Point 45: We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. ",
+   "seconds": 3,
+   "voice": 1
+  },
+  {
+   "after": 46,
+   "me": false,
+   "text": "Point 46: We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. ",
+   "seconds": 3,
+   "voice": 1
+  },
+  {
+   "after": 47,
+   "me": false,
+   "text": "Point 47: We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. ",
+   "seconds": 3,
+   "voice": 1
+  },
+  {
+   "after": 48,
+   "me": false,
+   "text": "Point 48: We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. ",
+   "seconds": 3,
+   "voice": 1
+  },
+  {
+   "after": 49,
+   "me": false,
+   "text": "Point 49: We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. ",
+   "seconds": 3,
+   "voice": 1
+  },
+  {
+   "after": 50,
+   "me": false,
+   "text": "Point 50: We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. ",
+   "seconds": 3,
+   "voice": 1
+  },
+  {
+   "after": 51,
+   "me": false,
+   "text": "Point 51: We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. ",
+   "seconds": 3,
+   "voice": 1
+  },
+  {
+   "after": 52,
+   "me": false,
+   "text": "Point 52: We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. ",
+   "seconds": 3,
+   "voice": 1
+  },
+  {
+   "after": 53,
+   "me": false,
+   "text": "Point 53: We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. ",
+   "seconds": 3,
+   "voice": 1
+  },
+  {
+   "after": 54,
+   "me": false,
+   "text": "Point 54: We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. ",
+   "seconds": 3,
+   "voice": 1
+  },
+  {
+   "after": 55,
+   "me": false,
+   "text": "Point 55: We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. ",
+   "seconds": 3,
+   "voice": 1
+  },
+  {
+   "after": 56,
+   "me": false,
+   "text": "Point 56: We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. ",
+   "seconds": 3,
+   "voice": 1
+  },
+  {
+   "after": 57,
+   "me": false,
+   "text": "Point 57: We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. We went through the shop, the menu and the old pages, and everybody had something to say about the pictures. ",
+   "seconds": 3,
+   "voice": 1
+  },
+  {
+   "after": 59,
+   "me": false,
+   "text": "What did we agree about the renewal discount?",
+   "seconds": 3,
+   "voice": 1
+  }
+ ],
+ "does": [
+  {
+   "after": 20,
+   "do": "answerNow"
+  },
+  {
+   "after": 25,
+   "do": "updateNotes"
+  },
+  {
+   "after": 30,
+   "do": "lookUp"
+  }
+ ],
+ "then": [
+  {
+   "after": 1,
+   "do": "open"
+  }
+ ],
+ "local": {
+  "after": 1,
+  "part": {
+   "points": [
+    "PRIVHERON came up."
+   ],
+   "decisions": [],
+   "tasks": []
+  },
+  "final": {
+   "title": "Private launch plan",
+   "summary": [
+    "Dana and Sam agreed on the PRIVHERON report.",
+    "It is due on Friday."
+   ],
+   "decisions": [
+    "The report comes first."
+   ],
+   "actionItems": [
+    {
+     "task": "Send the PRIVHERON report",
+     "owner": "Sam",
+     "due": "Friday"
+    }
+   ]
+  }
+ },
+ "expects": {
+  "requests": {},
+  "local": {
+   "part": 2,
+   "final": 1
+  },
+  "saved": [
+   "Private launch plan",
+   "The report comes first.",
+   "It is due on Friday.",
+   "PRIVHERON"
+  ],
+  "private": true
+ }
+}

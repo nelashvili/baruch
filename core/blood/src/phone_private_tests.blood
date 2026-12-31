@@ -1,0 +1,889 @@
+namespace baruch_core.phone
+
+// Private calls from start to end, with a made-up host. Everything said in one has SECRET in it, so that no request to the web can have a word of
+// it unseen. A trap is a step whose state is thrown away, and then the same event with more care, as PhoneCore does it.
+
+priv struct Heard1 { kind: str, id: i64, text: str }
+priv struct File1 { place: str, text: str }
+
+priv struct Host {
+    phone: Phone
+    told: Vec<Heard1>
+    files: Vec<File1>
+    /// Requests that wait for a reply.
+    asked: Vec<Heard1>
+    calls: u64
+}
+
+priv fn settings(more: str) -> str {
+    "{\"userName\":\"Netta\",\"isProactive\":true,\"looksThingsUp\":true,\"searchesWeb\":true,\"writesBriefing\":true,\"tellsVoicesApart\":true,\"translatesWithAssistant\":true,\"accountTools\":[\"mail_search\"]$more}"
+}
+priv const KEY: str = ",\"hasKey\":true"
+priv const BOTH: str = ",\"hasKey\":true,\"hasLocalModel\":true"
+priv const MODEL: str = ",\"hasKey\":false,\"hasLocalModel\":true"
+
+priv fn Host.new(more: str) -> Host {
+    let h = Host.closed(more)
+    h.does(.Loaded)
+    h
+}
+
+/// Before the saved calls are read.
+priv fn Host.closed(more: str) -> Host {
+    let up = "{\"settings\":${settings(more)},\"folder\":\"/f\",\"transcripts\":\"/t/\",\"seed\":[1,2,3,4],\"zone\":{\"id\":\"UTC\",\"changes\":[-100000000000,0]}}"
+    let none = SetUp { settings: Settings { user_name: "" }, folder: "", transcripts: "", seed: (0, 0), zone: Zone { id: "UTC", changes: [] } }
+    let read = set_up_in(baruch_core.text.bytes(up)) ?? none
+    assert read.folder == "/f"
+    let phone = Phone.new(read, 1000, 800000000.0)
+    phone.world.finders = Finders.new()
+    Host { phone, told: [], files: [], asked: [], calls: 0 }
+}
+
+/// `traps` is how many tries stop before one ends.
+priv fn Host.does_after(mut h: Host, event: Event, traps: u64) {
+    for level in 0..traps {
+        let lost = h.phone.clone()
+        lost.world.level = level
+        lost.step(event.clone(), level)
+    }
+    h.phone.world.level = traps
+    h.phone.step(event, traps)
+    h.takes()
+}
+
+priv fn Host.does(mut h: Host, event: Event) { h.does_after(event, 0) }
+
+/// What the step wants done, with what comes of it.
+priv fn Host.takes(mut h: Host) {
+    let next: Vec<Event> = []
+    for one in std.mem.replace(mut h.phone.world.out, []) {
+        match one {
+            .Tell { kind, id, body } => {
+                let new = Heard1 { kind: kind.clone(), id, text: baruch_core.text.text_of(body) }
+                if kind == "ask" {
+                    h.asked.push(new.clone())
+                    assert_fine(h.asked)
+                }
+                if kind == "cancel" { h.asked.retain { a => a.id != id } }
+                h.told.push(new)
+            }
+            .Write { place, body } => {
+                h.files.retain { f => f.place != place }
+                h.files.push(File1 { place: place.clone(), text: baruch_core.text.text_of(body) })
+                next.push(.Wrote { place: place.clone(), problem: .None })
+            }
+            .Delete { place } => {
+                h.files.retain { f => f.place != place }
+                next.push(.Deleted { place: place.clone(), problem: .None })
+            }
+            .WriteTranscript { text, .. } => assert !text.contains("SECRET"),
+            .RemoveTranscripts { .. } => {}
+        }
+    }
+    for event in next { h.does(event) }
+}
+
+/// What is private is only for the model on the phone, which gets nothing else, and one request at a time.
+priv fn assert_fine(asked: Vec<Heard1>) {
+    let local = 0u64
+    for one in asked {
+        let is_local = one.text.contains("\"isLocal\":true")
+        assert is_local || !one.text.contains("SECRET")
+        if is_local {
+            local += 1
+            assert one.text.contains("\"tools\":\"none\",\"allowed\":[],\"job\":\"final_notes\"")
+        }
+    }
+    assert local <= 1
+}
+
+priv fn Host.says(mut h: Host, json: str) { h.does(.Perform { json: baruch_core.text.bytes(json).to_vec() }) }
+
+priv fn Host.sets(mut h: Host, more: str) { h.says("{\"kind\":\"settings\",\"settings\":${settings(more)}}") }
+
+priv fn call_id(n: u64) -> str { if n < 10 { "AAAAAAAA-0000-4000-8000-00000000000$n" } else { "AAAAAAAA-0000-4000-8000-0000000000$n" } }
+
+priv fn start_of(n: u64, is_private: bool) -> str {
+    let background = if is_private { "SECRET plans" } else { "Weekly sync" }
+    let more = if is_private { ",\"isPrivate\":true" } else { "" }
+    "{\"kind\":\"start\",\"start\":{\"id\":\"${call_id(n)}\",\"appName\":\"Zoom\",\"participants\":[\"Dana\"],\"background\":\"$background\",\"language\":\"english\",\"microphoneOnly\":false$more}}"
+}
+
+/// Which number it has.
+priv fn Host.starts(mut h: Host, is_private: bool) -> u64 {
+    h.calls += 1
+    h.says(start_of(h.calls, is_private))
+    h.calls
+}
+
+priv fn said_in(h: Host, text: str, language: str) -> str {
+    let now = h.phone.world.date + EPOCH
+    "{\"kind\":\"line\",\"line\":{\"isMe\":false,\"text\":\"$text\",\"began\":$now,\"ended\":$now,\"language\":\"$language\"}}"
+}
+
+priv fn Host.hears(mut h: Host, text: str) {
+    h.says(said_in(h, text, "english"))
+    h.waits(1000)
+}
+
+priv fn Host.waits(mut h: Host, ms: i64) {
+    let end = h.phone.world.ms + ms
+    for _ in 0..100000 {
+        let at = h.phone.wake_at() ?? end + 1
+        if at > end { break }
+        h.goes_to(std.num.max(at, h.phone.world.ms))
+        if h.phone.news_at is .Some(news) && news <= h.phone.world.ms {
+            h.phone.news()
+            h.takes()
+        }
+        // As the real host: a tick only when something is due.
+        if h.phone.wake_at() is .Some(due) && due <= h.phone.world.ms { h.does(.Tick) }
+    }
+    h.goes_to(end)
+}
+
+priv fn Host.goes_to(mut h: Host, ms: i64) {
+    h.phone.world.date += (ms - h.phone.world.ms).to_f64() / 1000.0
+    h.phone.world.ms = ms
+}
+
+priv fn quoted(text: str) -> str {
+    let w = Writer.new()
+    w.string(text)
+    w.text()
+}
+
+priv fn reply_of(text: str) -> Vec<u8> { baruch_core.text.bytes("{\"text\":${quoted(text)},\"isEnd\":true}").to_vec() }
+
+priv const PART: str = "{\"points\":[\"SECRET point\"],\"decisions\":[],\"tasks\":[\"Dana: call\"]}"
+priv const FINAL: str = "{\"title\":\"Plans for May\",\"summary\":[\"They talked.\",\"- Launch is in May\",\"\"],\"decisions\":[\"May\"],\"actionItems\":[{\"task\":\"Call Tom\",\"owner\":\"Me\",\"due\":null}]}"
+
+/// The one the model on the phone is at.
+priv fn Host.local(h: Host) -> Option<Heard1> {
+    for one in h.asked { if one.text.contains("\"isLocal\":true") { return .Some(one.clone()) } }
+    .None
+}
+
+priv fn Host.replies(mut h: Host, text: str) {
+    let .Some(one) = h.local() else { return assert false }
+    h.asked.retain { a => a.id != one.id }
+    h.does(.Reply { id: one.id, json: reply_of(text) })
+}
+
+/// As the model would.
+priv fn Host.writes(mut h: Host) {
+    for _ in 0..200 {
+        let .Some(one) = h.local() else { return }
+        h.replies(if one.text.contains("actionItems") { FINAL } else { PART })
+    }
+}
+
+priv fn Host.last(h: Host, kind: str) -> str {
+    let text = ""
+    for one in h.told { if one.kind == kind { text = one.text.clone() } }
+    text
+}
+
+priv fn Host.count(h: Host, kind: str) -> u64 { [0u64 for one in h.told if one.kind == kind].len() }
+
+priv fn Host.file(h: Host, n: u64) -> str {
+    for one in h.files { if one.place == place_of_call(call_id(n)) { return one.text.clone() } }
+    ""
+}
+
+/// As a host with only the files, after the app ended.
+priv fn Host.again(h: Host, more: str) -> Host {
+    let new = Host.closed(more)
+    for one in h.files { if one.place.contains("calls/") {
+        new.files.push(one.clone())
+        new.does(.Saved { file: baruch_core.text.bytes(one.text).to_vec() })
+    } }
+    new.calls = h.calls
+    new.does(.Loaded)
+    new
+}
+
+priv fn Host.has_a_private_call(mut h: Host) -> u64 {
+    let n = h.starts(true)
+    h.hears("SECRET we launch in May.")
+    h.hears("SECRET and Dana calls Tom.")
+    h.says("{\"kind\":\"stop\"}")
+    h.waits(300)
+    n
+}
+
+test "nothing of a private call is asked, whatever the user wants" {
+    let h = Host.new(KEY)
+    let n = h.starts(true)
+    for i in 0..30u64 { h.hears("SECRET do you know what the plan costs, Netta, number $i?") }
+    h.says(said_in(h, "SECRET מה המחיר של התוכנית החדשה?", "hebrew"))
+    for kind in ["answerNow", "updateNotes", "lookUp"] { h.says("{\"kind\":\"$kind\"}") }
+    h.says("{\"kind\":\"answerNow\",\"text\":\"SECRET?\"}")
+    h.says("{\"kind\":\"translate\",\"text\":\"hebrew\"}")
+    h.says("{\"kind\":\"addFile\",\"name\":\"SECRET.txt\",\"pages\":[\"SECRET the plan costs 5 dollars\"]}")
+    h.hears("SECRET what does the plan cost?")
+    h.sets(",\"hasKey\":true,\"keyNumber\":2")
+    h.waits(600000)
+    assert !h.phone.sessions[h.phone.sessions.len() - 1].has_notes
+    assert h.last("live").contains("\"isPrivate\":true")
+    h.says("{\"kind\":\"stop\"}")
+    h.waits(600000)
+    assert h.count("ask") == 0
+    assert h.last("done").contains("\"isSaved\":true,\"isWritten\":false,\"isPrivate\":true")
+    assert h.file(n).contains("\"isPrivate\":true}")
+    assert h.last("calls").contains("\"isPrivate\":true,\"waitsForModel\":true")
+    h.says("{\"kind\":\"writeNotes\",\"id\":\"${call_id(n)}\"}")
+    h.waits(60000)
+    assert h.count("ask") == 0
+    assert h.last("calls").contains("\"isWriting\":false")
+}
+
+test "a private call needs no key and doesn't ask for one" {
+    let h = Host.new(MODEL)
+    let _ = h.has_a_private_call()
+    for one in h.told { assert !one.text.contains("No AI is set up") && !(one.kind == "live" && one.text.contains("\"error\"")) }
+    h.writes()
+    h.waits(300)
+    assert h.count("notesWritten") == 1
+    // Another one still says it.
+    let _ = h.starts(false)
+    h.waits(300)
+    assert h.last("live").contains("No AI is set up") && !h.last("live").contains("isPrivate")
+}
+
+test "the model on the phone writes the final notes after the call" {
+    let h = Host.new(BOTH)
+    let n = h.starts(true)
+    h.hears("SECRET we launch in May.")
+    h.waits(100000)
+    assert h.count("ask") == 0
+    h.says("{\"kind\":\"stop\"}")
+    // It is over at once, and the notes come later.
+    assert h.count("done") == 1 && h.count("ask") == 1
+    let .Some(ask) = h.local() else { return assert false }
+    assert ask.text.contains("\"seconds\":1800,") && ask.text.contains("Write its final notes from the whole transcript.")
+    assert ask.text.contains("<background>\\nSECRET plans\\n</background>") && ask.text.contains("<transcript>\\nThem: SECRET we launch in May.\\n</transcript>\\n\\nWrite the final notes.\"")
+    h.says("{\"kind\":\"open\",\"id\":\"${call_id(n)}\"}")
+    h.waits(300)
+    assert h.last("calls").contains("Writing the notes") && !h.last("calls").contains("waitsForModel")
+    h.waits(1700000)
+    h.replies(FINAL)
+    h.waits(300)
+    assert h.last("notesWritten") == "{\"id\":\"${call_id(n)}\",\"title\":\"Plans for May\",\"isNamed\":true}"
+    assert h.file(n).contains("\"final\":{\"summary\":\"They talked.\\n- Launch is in May\",\"decisions\":[\"May\"],\"actionItems\":[{\"task\":\"Call Tom\",\"owner\":\"Me\"}]}")
+    assert h.last("report").contains("\"state\":\"ready\"") && h.last("report").contains("\"isPrivate\":true") && !h.last("report").contains("waitsForModel")
+    h.waits(100000)
+    assert h.count("ask") == 1 && h.count("done") == 1
+}
+
+test "a long call is asked for in parts, one at a time, and every line is in one of them" {
+    let h = Host.new(BOTH)
+    let n = h.starts(true)
+    let words = "words that make it long enough for a part of its own at some point "
+    for i in 0..200u64 { h.hears("SECRET line-$i. $words$words") }
+    h.says("{\"kind\":\"stop\"}")
+    let seen = [0u64 for _ in 0..200u64]
+    let parts = 0u64
+    while h.local() is .Some(one) && !one.text.contains("actionItems") {
+        assert one.text.contains("This is one part of a longer call.") && one.text.contains("Write the notes of this part.") && !one.text.contains("<background>")
+        for i in 0..200u64 { if one.text.contains("line-$i.") { seen[i] += 1 } }
+        parts += 1
+        h.replies(PART)
+    }
+    assert parts > 3
+    for times in seen { assert times == 1 }
+    let .Some(last) = h.local() else { return assert false }
+    assert last.text.contains("<background>") && last.text.contains("from the notes of its parts") && !last.text.contains("<transcript>")
+    assert last.text.contains("<parts>\\nPart 1\\nPoints:\\n- SECRET point\\nDecisions:\\n\\nTasks:\\n- Dana: call\\n\\nPart 2\\n") && last.text.contains("Part $parts\\n")
+    h.replies(FINAL)
+    assert h.file(n).contains("Launch is in May")
+}
+
+priv fn many(text: str, times: u64) -> str {
+    let all = ""
+    for _ in 0..times { all.push(text) }
+    all
+}
+
+test "notes of parts that are too long together are merged first" {
+    let h = Host.new(BOTH)
+    let n = h.starts(true)
+    let long = many("SECRET and it goes on and on and on and on and on and on and on and on and on. ", 60)
+    for i in 0..10u64 { h.hears("$i $long") }
+    h.says("{\"kind\":\"stop\"}")
+    let merges = 0u64
+    for _ in 0..100 {
+        let .Some(one) = h.local() else { break }
+        if one.text.contains("actionItems") {
+            h.replies(FINAL)
+            continue
+        }
+        if one.text.contains("<parts>") { merges += 1 }
+        // Also the merged ones never get shorter.
+        h.replies("{\"points\":[\"$long\"],\"decisions\":[],\"tasks\":[]}")
+    }
+    assert merges > 1 && merges < 20
+    assert h.file(n).contains("Launch is in May")
+}
+
+test "what fails is tried once more, and then only when the user asks" {
+    let h = Host.new(BOTH)
+    let n = h.has_a_private_call()
+    let .Some(first) = h.local() else { return assert false }
+    h.replies("I can't do that.")
+    let .Some(second) = h.local() else { return assert false }
+    assert first.text.contains("\"isLocal\":true,\"attempt\":0}") && second.id != first.id
+    // The same again, but for the number that has it answered otherwise.
+    assert second.text == first.text.replace("\"attempt\":0}", "\"attempt\":1}")
+    h.asked = []
+    h.does(.Reply { id: second.id, json: b"{\"error\":\"out of memory\"}".to_vec() })
+    h.says("{\"kind\":\"open\",\"id\":\"${call_id(n)}\"}")
+    h.waits(300)
+    assert h.last("report").contains("\"state\":\"failed\",\"error\":\"The model on this phone couldn't write the notes: out of memory\"")
+    assert !h.last("calls").contains("waitsForModel") && h.last("calls").contains("\"isWriting\":false")
+    h.sets(KEY)
+    h.sets(BOTH)
+    let _ = h.starts(false)
+    h.says("{\"kind\":\"stop\"}")
+    h.waits(100000)
+    assert h.local() is .None
+    for attempt in [2u64, 4] {
+        h.says("{\"kind\":\"writeNotes\",\"id\":\"${call_id(n)}\"}")
+        assert h.is_at_attempt(attempt)
+        h.replies("no")
+        assert h.is_at_attempt(attempt + 1)
+        h.replies("no")
+    }
+    assert h.file(n).contains("\"privateFailures\":1}")
+    h.says("{\"kind\":\"writeNotes\",\"id\":\"${call_id(n)}\"}")
+    h.writes()
+    assert h.count("notesWritten") == 1 && h.file(n).contains("Launch is in May") && !h.file(n).contains("privateFailures")
+    assert h.last("usage").contains("\"retry\":true")
+}
+
+priv fn Host.is_at_attempt(h: Host, n: u64) -> bool { if h.local() is .Some(one) { one.text.contains("\"attempt\":$n}") } else { false } }
+
+test "notes that failed in two runs of the app are only tried again when the user asks" {
+    let h = Host.new(BOTH)
+    let n = h.has_a_private_call()
+    for run in 0..2u64 {
+        // Not with the attempts that failed before.
+        assert h.is_at_attempt(2 * run)
+        h.replies("no")
+        h.replies("no")
+        assert h.local() is .None && h.file(n).contains("\"privateFailures\":${run + 1}}")
+        h.says("{\"kind\":\"open\",\"id\":\"${call_id(n)}\"}")
+        h.waits(300)
+        assert !h.last("report").contains("privateFailures")
+        h = h.again(BOTH)
+    }
+    h.waits(100000)
+    assert h.count("ask") == 0 && !h.last("calls").contains("waitsForModel")
+    h.says("{\"kind\":\"writeNotes\",\"id\":\"${call_id(n)}\"}")
+    assert h.is_at_attempt(4)
+    h.writes()
+    assert h.file(n).contains("Launch is in May") && !h.file(n).contains("privateFailures")
+}
+
+// MARK: Going on after a stop
+
+/// Of about ten parts, and at the first.
+priv fn Host.has_a_long_private_call(mut h: Host) -> u64 {
+    let n = h.starts(true)
+    let words = many("words that make it long enough for a part ", 40)
+    for i in 0..40u64 { h.hears("SECRET line-$i. $words") }
+    h.says("{\"kind\":\"stop\"}")
+    n
+}
+
+/// What the model is given, from the first request to the last, with each reply another. `stops` begins the app anew after each.
+priv fn Host.all_asked(mut h: Host, n: u64, size: u64, stops: bool) -> Vec<str> {
+    let all: Vec<str> = []
+    let more = many("and so on ", size)
+    for i in 0..60u64 {
+        let .Some(one) = h.local() else { break }
+        all.push(one.text.clone())
+        h.replies(if one.text.contains("actionItems") { FINAL } else { "{\"points\":[\"1. 2. NOTED-$i $more\"],\"decisions\":[],\"tasks\":[]}" })
+        if stops && !h.file(n).contains("\"final\"") { h = h.again(BOTH) }
+    }
+    assert h.local() is .None && h.file(n).contains("Launch is in May") && !h.file(n).contains("privateParts")
+    all
+}
+
+test "after each part the app can end, and nothing finished is asked for again" {
+    // Also with parts so long that they are merged, more than once.
+    for size in [1u64, 550] {
+        let h = Host.new(BOTH)
+        let n = h.has_a_long_private_call()
+        let other = h.again(BOTH)
+        let whole = h.all_asked(n, size, false)
+        assert whole.len() > 8 && whole.len() < 40
+        assert whole == other.all_asked(n, size, true)
+        let merges = [0u64 for text in whole if text.contains("<parts>")].len()
+        assert if size == 1 { merges == 1 } else { merges > 3 }
+    }
+}
+
+test "a new call or a model that goes loses no finished part either" {
+    let h = Host.new(BOTH)
+    let _ = h.has_a_long_private_call()
+    h.replies(PART)
+    h.replies(PART)
+    let .Some(third) = h.local() else { return assert false }
+    let _ = h.starts(false)
+    assert h.local() is .None
+    h.says("{\"kind\":\"stop\"}")
+    let .Some(again) = h.local() else { return assert false }
+    assert again.id != third.id && again.text == third.text
+    h.sets(KEY)
+    h.sets(BOTH)
+    if h.local() is .Some(one) { assert one.text == third.text } else { assert false }
+}
+
+test "a retry goes on from the part that failed" {
+    let h = Host.new(BOTH)
+    let n = h.has_a_long_private_call()
+    h.replies(PART)
+    let .Some(second) = h.local() else { return assert false }
+    h.replies("no")
+    h.replies("no")
+    assert h.local() is .None
+    h.says("{\"kind\":\"writeNotes\",\"id\":\"${call_id(n)}\"}")
+    if h.local() is .Some(one) { assert one.text == second.text.replace("\"attempt\":0}", "\"attempt\":2}") } else { assert false }
+}
+
+test "parts of other lines, names or languages are no use, and neither are broken ones" {
+    let h = Host.new(BOTH)
+    let n = h.has_a_long_private_call()
+    let .Some(first) = h.local() else { return assert false }
+    h.replies("{\"points\":[\"STALE\"],\"decisions\":[],\"tasks\":[]}")
+    h.replies(PART)
+    let file = h.file(n)
+    let from = file.find("\"privateParts\":") ?? 0
+    assert from > 0
+    let before = file[..from].clone()
+    let parts = file[from..file.len() - 1].clone()
+    let one = "{\"points\":[\"STALE\"],\"decisions\":[],\"tasks\":[]}"
+    let of = parts[..(parts.find(",\"notes\"") ?? 0)].clone()
+    let changed: Vec<str> = [
+        file.replace("line-39.", "line-40."), file.replace("\"isMe\":false", "\"isMe\":false,\"name\":\"Ruth\""), file.replace("\"language\":\"english\"", "\"language\":\"german\""),
+        "$before\"privateParts\":null}", "$before\"privateParts\":7}", "$before\"privateParts\":[]}", "$before\"privateParts\":\"x\"}", "$before\"privateParts\":{}}",
+        "$before\"privateParts\":{\"of\":1,\"notes\":[$one]}}", "$before\"privateParts\":{\"of\":\"other\",\"notes\":[$one]}}",
+        "$before$of,\"notes\":[$one,7]}}", "$before$of,\"notes\":[{\"points\":[\"STALE\"]}]}}", "$before$of,\"notes\":[${many("$one,", 300)}$one]}}",
+        "$before$parts,\"privateFailures\":\"x\"}".replace(of, "\"privateParts\":{\"of\":\"\""), "$before\"privateParts\":{},\"privateFailures\":-3}", "$before\"privateParts\":{},\"privateFailures\":1.5}",
+    ]
+    for text in changed {
+        h.files = [File1 { place: place_of_call(call_id(n)), text: text.clone() }]
+        let new = h.again(BOTH)
+        assert new.phone.world.unreadable == 0
+        let .Some(again) = new.local() else { return assert false }
+        assert again.text.contains("line-0.") && again.text.contains("\"attempt\":0}")
+        // And what is kept from then on is of use again.
+        new.replies(PART)
+        let next = new.again(BOTH)
+        if next.local() is .Some(second) { assert !second.text.contains("line-0.") && !second.text.contains("<parts>") } else { assert false }
+        next.writes()
+        assert next.file(n).contains("Launch is in May") && !next.file(n).contains("STALE") && next.file(n).contains("line-20.")
+    }
+    // A number that can't be only stops it from beginning by itself.
+    h.files = [File1 { place: place_of_call(call_id(n)), text: "$before\"privateFailures\":9000000000000000}" }]
+    let many_times = h.again(BOTH)
+    assert many_times.local() is .None && many_times.phone.world.has_call(call_id(n))
+    assert first.text.contains("line-0.")
+}
+
+test "someone renamed in between has the parts written again with the new name" {
+    let h = Host.new(BOTH)
+    let n = h.has_a_long_private_call()
+    h.replies(PART)
+    h.says("{\"kind\":\"renameSpeaker\",\"id\":\"${call_id(n)}\",\"was\":\"Them\",\"name\":\"Ruth\"}")
+    // What is at work goes on as it was, and its result gets the name.
+    h.replies(PART)
+    let new = h.again(BOTH)
+    let .Some(one) = new.local() else { return assert false }
+    assert one.text.contains("Them (Ruth): SECRET line-0.")
+    new.writes()
+    assert new.file(n).contains("Launch is in May")
+}
+
+test "the notes of parts are nowhere but in the file and in requests to the phone" {
+    let h = Host.new(BOTH)
+    let n = h.has_a_long_private_call()
+    h.says("{\"kind\":\"open\",\"id\":\"${call_id(n)}\"}")
+    h.replies("{\"points\":[\"SECRET-PART\"],\"decisions\":[],\"tasks\":[]}")
+    h.says("{\"kind\":\"search\",\"text\":\"SECRET-PART\"}")
+    h.says("{\"kind\":\"share\",\"id\":\"${call_id(n)}\",\"text\":\"copy\"}")
+    h.waits(300)
+    assert h.file(n).contains("SECRET-PART") && h.count("shared") == 1
+    assert h.last("calls").contains("\"query\":\"SECRET-PART\"") && h.last("calls").contains("\"calls\":[]")
+    h.sets(KEY)
+    let _ = h.starts(false)
+    h.hears("Do you know what the plan costs, Netta?")
+    h.waits(100000)
+    assert h.count("ask") > 3
+    for one in h.told { assert !(one.text.contains("SECRET-PART") && one.kind != "calls") && !one.text.contains("privateParts") }
+    // A file of another call that has them says nothing, and loses them.
+    let call = try { SavedCall.read(baruch_core.text.bytes(h.file(n).replace("\"isPrivate\":true", "\"isPrivate\":false")))? } catch { _ => return assert false }
+    assert call.private_parts is .None && !baruch_core.text.text_of(call.written()).contains("SECRET-PART")
+}
+
+test "only the start of a long background is asked about" {
+    let h = Host.new(BOTH)
+    let long = many("abcdefghi ", 300)
+    h.calls = 1
+    h.says(start_of(1, true).replace("SECRET plans", long))
+    h.hears("SECRET we launch in May.")
+    h.says("{\"kind\":\"stop\"}")
+    let .Some(one) = h.local() else { return assert false }
+    assert one.text.contains("<background>\\n${many("abcdefghi ", 199)}abcdefghi\\n</background>")
+}
+
+test "no list of a reply keeps its numbers or dashes" {
+    let .Some(part) = part_notes_in(b"{\"points\":[\"1. A\",\"- \"],\"decisions\":[\"- B\"],\"tasks\":[\"12. C\"]}") else { return assert false }
+    assert part.points == ["A"] && part.decisions == ["B"] && part.tasks == ["C"]
+    let .Some((notes, _)) = private_notes_in(b"{\"title\":\"T\",\"summary\":[\"1. A\",\"2. B\",\"- C\"],\"decisions\":[\"1. D\"],\"actionItems\":[]}") else { return assert false }
+    assert notes.summary == "A\n- B\n- C" && notes.decisions == ["D"]
+}
+
+test "a model that takes too long counts as failed" {
+    let h = Host.new(BOTH)
+    let _ = h.has_a_private_call()
+    h.waits(1800000)
+    assert h.count("cancel") == 1 && h.local() is .Some(_)
+    h.waits(1801000)
+    assert h.count("cancel") == 2 && h.local() is .None
+    assert h.last("live").contains("The model on this phone took too long.")
+}
+
+test "a call that starts comes first, and then the notes begin again" {
+    let h = Host.new(BOTH)
+    let n = h.has_a_private_call()
+    assert h.local() is .Some(_)
+    let _ = h.starts(false)
+    assert h.count("cancel") == 1 && h.local() is .None
+    h.hears("Hello there.")
+    h.waits(300)
+    assert h.last("calls").contains("\"isPrivate\":true,\"waitsForModel\":true")
+    h.waits(100000)
+    assert h.local() is .None
+    h.says("{\"kind\":\"stop\"}")
+    h.writes()
+    assert h.file(n).contains("Launch is in May") && h.count("notesWritten") == 1
+}
+
+test "without the model a call waits for it, also across a start of the app" {
+    let h = Host.new(KEY)
+    let first = h.has_a_private_call()
+    let second = h.has_a_private_call()
+    h.sets(BOTH)
+    // The newest first.
+    h.replies(FINAL)
+    assert h.file(second).contains("Launch is in May") && !h.file(first).contains("Launch is in May")
+    h.sets(KEY)
+    assert h.local() is .None && h.count("cancel") == 1
+    let again = h.again(BOTH)
+    assert again.local() is .Some(_)
+    let later = again.again(BOTH)
+    later.writes()
+    assert later.file(first).contains("Launch is in May") && later.count("notesWritten") == 1
+}
+
+test "a call that is deleted while its notes are written stops them" {
+    for traps in [0u64, 1, 2, 3] {
+        let h = Host.new(BOTH)
+        let first = h.has_a_private_call()
+        let .Some(one) = h.local() else { return assert false }
+        h.does_after(.Deleted { place: place_of_call(call_id(first)), problem: .None }, traps)
+        h.waits(3000)
+        assert h.count("cancel") == 1 && h.local() is .None && h.last("calls").contains("\"calls\":[],\"isWriting\":false")
+        h.does(.Reply { id: one.id, json: reply_of(FINAL) })
+        assert h.count("notesWritten") == 0
+        let _ = h.has_a_private_call()
+        h.writes()
+        assert h.count("notesWritten") == 1
+    }
+}
+
+test "a call that is deleted in the step that gives its notes up isn't written again" {
+    let h = Host.new(KEY)
+    let n = h.has_a_private_call()
+    h.does_after(.Perform { json: baruch_core.text.bytes("{\"kind\":\"settings\",\"settings\":${settings(BOTH)}}").to_vec() }, 1)
+    h.goes_to(h.phone.world.ms + 2000)
+    h.does_after(.Tick, 1)
+    h.goes_to(h.phone.world.ms + 2000)
+    h.does_after(.Perform { json: baruch_core.text.bytes("{\"kind\":\"delete\",\"ids\":[\"${call_id(n)}\"]}").to_vec() }, 1)
+    assert h.file(n) == "" && !h.phone.world.has_call(call_id(n))
+}
+
+test "names given while the notes are written are in them" {
+    let h = Host.new(BOTH)
+    let n = h.has_a_private_call()
+    h.says("{\"kind\":\"renameSpeaker\",\"id\":\"${call_id(n)}\",\"was\":\"Them\",\"name\":\"Ruth\"}")
+    h.writes()
+    assert h.file(n).contains("\"name\":\"Ruth\"") && h.file(n).contains("Launch is in May")
+}
+
+// MARK: Made private halfway
+
+priv fn Host.is_busy_in_a_call(mut h: Host) -> u64 {
+    let n = h.starts(false)
+    for i in 0..12u64 { h.hears("Do you know what the plan costs, Netta, number $i?") }
+    h.says(said_in(h, "מה המחיר של התוכנית החדשה?", "hebrew"))
+    h.says("{\"kind\":\"updateNotes\"}")
+    h.says("{\"kind\":\"answerNow\",\"text\":\"What now?\"}")
+    n
+}
+
+test "a call that becomes private halfway is cut off from the AI at once" {
+    for traps in [0u64, 1, 2, 3] {
+        let h = Host.new(KEY)
+        let n = h.is_busy_in_a_call()
+        for one in h.asked.clone() {
+            if !one.text.contains("Update the notes.") { continue }
+            h.does(.Reply { id: one.id, json: reply_of("{\"summary\":\"- OLD\",\"decisions\":[\"OLD\"],\"followUps\":[\"OLD?\"],\"memory\":[\"OLD\"]}") })
+            h.asked.retain { a => a.id != one.id }
+        }
+        h.waits(2500)
+        assert h.last("live").contains("OLD") && h.file(n).contains("OLD") && h.asked.len() > 0
+        let asks = h.count("ask")
+        h.does_after(.Perform { json: b"{\"kind\":\"makePrivate\"}".to_vec() }, traps)
+        assert h.asked.len() == 0 && h.phone.world.open.len() == 0
+        for i in 0..20u64 { h.hears("SECRET do you know what the plan costs, Netta, number $i?") }
+        h.sets(",\"hasKey\":true,\"keyNumber\":3")
+        for kind in ["answerNow", "updateNotes", "lookUp", "makePrivate"] { h.says("{\"kind\":\"$kind\"}") }
+        h.waits(300000)
+        let live = h.last("live")
+        assert live.contains("\"isPrivate\":true") && !live.contains("OLD") && live.contains("\"answers\":[]") && live.contains("\"lookups\":[]")
+        assert h.file(n).contains("\"isPrivate\":true}") && !h.file(n).contains("OLD")
+        h.says("{\"kind\":\"stop\"}")
+        h.waits(300000)
+        assert h.count("ask") == asks
+        assert h.last("done").contains("\"isPrivate\":true")
+        h.sets(BOTH)
+        h.writes()
+        assert h.file(n).contains("Launch is in May") && h.file(n).contains("number 3?")
+    }
+}
+
+test "final notes that were asked for during the call end too when it becomes private" {
+    for is_there in [false, true] {
+        let h = Host.new(BOTH)
+        let n = h.starts(false)
+        h.hears("Hello there.")
+        h.waits(3000)
+        h.says("{\"kind\":\"writeNotes\",\"id\":\"${call_id(n)}\"}")
+        let id = 0i64
+        for one in h.asked { if one.text.contains("actionItems") { id = one.id } }
+        assert id != 0
+        if is_there {
+            h.asked.retain { a => a.id != id }
+            h.does(.Reply { id, json: reply_of("{\"title\":\"T\",\"summary\":\"OLD\",\"decisions\":[],\"actionItems\":[],\"corrections\":[]}") })
+            assert h.file(n).contains("OLD")
+        }
+        h.says("{\"kind\":\"makePrivate\"}")
+        assert h.asked.len() == 0 && h.phone.world.open.len() == 0 && !h.file(n).contains("OLD")
+        h.hears("SECRET we launch in May.")
+        h.says("{\"kind\":\"stop\"}")
+        h.writes()
+        assert h.file(n).contains("Launch is in May") && h.count("notesWritten") == 1
+    }
+}
+
+test "what the same step asks before the call becomes private never goes out" {
+    let h = Host.new(KEY)
+    let _ = h.starts(false)
+    h.hears("Hello there.")
+    h.waits(30000)
+    // Only the transcript has it after two traps, and the next event asks about it first.
+    h.does_after(.Perform { json: baruch_core.text.bytes(said_in(h, "Do you know what the plan costs, Netta?", "english")).to_vec() }, 2)
+    let other = h.phone.clone()
+    other.world.level = 0
+    other.step(.Perform { json: b"{\"kind\":\"open\"}".to_vec() }, 0)
+    assert [0u64 for o in other.world.out if o is .Tell { kind, .. } && kind == "ask"].len() > 0
+    let asks = h.count("ask")
+    h.says("{\"kind\":\"makePrivate\"}")
+    assert h.phone.world.open.len() == 0 && h.phone.world.queue.len() == 0
+    h.waits(100000)
+    assert h.count("ask") == asks
+}
+
+test "there is nothing to make private without a call" {
+    let h = Host.new(KEY)
+    h.says("{\"kind\":\"makePrivate\"}")
+    let _ = h.starts(false)
+    h.waits(300)
+    assert !h.last("live").contains("isPrivate")
+}
+
+// MARK: The one place where requests go out
+
+test "no request about a private call goes out unless it is for the phone, and no other is" {
+    let h = Host.new(BOTH)
+    let n = h.has_a_private_call()
+    h.writes()
+    let plain = asks.Ask.plain(asks.Plain { job: .Names, instructions: .SpeakerInstructions, prompt: .Translation { text: "x", to: .Hebrew }, seconds: 5.0 })
+    let setting = baruch_core.prompts.Setting { user_name: "", participants: [], background: "" }
+    let local = asks.Ask.on_phone(baruch_core.private_notes.Request { language: .English, microphone_only: false, setting, given: .Parts("x"), is_final: true }, 0)
+    let w = h.phone.world.clone()
+    let marked = Session.new(mut w, "")
+    marked.is_private = true
+    // One that lacks the mark, of a saved call that has it.
+    let unmarked = Session.new(mut w, call_id(n))
+    let other = Session.new(mut w, "")
+    w.out = []
+    marked.send(mut w, .Names, plain, .None)
+    unmarked.send(mut w, .Names, plain, .None)
+    other.send(mut w, .Private, local, .None)
+    assert w.out.len() == 0 && w.open.len() == 0 && w.queue.len() == 3
+    other.send(mut w, .Names, plain, .None)
+    marked.send(mut w, .Private, local, .None)
+    assert w.out.len() == 2
+    w.out = []
+    w.settings.has_local_model = false
+    marked.send(mut w, .Private, local, .None)
+    assert w.out.len() == 0
+}
+
+test "a private call isn't one of the earlier calls" {
+    let h = Host.new(BOTH)
+    let _ = h.has_a_private_call()
+    h.writes()
+    assert h.count("notesWritten") == 1 && h.phone.world.earlier_calls("").len() == 0
+    let call = try { SavedCall.read(baruch_core.text.bytes(h.file(1)))? } catch { _ => return assert false }
+    assert call.is_private && call.earlier(h.phone.world.zone) is .None
+    call.is_private = false
+    assert call.earlier(h.phone.world.zone) is .Some(_)
+    assert !baruch_core.text.text_of(call.written()).contains("isPrivate")
+}
+
+// MARK: Traps
+
+test "after traps a private call is saved, stays private and gets its notes" {
+    for traps in [1u64, 2, 3] {
+        let h = Host.new(BOTH)
+        h.does_after(.Perform { json: baruch_core.text.bytes(start_of(1, true)).to_vec() }, traps)
+        h.calls = 1
+        for i in 0..12u64 {
+            let line = said_in(h, "SECRET do you know what it costs, Netta, number $i?", if i % 3 == 0 { "hebrew" } else { "english" })
+            h.does_after(.Perform { json: baruch_core.text.bytes(line).to_vec() }, i % (traps + 1))
+            h.waits(1000)
+        }
+        h.does_after(.Tick, traps)
+        h.waits(5000)
+        h.does_after(.Perform { json: b"{\"kind\":\"stop\"}".to_vec() }, traps)
+        h.waits(5000)
+        assert h.count("done") == 1 && h.last("done").contains("\"isPrivate\":true")
+        h.writes()
+        h.waits(5000)
+        h.writes()
+        assert h.count("notesWritten") == 1
+        for i in 0..12u64 { assert h.file(1).contains("number $i?") }
+    }
+}
+
+test "a reply that traps leaves nothing stuck" {
+    for traps in [1u64, 2, 3] {
+        let h = Host.new(BOTH)
+        let n = h.has_a_private_call()
+        let .Some(one) = h.local() else { return assert false }
+        h.asked = []
+        h.does_after(.Reply { id: one.id, json: reply_of(FINAL) }, traps)
+        h.waits(3000)
+        // Read after all, asked once more, or failed.
+        if traps == 1 { assert h.count("notesWritten") == 1 }
+        if traps == 2 { assert h.local() is .Some(_) }
+        if traps == 3 { assert h.local() is .None && h.last("calls").contains("\"isWriting\":false") && h.count("notesWritten") == 0 }
+        if traps == 3 { h.says("{\"kind\":\"writeNotes\",\"id\":\"${call_id(n)}\"}") }
+        h.writes()
+        assert h.count("notesWritten") == 1
+    }
+}
+
+test "notes whose beginning trapped begin by themselves a little later" {
+    let h = Host.new(KEY)
+    let _ = h.has_a_private_call()
+    h.does_after(.Perform { json: baruch_core.text.bytes("{\"kind\":\"settings\",\"settings\":${settings(BOTH)}}").to_vec() }, 1)
+    assert h.local() is .None && h.phone.wake_at() is .Some(_)
+    h.waits(500)
+    assert h.phone.wake_at() == .Some(h.phone.world.private_rests_until)
+    h.waits(2500)
+    assert h.local() is .Some(_)
+}
+
+test "notes that can't even begin count as failed, and hold up nothing else" {
+    let h = Host.new(KEY)
+    let n = h.has_a_private_call()
+    h.does_after(.Perform { json: baruch_core.text.bytes("{\"kind\":\"settings\",\"settings\":${settings(BOTH)}}").to_vec() }, 1)
+    for _ in 0..2 {
+        h.goes_to(h.phone.world.ms + 2000)
+        h.does_after(.Tick, 1)
+    }
+    assert h.local() is .None && h.phone.world.failure(call_id(n)) is .Some(_)
+    h.says("{\"kind\":\"writeNotes\",\"id\":\"${call_id(n)}\"}")
+    h.waits(3000)
+    h.writes()
+    assert h.count("notesWritten") == 1
+}
+
+test "whatever happens, nothing private gets out, and every private call gets its notes or says why not" (seed: u64, mut t: std.Tape) {
+    let h = Host.new(BOTH)
+    let is_on = false
+    let is_private = false
+    let private_calls: Vec<u64> = []
+    let deleted: Vec<u64> = []
+    let model = true
+    for _ in 0..120 {
+        let traps = if t.pick(4) == 0 { t.pick(4) } else { 0u64 }
+        let what = t.pick(14)
+        let command = ""
+        if what == 0 && !is_on {
+            is_private = t.pick(2) == 0
+            h.calls += 1
+            command = start_of(h.calls, is_private)
+            if is_private { private_calls.push(h.calls) }
+            is_on = true
+        } else if what == 1 && is_on {
+            command = "{\"kind\":\"stop\"}"
+            is_on = false
+        } else if what == 2 && is_on {
+            command = "{\"kind\":\"makePrivate\"}"
+            if !is_private { private_calls.push(h.calls) }
+            is_private = true
+        } else if what == 3 {
+            model = !model
+            command = "{\"kind\":\"settings\",\"settings\":${settings(if model { BOTH } else { KEY })}}"
+        } else if what == 4 && h.calls > 0 {
+            command = "{\"kind\":\"writeNotes\",\"id\":\"${call_id(t.pick(h.calls) + 1)}\"}"
+        } else if what == 5 && h.calls > 1 && t.pick(4) == 0 {
+            let n = t.pick(h.calls - 1) + 1
+            command = "{\"kind\":\"delete\",\"ids\":[\"${call_id(n)}\"]}"
+            deleted.push(n)
+        } else if what == 6 {
+            command = "{\"kind\":\"${["answerNow", "lookUp", "updateNotes"][t.pick(3)]}\"}"
+        } else if what < 10 && is_on {
+            let secret = if is_private { "SECRET " } else { "" }
+            command = said_in(h, "${secret}do you know what it costs, number ${t.pick(1000)}?", if t.pick(3) == 0 { "hebrew" } else { "english" })
+        } else if h.asked.len() > 0 {
+            let one = h.asked[t.pick(h.asked.len())].clone()
+            h.asked.retain { a => a.id != one.id }
+            let text = if t.pick(5) == 0 { "no" } else if one.text.contains("\"points\"") { PART } else { FINAL }
+            h.does_after(.Reply { id: one.id, json: reply_of(text) }, traps)
+        }
+        if command.len() > 0 { h.does_after(.Perform { json: baruch_core.text.bytes(command).to_vec() }, traps) }
+        h.waits(t.pick(4000).to_i64())
+    }
+    if is_on { h.says("{\"kind\":\"stop\"}") }
+    h.sets(BOTH)
+    for _ in 0..10 {
+        h.waits(15000)
+        h.writes()
+    }
+    assert h.phone.sessions.len() < 40 && h.local() is .None
+    for n in private_calls {
+        let file = h.file(n)
+        if file.len() == 0 { continue }
+        assert file.contains("\"isPrivate\":true") && h.phone.world.has_call(call_id(n))
+        assert file.contains("\"final\"") || h.phone.world.failure(call_id(n)) is .Some(_)
+    }
+    for one in h.phone.world.writings { assert !one.is_private }
+}

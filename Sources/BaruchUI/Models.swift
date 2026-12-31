@@ -118,6 +118,8 @@ public enum ClaudeAccount: Equatable, Sendable {
     case signedIn(name: String, detail: String?)
     case notInstalled
     case notLoggedIn
+    /// Private is picked, which asks no AI.
+    case notNeeded
     /// Set up, but no help during a call. Why, as a sentence.
     case unavailable(String)
 }
@@ -159,6 +161,8 @@ public struct AutomaticApp: Equatable, Sendable {
 
 public enum AssistantProvider: String, CaseIterable, Identifiable, Sendable {
     case claude, codex, agy, copilot
+    /// No AI at all: nothing said leaves this Mac, and a model on it writes the notes after the call.
+    case `private`
     public var id: Self { self }
     public var label: String {
         switch self {
@@ -166,6 +170,7 @@ public enum AssistantProvider: String, CaseIterable, Identifiable, Sendable {
         case .codex: "Codex CLI"
         case .agy: "Antigravity CLI"
         case .copilot: "GitHub Copilot CLI"
+        case .private: String(localized: "Private, on this Mac")
         }
     }
 
@@ -446,6 +451,13 @@ public struct LiveDraftText: Identifiable, Equatable, Sendable {
     var line: TranscriptLine { TranscriptLine(side: side, time: time, text: text, isFinal: false, language: .hebrew, speaker: speaker) }
 }
 
+/// Whether nothing of a call goes to an AI.
+public enum LivePrivacy: Equatable, Sendable {
+    case none, whole
+    /// Only since the user made it so. Before, this AI may have got some of it.
+    case since(String)
+}
+
 public struct LiveCall: Equatable, Sendable {
     public var title: String
     public var language: LanguageSetting
@@ -484,6 +496,8 @@ public struct LiveCall: Equatable, Sendable {
     /// What the user gave for this call. They are used also when lookups are off.
     public var files: [AttachedFile] = []
     public var translation = LiveTranslation()
+    public var privacy = LivePrivacy.none
+    public var isPrivate: Bool { privacy != .none }
 
     /// Whether a lookup has anywhere to go.
     var canLookUp: Bool { files.contains { if case .ready = $0.state { true } else { false } } || looksThingsUp && (lookupPlaces.accounts || lookupPlaces.web && searchesWeb) }
@@ -541,6 +555,13 @@ public struct CallReport: Identifiable, Equatable, Sendable {
         case writing, ready, failed(Problem)
         /// The call ended without final notes, for example because the app quit.
         case notWritten
+        /// The notes of a private call, which come by themselves once this Mac can write them.
+        case waiting(Wait)
+    }
+    /// What notes wait for, as a sentence, and whether that is a model on this Mac, which the user can do something about.
+    public struct Wait: Equatable, Sendable {
+        public var text: String, needsModel: Bool
+        public init(text: String, needsModel: Bool = false) { (self.text, self.needsModel) = (text, needsModel) }
     }
 
     public var id: UUID
@@ -562,6 +583,10 @@ public struct CallReport: Identifiable, Equatable, Sendable {
     public var files: [String] = []
     /// The last save failed.
     public var isUnsaved = false
+    /// Nothing of it went to an AI after it was made private.
+    public var isPrivate = false
+    /// Apple's built-in model wrote the notes, which makes more mistakes.
+    public var isByApple = false
 
     var hasTranslation: Bool { transcript.contains { $0.translation != nil && TranscriptLine.isSurelyAnotherLanguage($0.text) } }
 
@@ -627,5 +652,48 @@ public struct HebrewSetup: Equatable, Sendable {
 
     public init(hasWhisper: Bool, download: Download = .notStarted) {
         (self.hasWhisper, self.download) = (hasWhisper, download)
+    }
+}
+
+/// The model on this Mac that writes the notes of private calls.
+public struct PrivateSetup: Equatable, Sendable {
+    public enum Choice: Sendable { case gemma, apple }
+    /// Nil until the user was asked.
+    public var choice: Choice?
+    /// Of Gemma, the one that is recommended.
+    public var download: HebrewSetup.Download
+    /// False if this Baruch comes without what runs it, or with `gemmaProblem`.
+    public var canDownload: Bool
+    /// Why this Mac can't run it, as a sentence. Nil if it can.
+    public var gemmaProblem: String?
+    /// Why Apple's model can't be used, as a sentence. Nil if it can.
+    public var appleProblem: String?
+    /// In bytes, also of a part of the download.
+    public var sizeOnDisk: Int64
+
+    public init(choice: Choice? = nil, download: HebrewSetup.Download = .notStarted, canDownload: Bool = true, gemmaProblem: String? = nil, appleProblem: String? = nil, sizeOnDisk: Int64 = 0) {
+        (self.choice, self.download, self.canDownload, self.gemmaProblem, self.appleProblem, self.sizeOnDisk) = (choice, download, canDownload, gemmaProblem, appleProblem, sizeOnDisk)
+    }
+
+    static let modelSize = "4.6 GB"
+    private var size: String { sizeOnDisk.formatted(.byteCount(style: .file)) }
+
+    /// Gemma is here, but the user chose Apple's model.
+    var canSwitchToGemma: Bool { canDownload && download == .done && choice == .apple }
+
+    /// What writes the notes now, for Settings.
+    var status: String {
+        switch download {
+        case .done where canDownload && choice != .apple: String(localized: "Gemma 4 writes them on this Mac. It takes \(size).")
+        case .running: String(localized: "Downloading Gemma 4 (\(Self.modelSize)). Notes of private calls wait for it.")
+        case .failed(let reason) where canDownload: reason
+        case .notStarted, .done, .failed:
+            if choice == .gemma, let gemmaProblem { String(localized: "Only a transcript for now. \(gemmaProblem)") }
+            else if choice == .gemma { String(localized: "Gemma 4 isn't downloaded yet (\(Self.modelSize)). Notes of private calls wait for it.") }
+            else if let appleProblem { String(localized: "Only a transcript for now. \(appleProblem)") }
+            else if canSwitchToGemma { String(localized: "Apple's built-in model writes them on this Mac. Gemma 4 is more reliable, and is here already (\(size)).") }
+            else if let gemmaProblem { String(localized: "Apple's built-in model writes them on this Mac. Gemma 4 is more reliable. \(gemmaProblem)") }
+            else { String(localized: "Apple's built-in model writes them on this Mac. Gemma 4, a download of \(Self.modelSize), is more reliable.") }
+        }
     }
 }

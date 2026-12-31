@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// A large file that goes on where it stopped: after a dropped connection by itself, and after Baruch was closed the next time.
@@ -25,7 +26,32 @@ struct ResumingDownload {
         }
     }
 
-    private var size: Int64 { (try? FileManager.default.attributesOfItem(atPath: partial.path)[.size] as? Int64) ?? 0 }
+    /// Downloads it, or the rest of it, and puts it in place only if it is the right file.
+    func fetch(to file: URL, sha256: String, refused: String, damaged: String, progress: @escaping @Sendable (Double) -> Void) async throws {
+        do { try await run(progress: progress) } catch is Refused { throw TranscriberError(.modelNotDownloaded, refused) }
+        let isRight = try Self.checksum(of: partial) == sha256
+        try Task.checkCancellation()  // What is there stays, and is only checked the next time.
+        guard isRight else {
+            try? FileManager.default.removeItem(at: partial)  // Going on from it would never help.
+            throw TranscriberError(.modelDamaged, damaged)
+        }
+        try? FileManager.default.removeItem(at: file)
+        try FileManager.default.moveItem(at: partial, to: file)
+    }
+
+    /// Takes seconds for a large file, and ends when the download is cancelled.
+    static func checksum(of url: URL) throws -> String {
+        let file = try FileHandle(forReadingFrom: url)
+        defer { try? file.close() }
+        var hash = SHA256()
+        while let data = try file.read(upToCount: 8 << 20), !data.isEmpty {
+            try Task.checkCancellation()
+            hash.update(data: data)
+        }
+        return hash.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    var size: Int64 { (try? FileManager.default.attributesOfItem(atPath: partial.path)[.size] as? Int64) ?? 0 }
 
     /// Not a full disk, or a file that isn't there any more.
     private static func mayPass(_ error: any Error) -> Bool {

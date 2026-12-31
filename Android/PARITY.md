@@ -23,6 +23,7 @@ with a stand-in app that plays made-up speech as the other side of an internet c
 | Noticing that a call began or ended | A notification asks. When the call ends there is a countdown | Yes |
 | Updating itself from GitHub | Installs when Baruch isn't in front, on Wi-Fi. Android may ask first | Yes, with a trial copy: by itself and with the button |
 | Hebrew only for those who use it: a Hebrew keyboard or language, or picking Hebrew | Same rule. Without it the 1.6 GB model isn't downloaded, and after a call that had Hebrew in it Baruch offers it | No, only the rules, in unit tests |
+| Private calls: the notes are written after the call by a model on the device, and nothing said leaves it | Gemma 4 E4B through LiteRT-LM, 3.5 GB, downloaded only when asked for. From 12 GB of memory: on less there is only the transcript. After a call of over 35 minutes a slow phone waits for its charger | Whole made-up calls in the emulator, with a stand-in for the model. Not the model itself in the app |
 | Anonymous usage, about once a day | Same events and rules, sent from Kotlin | No, only in unit tests |
 | Hidden from screen sharing | Android's own switch for it | Yes, app and panel, also when switched during a call |
 
@@ -49,4 +50,5 @@ with a stand-in app that plays made-up speech as the other side of an internet c
 - Whether the connection to the phone survives developer options being turned off.
 - Calls in Blood on a real phone. In the emulator, whole made-up calls work (`Android/whole-calls.sh`), calls saved by the Swift version open, and a call goes on being there when the app is killed in the middle of it. The lines were put in as text, so without sound.
 - A full phone, on a real one. In the emulator, with made-up lines in place of the speech models, Baruch said so during the call and after it, went on running until there was room, saved the call and said that too, and "Update now" asked first.
+- The notes of a private call on a real phone: the model on its graphics chip, its memory next to other apps, and that Android lets Baruch finish while the phone is locked. The code that runs the model wrote notes on a Mac, on the processor.
 - Any phone other than this one.

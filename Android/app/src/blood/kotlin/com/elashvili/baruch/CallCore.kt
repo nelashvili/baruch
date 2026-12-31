@@ -31,4 +31,9 @@ class CallCore(private val tell: (String, Int, ByteArray) -> Unit) {
             if (next != null) core.next() else if (isLoading) isLoading = core.load()
         }
     }
+
+    companion object {
+        /** Whether it knows private calls. The one in src/swift doesn't, and would give them to Claude. */
+        const val KNOWS_PRIVATE = true
+    }
 }

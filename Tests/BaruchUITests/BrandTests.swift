@@ -27,7 +27,7 @@ struct BrandTests {
     }
 
     @Test func aStoredChoiceCountsWhileItIsOffered() {
-        #expect(AssistantProvider.allCases == [.claude, .codex, .agy, .copilot])
+        #expect(AssistantProvider.allCases == [.claude, .codex, .agy, .copilot, .private])
         #expect(AssistantProvider.picked(stored: nil, useCodex: false) == .claude)
         #expect(AssistantProvider.picked(stored: "", useCodex: true) == .codex)
         #expect(AssistantProvider.picked(stored: "agy", useCodex: false) == .agy)

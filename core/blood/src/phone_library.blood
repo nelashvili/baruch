@@ -28,7 +28,8 @@ priv fn World.keep(mut w: World, call: SavedCall) {
     let copy = call.clone()
     let .Ok(box) = std.hot.try_box_new_shared(move copy) else { return }
     let entry = Entry {
-        id: call.id.clone(), title: call.title.clone(), app_name: call.app_name.clone(), began: call.began, duration: call.duration, has_final: call.final_notes is .Some(_), box, searched: "",
+        id: call.id.clone(), title: call.title.clone(), app_name: call.app_name.clone(), began: call.began, duration: call.duration, has_final: call.final_notes is .Some(_), is_private: call.is_private,
+        has_lines: call.transcript.len() > 0, private_failures: call.private_failures, box, searched: "",
         found: .None,
     }
     if w.entry(call.id) is .Some(i) {
@@ -43,7 +44,10 @@ priv fn World.keep(mut w: World, call: SavedCall) {
 
 pub fn World.save(mut w: World, call: SavedCall) {
     w.keep(call)
-    w.out.push(.Write { place: place_of_call(call.id), body: call.written() })
+    let file = place_of_call(call.id)
+    // Deleted in this same step: writing it now would bring it back.
+    for o in w.out { if o is .Delete { place } && place == file { return } }
+    w.out.push(.Write { place: file, body: call.written() })
 }
 
 /// Between tries to write what couldn't be written. A call that goes on is also tried each time it is saved.
@@ -115,6 +119,8 @@ pub fn World.deleted(mut w: World, place: str, is_gone: bool) -> u64 {
         w.entries.retain { e => e.id != id }
     }
     w.failures.retain { f => f.id != id }
+    w.asked_again.retain { a => a != id }
+    w.failed_here.retain { f => f != id }
     if w.is_unsaved(id) {
         w.unsaved.retain { u => u != id }
         if w.unsaved.is_empty() { w.problem = .None }
@@ -177,12 +183,12 @@ pub fn World.name_saved(mut w: World, mut s: Session) {
     w.save(call)
 }
 
-/// The last calls with notes, newest first, and the transcript of each.
+/// The last calls with notes, without the private ones, newest first, and the transcript of each.
 pub fn World.earlier_calls(w: World, but: str) -> Vec<(baruch_core.calls.Earlier, str)> {
     let all: Vec<(baruch_core.calls.Earlier, str)> = []
     for e in w.entries {
         if all.len() == 20 { break }
-        if e.id == but { continue }
+        if e.id == but || e.is_private { continue }
         let .Some(call) = open_box(e.box) else { continue }
         if call.earlier(w.zone) is .Some(one) { all.push(one) }
     }
@@ -225,6 +231,8 @@ pub fn World.final_came(mut w: World, session: u64, notes: FinalNotes, title: Op
     // It may have been renamed or deleted in the meantime.
     let .Some(call) = w.call(w.writings[i].id) else { return w.writings[i].is_written = .Some(false) }
     call.final_notes = .Some(notes.clone())
+    call.private_parts = .None
+    call.private_failures = 0
     // Only over the name Baruch gave it, not one the user typed.
     let is_named = title is .Some(_) && baruch_core.text.same(call.title, call.first_title())
     if is_named && title is .Some(t) { call.title = t.clone() }
@@ -236,7 +244,7 @@ pub fn World.final_came(mut w: World, session: u64, notes: FinalNotes, title: Op
     told.name("values")
     told.open()
     told.put_number("seconds", ((w.ms - w.writings[i].began) / 1000).to_f64())
-    told.put_flag("retry", !w.writings[i].is_live)
+    told.put_flag("retry", if w.writings[i].is_private { w.asked_again.contains(call.id) } else { !w.writings[i].is_live })
     told.close()
     told.close()
     w.tell("usage", told.text())
@@ -257,13 +265,14 @@ priv fn World.not_written(mut w: World, i: u64, failure: Failure) {
     let id = w.writings[i].id.clone()
     if !w.has_call(id) { return }
     w.failures.retain { f => f.id != id }
+    if w.writings[i].is_private { w.count_failure(id) }
     w.failures.push(Failed { id, failure: failure.clone() })
     w.failed(.Notes, failure, false)
 }
 
 /// The call is over. `is_saved` is whether anything of it is kept. Told once it is known whether that is on disk too.
-pub fn World.done(mut w: World, id: str, is_saved: bool, is_written: bool) {
-    let one = Over { id: id.clone(), is_saved, is_written }
+pub fn World.done(mut w: World, id: str, is_saved: bool, is_written: bool, is_private: bool) {
+    let one = Over { id: id.clone(), is_saved, is_written, is_private }
     let file = place_of_call(id)
     for o in w.out { if o is .Write { place, body: _ } && place == file { return w.overs.push(one) } }
     w.tell_done(one)
@@ -275,6 +284,7 @@ priv fn World.tell_done(mut w: World, one: Over) {
     told.put_text("id", one.id)
     told.put_flag("isSaved", one.is_saved)
     told.put_flag("isWritten", one.is_written)
+    if one.is_private { told.put_flag("isPrivate", true) }
     if w.is_unsaved(one.id) { told.put_flag("isUnsaved", true) }
     // What to call it. With a name Baruch only made up, it takes the time to tell it from others.
     if one.is_saved && w.call(one.id) is .Some(call) {
@@ -292,5 +302,5 @@ pub fn World.settle(mut w: World) {
     let over: Vec<Writing> = []
     for one in w.writings { if one.is_written is .Some(_) && !one.is_translating { over.push(one.clone()) } else { left.push(one.clone()) } }
     w.writings = left
-    for one in over { if one.is_live || one.is_written == .Some(true) { w.done(one.id, true, one.is_written == .Some(true)) } }
+    for one in over { if one.is_private { w.tell_private_notes(one) } else if one.is_live || one.is_written == .Some(true) { w.done(one.id, true, one.is_written == .Some(true), false) } }
 }

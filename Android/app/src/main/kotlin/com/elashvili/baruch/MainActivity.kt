@@ -83,7 +83,7 @@ class MainActivity : ComponentActivity() {
     override fun onSaveInstanceState(state: Bundle) { super.onSaveInstanceState(state); state.putString(CALL, opened); state.putBoolean("settings", showsSettings) }
     override fun onResume() {
         super.onResume()
-        app.baruch.isInFront = true
+        app.baruch.isInFront(true)
         app.models.lookAtKeyboards()
         look()
         app.baruch.recordings.sweep()
@@ -94,7 +94,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() { super.onStart(); app.updater.cameBack(); app.baruch.opened() }
     override fun onStop() { super.onStop(); app.updater.left() }
-    override fun onPause() { super.onPause(); app.baruch.isInFront = false }
+    override fun onPause() { super.onPause(); app.baruch.isInFront(false) }
 
     private fun look() {
         step = SetupStep.next(this).also(app.baruch::tellSetup)

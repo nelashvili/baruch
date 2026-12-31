@@ -96,7 +96,7 @@ class Panel(private val service: LifecycleService) : SavedStateRegistryOwner {
         LaunchedEffect(newest) { if (newest != null) isOpen = true }
         val drag = Modifier.pointerInput(Unit) { detectDragGestures { change, by -> change.consume(); move(by.x, by.y) } }
         if (!isOpen) return Box(Modifier.size(52.dp).clip(CircleShape).background(theme.accent).then(drag).clickable(onClickLabel = "Open Baruch's panel") { isOpen = true }, Alignment.Center) {
-            Icon(painterResource(R.drawable.note), "Baruch is listening", tint = theme.onAccent)
+            Icon(painterResource(R.drawable.note), if (live.isPrivate) "Baruch is listening, private" else "Baruch is listening", tint = theme.onAccent)
         }
         Card(Modifier.width(320.dp)) {
             Row(drag.fillMaxWidth().padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -104,14 +104,14 @@ class Panel(private val service: LifecycleService) : SavedStateRegistryOwner {
                 IconButton({ isOpen = false }) { Icon(Icons.Default.KeyboardArrowDown, "Make it small", tint = theme.muted) }
             }
             Column(Modifier.heightIn(max = 340.dp).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp), Arrangement.spacedBy(10.dp)) {
-                LiveHelp(live)
+                if (!live.isPrivate) LiveHelp(live)
                 if (live.answers.isEmpty() && live.lookups.isEmpty()) {
                     if (live.briefing != null) Summary(live.briefing) else if (live.summary.isNotEmpty()) Summary(live.summary) else baruch.lines.lastOrNull()?.let { Note(it.text) } ?: Note("Listening…")
                 }
             }
             Row(Modifier.fillMaxWidth().padding(4.dp), Arrangement.SpaceBetween) {
-                if (baruch.hasKey) TextLink("Answer") { baruch.answerNow() }
-                if (baruch.hasKey && baruch.inCall.looksThingsUp) TextLink("Look it up") { baruch.lookUp() }
+                if (baruch.hasKey && !live.isPrivate) TextLink("Answer") { baruch.answerNow() }
+                if (baruch.hasKey && !live.isPrivate && baruch.inCall.looksThingsUp) TextLink("Look it up") { baruch.lookUp() }
                 TextLink("Open") { isOpen = false; service.startActivity(Intent(service, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
                 TextLink("Stop") { CallService.stop(service) }
             }

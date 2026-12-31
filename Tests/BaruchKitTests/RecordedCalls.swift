@@ -147,11 +147,12 @@ struct RecordedCalls {
         init(_ calls: [SavedCall]) { self.calls = Mutex(calls) }
         private func check() throws { if fails.withLock({ $0 }) { throw Full() } }
         func load() async -> (calls: [SavedCall], problem: String?) { (calls.withLock { $0 }, fails.withLock { $0 } ? "Some couldn't be read." : nil) }
+        func read(_ id: SavedCall.ID) throws -> SavedCall? { calls.withLock { $0.first { $0.id == id } } }
         func save(_ call: SavedCall) throws {
             try check()
             calls.withLock { calls in calls.removeAll { $0.id == call.id }; calls.append(call) }
         }
-        func delete(_ id: SavedCall.ID) throws {
+        func delete(_ id: SavedCall.ID, isPrivate: Bool) throws {
             try check()
             calls.withLock { $0.removeAll { $0.id == id } }
         }

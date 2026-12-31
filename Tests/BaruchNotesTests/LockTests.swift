@@ -251,7 +251,7 @@ struct LockTests {
             return code.mapValues { $0.matches(of: regex).count }.filter { $0.value > 0 }
         }
         #expect(code.count > 50)
-        #expect(try using(#"\bProcess(\.init)?\(|\bProcess\.run\("#) == ["BaruchNotes/ChildProcess.swift": 1, "Baruch/Updater.swift": 2, "Baruch/Uninstall.swift": 1, "BaruchCore/WhisperServer.swift": 1, "screen-demo/TestWindow.swift": 1, "ui-demo/Shots.swift": 1])
+        #expect(try using(#"\bProcess(\.init)?\(|\bProcess\.run\("#) == ["BaruchNotes/ChildProcess.swift": 1, "Baruch/Updater.swift": 2, "Baruch/Uninstall.swift": 1, "BaruchCore/LocalServer.swift": 1, "screen-demo/TestWindow.swift": 1, "ui-demo/Shots.swift": 1])
         #expect(try using(#"\b(posix_spawnp?|popen|execvp?e?|NSTask|NSUserUnixTask|NSAppleScript)\b"#) == [:])
         // In ClaudeCLI: `start`, and the login shell that is asked where the program is.
         #expect(try using(#"\bChildProcess\s*\.(start|run)\("#) == ["BaruchNotes/ClaudeCLI.swift": 2])

@@ -23,8 +23,9 @@ struct UsageTests {
     private struct FullStore: CallStore {
         struct Full: Error {}
         func load() async -> (calls: [SavedCall], problem: String?) { ([], nil) }
+        func read(_ id: UUID) throws -> SavedCall? { nil }
         func save(_ call: SavedCall) throws { throw Full() }
-        func delete(_ id: UUID) throws {}
+        func delete(_ id: UUID, isPrivate: Bool) throws {}
     }
 
     @Test func aCallThatStaysUnsavedIsToldOnce() {

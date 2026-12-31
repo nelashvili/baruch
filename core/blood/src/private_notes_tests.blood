@@ -1,0 +1,139 @@
+namespace baruch_core.phone
+
+// Holds private_notes.blood to core/fixtures/private-notes.json, as a test of the Mac's does with its Swift.
+
+priv fn fixture() -> Json needs { std.sys.Fs } fails { Unreadable, std.sys.IoError } { Json.of(std.sys.Fs.read("../fixtures/private-notes.json")?)? }
+
+/// Without the white space between its values.
+priv fn Json.compact(j: Json, at: u64) -> str {
+    let out: Vec<u8> = []
+    let is_text = false
+    let is_escaped = false
+    for b in j.text[j.nodes[at].from..j.nodes[at].to] {
+        if !is_text && (b == ' ' || b == '\n') { continue }
+        if b == '"' && !is_escaped { is_text = !is_text }
+        is_escaped = is_text && b == '\\' && !is_escaped
+        out.push(b)
+    }
+    baruch_core.text.text_of(out)
+}
+
+test "the wording, the schemas and the limits are those of the fixture" {
+    provide { std.sys.Host } {
+        let j = fixture()?
+        let sources = j.place(0, "sources")?
+        for number in 0..12u64 {
+            let l = numbered(number)
+            let name = if l == .Hebrew { "${l.name()}${j.text(0, "hebrewNote")?}" } else { l.name() }
+            for microphone_only in [false, true] {
+                let room = if microphone_only { j.text(0, "room")? } else { "" }
+                let part = j.text(0, "partInstructions")?.replace("{room}", room).replace("{language}", name)
+                assert baruch_core.private_notes.part_instructions(l, microphone_only) == part
+                for source in [baruch_core.private_notes.Source.Whole, baruch_core.private_notes.Source.Parts] {
+                    let from = j.text(sources, if source == .Whole { "whole" } else { "parts" })?
+                    let me = if l == .Hebrew { "אני" } else { "Me" }
+                    let them = if l == .Hebrew { "הם" } else { "Them" }
+                    let whole = j.text(0, "finalInstructions")?.replace("{room}", room).replace("{language}", name).replace("{source}", from).replace("{me}", me).replace("{them}", them)
+                    assert baruch_core.private_notes.final_instructions(l, microphone_only, source) == whole
+                    assert !whole.contains("{")
+                }
+            }
+        }
+        assert baruch_core.private_notes.PART_TASK == j.text(0, "partTask")?
+        assert baruch_core.private_notes.FINAL_TASK == j.text(0, "finalTask")?
+        assert baruch_core.private_notes.PART_SCHEMA == j.compact(j.place(0, "partSchema")?)
+        assert baruch_core.private_notes.FINAL_SCHEMA == j.compact(j.place(0, "finalSchema")?)
+        assert baruch_core.private_notes.CHARACTERS_IN_PART.to_i64() == j.whole(0, "charactersInPart")?
+        assert baruch_core.private_notes.CHARACTERS_IN_MERGE.to_i64() == j.whole(0, "charactersInMerge")?
+        assert baruch_core.private_notes.CHARACTERS_OF_BACKGROUND.to_i64() == j.whole(0, "charactersOfBackground")?
+        assert baruch_core.private_notes.SECONDS_FOR_REQUEST == j.number(0, "secondsForRequest")?
+        let notes = baruch_core.private_notes.PartNotes { points: ["one", "two"], decisions: [], tasks: ["three"] }
+        assert notes.text(4) == j.text(0, "partText")?.replace("{n}", "4").replace("{points}", "- one\n- two").replace("{decisions}", "").replace("{tasks}", "- three")
+    }
+}
+
+test "a call is split as in the fixture" {
+    provide { std.sys.Host } {
+        let j = fixture()?
+        let cases = j.list(0, "splits")?
+        assert cases.len() > 0
+        for one in cases {
+            let lengths: Vec<u64> = []
+            for place in j.list(one, "lengths")? { lengths.push(j.as_number(place, "lengths")?.to_u64()) }
+            let parts = [[i for i in s.from..s.to] for s in baruch_core.private_notes.split(lengths)]
+            let wanted: Vec<Vec<u64>> = []
+            for part in j.list(one, "parts")? { wanted.push([j.as_number(n, "parts")?.to_u64() for n in j.as_list(part, "parts")?]) }
+            assert parts == wanted
+        }
+    }
+}
+
+test "a Hebrew abbreviation gets its own mark, in all that a model reads" {
+    provide { std.sys.Host } {
+        let j = fixture()?
+        let cases = j.list(0, "hebrewMarks")?
+        assert cases.len() > 0
+        for one in cases {
+            let pair = j.as_texts(one, "hebrewMarks")?
+            assert baruch_core.private_notes.hebrew_marks(pair[0]) == pair[1]
+        }
+        assert baruch_core.private_notes.HEBREW_NOTE == j.text(0, "hebrewNote")?
+        let request = baruch_core.private_notes.Request {
+            language: .Hebrew, microphone_only: false, setting: baruch_core.prompts.Setting { user_name: "", participants: [], background: "הדו\"ח" },
+            given: .Parts("64,000 ש\"ח"), is_final: true,
+        }
+        assert request.prompt().contains("64,000 ש״ח") && request.prompt().contains("הדו״ח")
+    }
+}
+
+test "points lose their dash or number as in the fixture" {
+    provide { std.sys.Host } {
+        let j = fixture()?
+        let cases = j.list(0, "cleanedPoints")?
+        assert cases.len() > 0
+        for one in cases {
+            let pair = j.as_texts(one, "cleanedPoints")?
+            assert baruch_core.private_notes.cleaned_point(pair[0]) == pair[1]
+        }
+        for text in ["100. A", "12.A", "1.", "-A", "", "."] { assert baruch_core.private_notes.cleaned_point(text) == text }
+        assert baruch_core.private_notes.cleaned_point("12. A") == "A"
+    }
+}
+
+test "every line is in one part, whatever its length" (seed: u64, mut t: std.Tape) {
+    let lengths = [t.pick(9000) + 1 for _ in 0..t.pick(60)]
+    let next = 0u64
+    for s in baruch_core.private_notes.split(lengths) {
+        assert s.from == next && s.to > s.from
+        let total = 0u64
+        for i in s.from..s.to { total += lengths[i] }
+        assert total < 5000 || s.to == s.from + 1
+        next = s.to
+    }
+    assert next == lengths.len()
+}
+
+test "merging ends, also if nothing gets shorter" (seed: u64, mut t: std.Tape) {
+    let lengths = [t.pick(20000) for _ in 0..t.pick(40) + 1]
+    let rounds = 0u64
+    while baruch_core.private_notes.groups(lengths) is .Some(all) {
+        rounds += 1
+        assert rounds < 8
+        let next = 0u64
+        let left: Vec<u64> = []
+        for s in all {
+            assert s.from == next && s.to > s.from
+            next = s.to
+            left.push(lengths[s.from])
+        }
+        assert next == lengths.len() && left.len() <= (lengths.len() + 1) / 2
+        lengths = left
+    }
+}
+
+test "neighbours are only merged if all of them are too long together, and in groups that fit" {
+    assert baruch_core.private_notes.groups([5999, 5999]) is .None
+    assert baruch_core.private_notes.groups([5999, 6000]) == .Some([baruch_core.private_notes.Span { from: 0, to: 2 }])
+    assert baruch_core.private_notes.groups([20000]) is .None
+    assert baruch_core.private_notes.groups([4000, 4000, 3996, 4000]) == .Some([baruch_core.private_notes.Span { from: 0, to: 3 }, baruch_core.private_notes.Span { from: 3, to: 4 }])
+}

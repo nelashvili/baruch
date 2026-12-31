@@ -68,6 +68,7 @@ enum class Tab(val label: String) { SUMMARY("Summary"), TRANSCRIPT("Transcript")
     val context = LocalContext.current; val baruch = context.app.baruch
     val live = baruch.live ?: return
     var picked by rememberSaveable { mutableStateOf(Tab.SUMMARY) }
+    if (live.isPrivate) return PrivateCall(live, openSettings)
     // The translation can go away, as when the user stops it.
     val tab = if (picked == Tab.TRANSLATION && !live.showsTranslation) Tab.TRANSCRIPT else picked
     Column(Modifier.fillMaxSize().background(theme.window).safeDrawingPadding().padding(horizontal = 16.dp), Arrangement.spacedBy(12.dp)) {
@@ -105,6 +106,31 @@ enum class Tab(val label: String) { SUMMARY("Summary"), TRANSCRIPT("Transcript")
         }
         Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), Arrangement.spacedBy(16.dp)) { Level("You", true); if (!live.microphoneOnly) Level("Them", false) }
     }
+}
+
+/** Only what is said. Nothing on this screen asks an AI. */
+@Composable private fun PrivateCall(live: Live, openSettings: () -> Unit) {
+    val context = LocalContext.current; val baruch = context.app.baruch
+    Column(Modifier.fillMaxSize().background(theme.window).safeDrawingPadding().padding(horizontal = 16.dp), Arrangement.spacedBy(12.dp)) {
+        Row(Modifier.fillMaxWidth().padding(top = 8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+            Clock(live, Modifier.weight(1f))
+            SmallButton("Stop", enabled = baruch.listening.state == Listening.State.ON) { CallService.stop(context) }
+            LiveMenu(live, openSettings)
+        }
+        Note(privately(baruch.local.wait))
+        Warnings(live, openSettings)
+        Transcript(baruch.lines, Modifier.weight(1f), live.id!!, follows = true)
+        Row(Modifier.fillMaxWidth().padding(bottom = 8.dp), Arrangement.spacedBy(16.dp)) { Level("You", true); if (!live.microphoneOnly) Level("Them", false) }
+    }
+}
+
+/** What to expect of a private call while it goes on. */
+fun privately(wait: LocalWait) = "Private: nothing said leaves this phone. " + afterwards(wait)
+fun afterwards(wait: LocalWait) = when (wait) {
+    LocalWait.TIME, LocalWait.CHARGING -> "The notes come after the call."
+    LocalWait.STUCK -> "The notes come once Baruch was closed and opened again."
+    LocalWait.COMING -> "The notes come when the model for them is there."
+    LocalWait.NOT_WANTED, LocalWait.MEMORY, LocalWait.UNUSABLE -> "You get the transcript, without notes."
 }
 
 /** In place of the summary, until there is one. */
@@ -183,54 +209,64 @@ fun beforeSummary(hasKey: Boolean, isProactive: Boolean, isUnsaved: Boolean) = w
     val context = LocalContext.current
     context.app.baruch.listening.endsAt?.let { end ->
         val left by produceState(10L, end) { while (true) { value = maxOf(0, (end - System.currentTimeMillis() + 999) / 1000); delay(250) } }
-        Banner("The call seems to be over", "Writing the notes in $left s", "Keep listening") { CallService.keepListening(context) }
+        Banner("The call seems to be over", if (context.app.baruch.live?.isPrivate == true) "Saving it in $left s" else "Writing the notes in $left s", "Keep listening") { CallService.keepListening(context) }
     }
 }
 
 @Composable private fun Warnings(live: Live, openSettings: () -> Unit) {
     val baruch = LocalContext.current.app.baruch; val listening = baruch.listening
     CallIsOver()
-    if (listening.isLoading) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) { Busy(); Note("Loading the speech models. Nothing is missed.") }
+    if (listening.isLoading) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) { Busy(); Note("Getting ready to write it down. Nothing is missed.") }
     if (listening.state == Listening.State.ENDING) Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) { Busy(); Note("Writing down the last words…") }
     if (listening.isSilent) Banner("No sound from ${live.appName} yet", "If someone is talking, check that the call isn't muted.")
-    live.error?.let { Banner("Notes are paused", it.sentence(), if (!baruch.hasKey) "Add key" else if (baruch.isKeyRefused) "Change key" else null, openSettings) }
+    if (!live.isPrivate && baruch.makingPrivate.hasFailed) Banner("This call isn't private", "That didn't work, so Claude still gets what is said. Try again, or stop the call.", "Try again") { baruch.makePrivate() }
+    if (!live.isPrivate) live.error?.let { Banner("Notes are paused", it.sentence(), if (!baruch.hasKey) "Add key" else if (baruch.isKeyRefused) "Change key" else null, openSettings) }
     // Now there is still time to make room.
     if (baruch.unsaved.isNotEmpty()) baruch.libraryProblem?.let { Banner(it.title, it.why) }
-    if (live.microphoneOnly) Note("Only the microphone is heard." + if (!live.knowsMyVoice) " Baruch doesn't know your voice yet, so suggested answers only come when you ask for one." else "")
+    if (live.microphoneOnly) Note("Only the microphone is heard." + if (!live.knowsMyVoice && !live.isPrivate) " Baruch doesn't know your voice yet, so suggested answers only come when you ask for one." else "")
 }
 
 @Composable private fun LiveMenu(live: Live, openSettings: () -> Unit) {
     val baruch = LocalContext.current.app.baruch; var isOpen by remember { mutableStateOf(false) }
+    var isAsking by remember { mutableStateOf(false) }
     @Composable fun item(name: String, enabled: Boolean = true, isOn: Boolean? = null, act: () -> Unit) =
         DropdownMenuItem({ Text(name) }, { act(); isOpen = false }, enabled = enabled, trailingIcon = if (isOn == true) ({ Icon(Icons.Default.Check, "On") }) else null)
     Box {
         IconButton({ isOpen = true }) { Icon(Icons.Default.MoreVert, "More", tint = theme.muted) }
         DropdownMenu(isOpen, { isOpen = false }, containerColor = theme.card) {
             val set = baruch.inCall
-            item("Answer what was just said", baruch.hasKey) { baruch.answerNow() }
-            item("Update the summary now", baruch.hasKey && !live.isUpdatingNotes) { baruch.updateNotes() }
+            if (!live.isPrivate) {
+                item("Answer what was just said", baruch.hasKey) { baruch.answerNow() }
+                item("Update the summary now", baruch.hasKey && !live.isUpdatingNotes) { baruch.updateNotes() }
+            }
             // Beside the tabs until one is chosen.
-            if (live.offersTranslation && live.translatesTo != null) {
+            if (!live.isPrivate && live.offersTranslation && live.translatesTo != null) {
                 Line()
                 Note("Translate to", Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
                 for ((name, language) in listOf("None" to null) + LANGUAGES) item(name, isOn = live.translatesTo == language) { baruch.translate(language) }
             }
-            Line()
+            if (!live.isPrivate) Line()
             Note("For this call only", Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
             item("Keep the recording", isOn = baruch.recordings.keepsNext) { baruch.recordings.keepsNext = !baruch.recordings.keepsNext }
-            item("Look things up", isOn = set.looksThingsUp) { baruch.forThisCall(set.copy(looksThingsUp = !set.looksThingsUp)) }
-            item("Search the web too", set.looksThingsUp, set.searchesWeb) { baruch.forThisCall(set.copy(searchesWeb = !set.searchesWeb)) }
+            if (!live.isPrivate) {
+                item("Look things up", isOn = set.looksThingsUp) { baruch.forThisCall(set.copy(looksThingsUp = !set.looksThingsUp)) }
+                item("Search the web too", set.looksThingsUp, set.searchesWeb) { baruch.forThisCall(set.copy(searchesWeb = !set.searchesWeb)) }
+                if (CallCore.KNOWS_PRIVATE && live.isOn) item("Make this call private…") { isAsking = true }
+            }
             Line()
             item("Settings", act = openSettings)
         }
     }
+    if (isAsking) AlertDialog({ isAsking = false }, title = { Text("Make this call private?") }, containerColor = theme.card,
+        text = { Text("From now on nothing said leaves this phone. What was already sent to Claude can't be taken back. The summary and answers until now go away. ${afterwards(baruch.local.wait)} A private call can't be changed back.") },
+        confirmButton = { TextButton({ isAsking = false; baruch.makePrivate() }) { Text("Make it private") } }, dismissButton = { TextButton({ isAsking = false }) { Text("Cancel") } })
 }
 
 @Composable fun Clock(live: Live, modifier: Modifier = Modifier) {
     val seconds by produceState(0L, live.began) { while (true) { value = live.began?.let { Instant.now().epochSecond - it.epochSecond } ?: 0; delay(500) } }
     Row(modifier, Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
         Box(Modifier.size(9.dp).clip(CircleShape).background(theme.recording))
-        Words((if (seconds >= 3600) "%d:%02d:%02d".format(seconds / 3600, seconds / 60 % 60, seconds % 60) else "%d:%02d".format(seconds / 60, seconds % 60)) + "  ${live.appName}", weight = FontWeight.Medium, lines = 1)
+        Words((if (seconds >= 3600) "%d:%02d:%02d".format(seconds / 3600, seconds / 60 % 60, seconds % 60) else "%d:%02d".format(seconds / 60, seconds % 60)) + (if (live.isPrivate) "  Private" else "") + "  ${live.appName}", weight = FontWeight.Medium, lines = 1)
     }
 }
 

@@ -7,7 +7,7 @@ import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
 
-/** Searches the calls saved on this phone, for lookups and the briefing. Works without any account. */
+/** Searches the calls saved on this phone, for lookups and the briefing. Works without any account. Claude reads what it finds, so private calls are left out. */
 class PastCalls(private val folder: File, private val now: () -> String?) {
     private fun files() = folder.listFiles { file -> file.extension == "json" && file.nameWithoutExtension != now() }.orEmpty()
     val isEmpty get() = files().isEmpty()
@@ -18,7 +18,7 @@ class PastCalls(private val folder: File, private val now: () -> String?) {
 
     fun search(words: List<String>): String {
         val wanted = words.flatMap { it.lowercase().split(' ') }.filter(String::isNotBlank)
-        val calls = files().mapNotNull { file -> runCatching { JSONObject(file.readText()) }.getOrNull() }.sortedByDescending { it.optDouble("began") }
+        val calls = files().mapNotNull { file -> runCatching { JSONObject(file.readText()) }.getOrNull() }.filter { !it.optBoolean("isPrivate") }.sortedByDescending { it.optDouble("began") }
         fun hits(text: String) = text.lowercase().let { low -> wanted.count { it in low } }
         val found = if (wanted.isEmpty()) calls.take(MOST) else
             calls.map { it to hits(it.toString()) }.filter { it.second > 0 }.sortedByDescending { it.second }.take(MOST).map { it.first }

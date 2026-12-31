@@ -23,12 +23,13 @@ struct CallTests {
         }
 
         func load() async -> (calls: [SavedCall], problem: String?) { (saved.withLock { Array($0.values) }, problem) }
+        func read(_ id: UUID) throws -> SavedCall? { saved.withLock { $0[id] } }
         func save(_ call: SavedCall) throws {
             tries.withLock { $0 += 1 }
             if isBroken.withLock({ $0 }) { throw Broken() }
             saved.withLock { $0[call.id] = call }
         }
-        func delete(_ id: UUID) throws {
+        func delete(_ id: UUID, isPrivate: Bool) throws {
             if isBroken.withLock({ $0 }) { throw Broken() }
             saved.withLock { $0[id] = nil }
         }

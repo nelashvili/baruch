@@ -20,4 +20,13 @@ class PastCallsTest {
         assertTrue(calls.search(emptyList()).startsWith("Lunch"))
         assertEquals("No calls.", calls.search(listOf("zebra")))
     }
+
+    /** Claude reads whatever this finds. */
+    @Test fun aPrivateCallIsNeverFound() {
+        save("A", "Posters", "The invoice is 340 dollars", 820000000)
+        java.io.File(folder, "P.json").writeText("""{"id":"P","isPrivate":true,"title":"PRIVOTTER","began":830000000,"participants":["Dana"],"transcript":[{"isMe":false,"text":"The invoice is PRIVOTTER"}]}""")
+        val calls = PastCalls(folder) { null }
+        for (words in listOf(listOf("invoice"), listOf("PRIVOTTER"), listOf("Dana"), emptyList())) assertFalse("$words", "PRIVOTTER" in calls.search(words))
+        assertTrue("Posters" in calls.search(emptyList()))
+    }
 }

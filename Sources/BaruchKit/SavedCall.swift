@@ -38,6 +38,9 @@ public struct SavedCall: Codable, Equatable, Identifiable, Sendable {
         public var actionItems: [Item]
         /// Words that were misheard. The transcript keeps what was heard; these are applied when it's shown.
         public var corrections: [Fix]?
+        /// Apple's built-in model wrote these, so they are shown with a warning. Missing for every other. It is about these notes, so
+        /// new ones begin without it.
+        public var isByApple: Bool?
     }
 
     /// Something Baruch found during the call. Nobody said it.
@@ -79,6 +82,10 @@ public struct SavedCall: Codable, Equatable, Identifiable, Sendable {
     public var lookups: [Lookup]?
     /// The names of the files the user gave for the call. Nothing else of them is kept.
     public var files: [String]?
+    /// Nothing of it goes to an AI, now or later: a model on this Mac writes its notes. Missing when it isn't so. Once set it stays.
+    public var isPrivate: Bool?
+    /// In how many runs of Baruch the model on this device failed to write its notes. Gone when they are there.
+    public var privateFailures: Int?
 }
 
 // MARK: From and to BaruchNotes
@@ -106,10 +113,10 @@ extension SavedCall.Lookup {
 }
 
 extension EarlierCall {
-    /// Nil without notes, which also leaves out a call that was over before anything was said.
+    /// The only way a saved call gets to an AI. Nil for a private one, and without notes, which also leaves out a call that was over before anything was said.
     package init?(_ call: SavedCall) {
         let summary = call.final?.summary ?? call.notes.summary
-        guard !summary.isEmpty else { return nil }
+        guard call.isPrivate != true, !summary.isEmpty else { return nil }
         var people = call.participants
         for name in call.transcript.compactMap(\.name) where !people.contains(name) { people.append(name) }
         self.init(title: call.title, began: call.began, people: people, summary: summary, decisions: call.final?.decisions ?? call.notes.decisions,
@@ -204,6 +211,17 @@ extension SavedCall {
             if isInTranscript { $0.putTranscript(of: self) } else { $0.putNoTranscript() }
             $0.put(after)
         } read: { try $0.optional { try $0.text() } } orSwift: { matchInSwift(query) }
+    }
+
+    // MARK: Apple's model
+
+    /// Its notes of a private call are never shown or shared without a warning.
+    var isByApple: Bool { isPrivate == true && final?.isByApple == true }
+
+    /// The summary for a file, a message or an email, below the warning if it needs one.
+    var summaryToShare: String {
+        let summary = final?.summary ?? notes.summary
+        return isByApple ? CallWords.byApple(notesLanguage) + "\n\n" + summary : summary
     }
 
     // MARK: Markdown
@@ -301,7 +319,7 @@ extension Packer {
         put(call.appName)
         put(call.userName)
         put(call.participants)
-        put(call.final?.summary ?? call.notes.summary)
+        put(call.summaryToShare)
         put(call.final?.decisions ?? call.notes.decisions)
         put(call.final?.actionItems) {
             $0.put($1) {

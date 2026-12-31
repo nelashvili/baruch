@@ -79,6 +79,31 @@ struct Screen: Identifiable {
 
         Screen("1-before-call-microphone", 620, 720) { pre(PreCall(apps: Samples.apps, automaticApp: .init(id: "chrome", reason: .microphone), account: Samples.account, problems: [.screenRecordingPermission]), CallSetup(microphoneOnly: true, userName: "Dana")) },
 
+        // Private
+        Screen("1-before-call-private", 620, 720) { pre(PreCall(apps: Samples.apps, account: .notNeeded), edited(CallSetup(appID: "chrome", userName: "Dana")) { $0.provider = .private; $0.isProactive = false }) },
+        live("2-live-private", Samples.kept(.whole), tab: .transcript),
+        live("2-live-private-since", Samples.kept(.since("Claude Code")), tab: .transcript, width: 320),
+        Screen("3-after-call-private", 760, 780) { report(Samples.edited(Samples.report) { $0.isPrivate = true }) },
+        Screen("3-after-call-private-apple", 760, 780) { report(Samples.edited(Samples.report) { $0.isPrivate = true; $0.isByApple = true }) },
+        Screen("3-after-call-private-waiting", 760, 420) { report(Samples.edited(Samples.report) { $0.isPrivate = true; $0.state = .waiting(.init(text: "This Mac writes the notes when the model is downloaded.", needsModel: true)) }) },
+        privately("5-private-setup", PrivateSetup()),
+        privately("5-private-setup-downloading", PrivateSetup(choice: .gemma, download: .running(0.42))),
+        privately("5-private-setup-failed", PrivateSetup(choice: .gemma, download: .failed("This Mac's disk is too full for the model. Free up 2.1 GB, then try again."), appleProblem: "Apple Intelligence is off. You can turn it on in System Settings.")),
+        privately("5-private-setup-small-mac", PrivateSetup(canDownload: false, gemmaProblem: "Gemma 4 needs a Mac with at least 16 GB of memory, and this one has 8 GB.")),
+        privately("5-private-setup-done", PrivateSetup(choice: .gemma, download: .done, sizeOnDisk: 4_590_807_392)),
+        Screen("1-settings-private") {
+            VStack(spacing: 0) {
+                settings(edited(CallSetup()) { $0.provider = .private }, models: ModelOptions())
+                PrivateSettingsView(PrivateSetup(choice: .gemma, download: .done, sizeOnDisk: 4_590_807_392), actions: privateActions)
+                PrivateSettingsView(PrivateSetup(choice: .gemma, download: .running(0.42), sizeOnDisk: 1_900_000_000), actions: privateActions)
+                PrivateSettingsView(PrivateSetup(choice: .apple), actions: privateActions)
+                PrivateSettingsView(PrivateSetup(choice: .apple, download: .done, sizeOnDisk: 4_590_807_392), actions: privateActions)
+                PrivateSettingsView(PrivateSetup(choice: .apple, canDownload: false, gemmaProblem: "Gemma 4 needs a Mac with at least 16 GB of memory, and this one has 8 GB."), actions: privateActions)
+            }
+        },
+        menu("6-menu-private-detected", call: nil, detected: Samples.apps[0], isPrivate: true),
+        menu("6-menu-private", call: Samples.kept(.whole)),
+
         // 2. During a call
         live("2-live-answer", Samples.live(sharing: "s1")),
         live("2-live-waiting", Samples.live(answers: [], notes: LiveNotes())),
@@ -224,6 +249,7 @@ struct Screen: Identifiable {
         actions.renameSpeaker = { _, _ in }
         actions.translate = { _ in }
         actions.translationDownloaded = {}
+        actions.makePrivate = {}
         return actions
     }()
     static let reportActions = CallReportActions(copy: {}, email: {}, shared: { "" }, exportMarkdown: {}, retry: {}, delete: {}, rename: { _ in }, fix: { _ in })
@@ -250,9 +276,12 @@ struct Screen: Identifiable {
         Screen(name) { HebrewSetupView(model, actions: .init(download: {}, cancelDownload: {}, checkWhisper: {}, close: {})) }
     }
 
-    private static func menu(_ name: String, call: LiveCall?, detected: MeetingApp? = nil) -> Screen {
+    private static let privateActions = PrivateSetupActions(download: {}, cancelDownload: {}, useApple: {}, delete: {}, close: {})
+    private static func privately(_ name: String, _ model: PrivateSetup) -> Screen { Screen(name) { PrivateSetupView(model, actions: privateActions) } }
+
+    private static func menu(_ name: String, call: LiveCall?, detected: MeetingApp? = nil, isPrivate: Bool = false) -> Screen {
         Screen(name) {
-            MenuBarView(call: call, detectedApp: detected, recent: Samples.history,
+            MenuBarView(call: call, detectedApp: detected, recent: Samples.history, isPrivate: isPrivate,
                         actions: .init(start: {}, stop: {}, openMain: {}, quit: {}, open: { _ in }, settings: {}))
         }
     }

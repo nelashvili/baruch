@@ -15,7 +15,7 @@ struct BaruchApp: App {
         EarlierSettings.take()  // Before anything reads a setting.
         // build.sh puts it in the app. Without it, as with `swift run`, Homebrew's is used.
         if let server = Bundle.main.url(forAuxiliaryExecutable: "whisper-server") {
-            Engines.configure(modelFolder: .applicationSupportDirectory.appending(path: "Baruch"), whisperServer: server)
+            Engines.configure(modelFolder: .applicationSupportDirectory.appending(path: "Baruch"), whisperServer: server, llamaServer: Bundle.main.url(forAuxiliaryExecutable: "llama-server"))
         }
         UsageLog.shared.begin()
         // Test calls never end up among the user's own.
@@ -49,10 +49,14 @@ struct BaruchApp: App {
         .restorationBehavior(Updater.staysInMenuBar ? .disabled : .automatic)
         .commands {
             WindowPlaceCommands()
+            CommandGroup(after: .appSettings) {
+                if Uninstall.isOffered { Button("Remove \(productName)…") { Uninstall.ask(privateModel: model.privateSetup.sizeOnDisk) }.disabled(model.isBusy) }
+            }
         }
         Settings {
             SettingsPage {
                 SettingsView(setup: $model.setup, callUsesClaude: model.callUsesClaude, models: model.models)
+                if model.showsPrivateSettings { PrivateSettingsView(model.privateSetup, actions: model.privateActions) }
                 if let version = updater.current {
                     UpdateSettingsView(version: version.description, state: updater.state, isAutomatic: $updater.isAutomatic,
                                        canCheck: model.session.state == .idle, canRestart: !model.isBusy,
@@ -62,7 +66,7 @@ struct BaruchApp: App {
                     UsageSettingsView(isOn: $usage.isOn, details: URL(string: "https://github.com/nelashvili/baruch/blob/main/docs/details.md#usage")!)
                 }
                 DataSettingsView(hasVoice: model.hasVoice, canUninstall: !model.isBusy, forgetVoice: { model.forgetVoice() },
-                                 uninstall: Uninstall.isOffered ? { Uninstall.ask() } : nil)
+                                 uninstall: Uninstall.isOffered ? { Uninstall.ask(privateModel: model.privateSetup.sizeOnDisk) } : nil)
             }
             .onChange(of: ScreenPrivacy.shared.isShown) { _, isShown in
                 Usage.tell(.settingChanged, [.setting: .name(UsageSetting.hidesFromSharing), .isOn: .flag(!isShown), .duringCall: .flag(model.ongoing != nil)])
@@ -102,7 +106,7 @@ private struct MenuBarContent: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        MenuBarView(call: model.liveCall, detectedApp: model.appOnCall, recent: model.pastCalls(matching: ""), actions: .init(
+        MenuBarView(call: model.liveCall, detectedApp: model.appOnCall, recent: model.pastCalls(matching: ""), isPrivate: model.setup.provider == .private, actions: .init(
             start: {
                 let isOnCall = model.appOnCall != nil
                 show(nil)

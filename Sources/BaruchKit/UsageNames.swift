@@ -41,6 +41,7 @@ extension TranscriberError: UsageCoded {
         case .noPort: .noPort
         case .modelNotDownloaded: .modelNotDownloaded
         case .modelDamaged: .modelDamaged
+        case .noSpace: .modelNotDownloaded
         }
     }
 }

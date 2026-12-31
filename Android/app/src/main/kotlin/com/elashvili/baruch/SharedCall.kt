@@ -7,11 +7,25 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
+/** Who answers what the shared code asks: Claude, or the model on this phone. */
+interface Answers {
+    /** Gives what comes of it: the last has "isEnd" or "error". */
+    fun ask(id: Int, ask: JSONObject, onReply: (JSONObject) -> Unit)
+    fun cancel(id: Int)
+}
+
+/** Gives each request to one of them. Only `isLocal` decides which: every request of a private call has it, and no other. */
+class Routes(private val claude: Answers, private val local: Answers) : Answers {
+    override fun ask(id: Int, ask: JSONObject, onReply: (JSONObject) -> Unit) = (if (ask.has("isLocal")) local else claude).ask(id, ask, onReply)
+    /** Each knows its own. */
+    override fun cancel(id: Int) { claude.cancel(id); local.cancel(id) }
+}
+
 /**
  * The code that the Mac app uses for calls too: live notes, answers, lookups, names, final notes and saved calls. It is in Blood (core/phone.md).
  * Commands and what comes back cross as JSON. There is one, for as long as the app runs.
  */
-class SharedCall(private val claude: Claude) {
+class SharedCall(private val answers: Answers) {
     /** Each kind of news with its JSON, on the main thread. */
     var onNews: (String, JSONObject) -> Unit = { _, _ -> }
     private val main = Handler(Looper.getMainLooper())
@@ -31,8 +45,8 @@ class SharedCall(private val claude: Claude) {
     private fun receive(kind: String, id: Int, body: ByteArray) {
         val json = JSONObject(String(body))
         when (kind) {
-            "ask" -> claude.ask(id, json) { core.reply(id, it.toString().toByteArray()) }
-            "cancel" -> claude.cancel(id)
+            "ask" -> answers.ask(id, json) { core.reply(id, it.toString().toByteArray()) }
+            "cancel" -> answers.cancel(id)
             "problem" -> Log.w(Helper.TAG, "The shared code didn't understand: ${json.optString("what")}")
             else -> main.post { onNews(kind, json) }
         }

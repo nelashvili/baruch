@@ -11,6 +11,7 @@ public struct MainView: View {
         LibraryView(calls: model.pastCalls, ongoing: model.ongoing, search: $model.search, selection: Binding { model.selected } set: { model.choose($0) },
                     delete: { model.askToDelete($0) }) { detail }
             .sheet(isPresented: $model.showsHebrewSetup) { HebrewSetupView(model.hebrew, actions: model.hebrewActions) }
+            .sheet(isPresented: $model.showsPrivateSetup) { PrivateSetupView(model.privateSetup, actions: model.privateActions) }
             .alert(question, isPresented: Binding { model.deleting != nil } set: { if !$0 { model.deleting = nil } },
                    presenting: model.deleting) { calls in
                 Button("Delete", role: .destructive) { model.delete(calls.ids) }
@@ -54,7 +55,7 @@ private struct LiveContent: View {
 
     var body: some View {
         if let call = model.liveCall {
-            LivePanelView(call, levels: { model.levels }, actions: model.liveActions)
+            LivePanelView(call, levels: { model.levels }, tab: call.isPrivate ? .transcript : .notes, actions: model.liveActions)
         }
     }
 }

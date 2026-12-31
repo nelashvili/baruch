@@ -55,8 +55,8 @@ final class CleanExit: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if !Self.mustQuit, !isWaiting, Self.timeLeft() > 5, !confirmsLoss() { return .terminateCancel }
-        // Uninstalling deletes all calls anyway.
-        if !Self.mustQuit, !isWaiting, !Uninstall.isWanted, let why = Self.saveAll(), !confirmsLoss(why) { return .terminateCancel }
+        // They may be deleted anyway.
+        if !Self.mustQuit, !isWaiting, !(Uninstall.isWanted && !Uninstall.keepsCalls), let why = Self.saveAll(), !confirmsLoss(why) { return .terminateCancel }
         Self.willQuit()  // First, in case stopping takes too long and macOS ends Baruch.
         guard Recordings.isActive else { return .terminateNow }
         guard !isWaiting else { return .terminateLater }

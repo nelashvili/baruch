@@ -85,7 +85,7 @@ public struct TranscriberError: LocalizedError {
     package enum Reason: Sendable {
         case unsupportedFormat, appleUnavailable, wordsLost, hebrewFellBack
         case whisperMissing, whisperNotStarted, whisperStopped, clipFailed, noPort
-        case modelNotDownloaded, modelDamaged
+        case modelNotDownloaded, modelDamaged, noSpace
     }
 
     public let errorDescription: String?

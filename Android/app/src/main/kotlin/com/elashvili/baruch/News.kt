@@ -26,6 +26,8 @@ class Live(json: JSONObject) {
     val began = json.text("began")?.toDouble()?.let(::instant)
     val language: String = json.getString("language")
     val microphoneOnly = json.getBoolean("microphoneOnly")
+    /** Nothing of it goes to an AI company. It has only its transcript until it is over. */
+    val isPrivate = json.optBoolean("isPrivate")
     val knowsMyVoice = json.getBoolean("knowsMyVoice")
     val summary: String = json.getJSONObject("notes").getString("summary")
     val decisions = json.getJSONObject("notes").texts("decisions")
@@ -61,6 +63,10 @@ class PastCall(json: JSONObject) {
     val seconds = json.getDouble("duration")
     val snippet = json.text("snippet")
     val status = json.text("status")
+    val isPrivate = json.optBoolean("isPrivate")
+    /** Its notes are written once the model on this phone can. */
+    val waitsForModel = json.optBoolean("waitsForModel")
+    val isWriting get() = status?.startsWith("Writing") == true
 }
 
 /** What is wrong with the saved calls. */
@@ -84,6 +90,8 @@ class Report(json: JSONObject) {
     val isHebrew = call.getBoolean("isHebrew")
     val state: String = json.getString("state")
     val error = json.text("error")
+    val isPrivate = call.optBoolean("isPrivate") || json.optBoolean("isPrivate")
+    val waitsForModel = json.optBoolean("waitsForModel") || call.optBoolean("waitsForModel")
     val summary: String = notes.getString("summary")
     val decisions = notes.texts("decisions")
     val tasks = final?.list("actionItems") { Task(it.getString("task"), it.text("owner"), it.text("due")) } ?: emptyList()

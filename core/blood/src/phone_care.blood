@@ -30,7 +30,7 @@ priv fn Session.is_behind(s: Session, w: World) -> bool {
 }
 
 /// There is a key, and still nobody takes notes.
-priv fn Session.lacks_notes(s: Session, w: World) -> bool { !s.has_notes && !s.goes_without_notes && w.settings.has_key }
+priv fn Session.lacks_notes(s: Session, w: World) -> bool { !s.is_private && !s.has_notes && !s.goes_without_notes && w.settings.has_key }
 
 priv fn Session.catch_up(mut s: Session, mut w: World) {
     s.catch_up_tries = 0
@@ -158,7 +158,7 @@ pub fn Session.end(mut s: Session, mut w: World, saves: bool) {
     if saves { s.save(mut w) }
     s.stage = .Idle
     s.ends_at = .None
-    w.done(s.call, w.has_call(s.call), false)
+    w.done(s.call, w.has_call(s.call), false, s.is_private)
 }
 
 /// What was due when it trapped twice: it must not be due again at once, or nothing after it would ever have its turn.
@@ -191,6 +191,7 @@ pub fn Phone.put_off(mut p: Phone, due: Due, level: u64) {
             p.world.has_translated(p.sessions[i].key)
         },
         .End { session } => p.with(session) { mut s, mut w => s.end(mut w, level == CAREFUL) },
+        .PrivateNotes => p.world.private_rests_until = ms + RESTS,
         .KeepUp { .. } | .Unsaved => {}  // Seen to in any case.
     }
 }
@@ -204,7 +205,7 @@ pub fn Phone.forget(mut p: Phone, one: Open) {
             .Names => s.is_naming = false,
             .Briefing => s.is_briefing = false,
             // Those give up by themselves when their time is over.
-            .Lookup { .. } | .Topic { .. } | .Translation { .. } => {}
+            .Lookup { .. } | .Topic { .. } | .Translation { .. } | .Private => {}
         }
     }
 }

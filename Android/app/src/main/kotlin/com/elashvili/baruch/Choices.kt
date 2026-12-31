@@ -13,8 +13,18 @@ class Choices(private val saved: SharedPreferences) {
     /** Of the notes. Automatic is the one most of the call is in. */
     var language by text("language", "automatic")
     var isProactive by flag("proactiveMode", true)
-    /** One of Claude.MODELS. */
+    /** One of Claude.MODELS. It stays while calls are private, for whoever comes back to it and for calls that aren't. */
     var model by text("model", "sonnet")
+    /** For the next call. One that is over keeps its own mark. */
+    var isPrivate by flag("privateCalls", false)
+    /** What is picked under "Notes and answers": one of Claude.MODELS, or PRIVATE. */
+    var pick: String
+        get() = if (isPrivate) PRIVATE else model
+        set(value) { isPrivate = value == PRIVATE; if (!isPrivate) model = value }
+    /** The user said yes to the download of the model for private notes. */
+    var wantsNotesModel by flag("wantsNotesModel", false)
+    /** How long that model last took for a whole part of a call, or 0. */
+    var secondsForPart by number("secondsForPart", 0)
     var looksThingsUp by flag("looksThingsUp", true)
     var searchesWeb by flag("searchesWeb", true)
     var translatesCalls by flag("translatesWithAssistant", true)
@@ -53,6 +63,12 @@ class Choices(private val saved: SharedPreferences) {
     private fun flag(key: String, default: Boolean) = Choice(mutableStateOf(saved.getBoolean(key, default))) { saved.edit().putBoolean(key, it).apply() }
     private fun number(key: String, default: Int) = Choice(mutableStateOf(saved.getInt(key, default))) { saved.edit().putInt(key, it).apply() }
     private fun text(key: String, default: String) = Choice(mutableStateOf(saved.getString(key, default)!!)) { saved.edit().putString(key, it).apply() }
+
+    companion object {
+        const val PRIVATE = "private"
+        /** What is shown, and what `pick` remembers. The code for calls of before knows no private ones. */
+        fun picks(canBePrivate: Boolean) = Claude.MODELS + if (canBePrivate) listOf("Private, on this phone" to PRIVATE) else emptyList()
+    }
 
     private class Choice<T>(private val state: MutableState<T>, private val save: (T) -> Unit) : ReadWriteProperty<Any?, T> {
         override fun getValue(thisRef: Any?, property: KProperty<*>) = state.value

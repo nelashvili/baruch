@@ -1,12 +1,14 @@
 import Foundation
 import Synchronization
 
-/// Where the optional Hebrew engine's files are. The app sets this once, before any call.
+/// Where the files of the optional models are. The app sets this once, before any call.
 public enum Engines {
     struct Files: Sendable {
         var modelFolder = URL.applicationSupportDirectory.appending(path: "Baruch")
         /// Nil for Homebrew's.
         var whisperServer: URL?
+        /// Nil for Homebrew's.
+        var llamaServer: URL?
     }
 
     private static let current = Mutex(Files())
@@ -15,8 +17,8 @@ public enum Engines {
         set { current.withLock { $0 = newValue } }
     }
 
-    /// `modelFolder` keeps the Hebrew model. With a `whisperServer`, only that one is used, never one the user installed.
-    public static func configure(modelFolder: URL, whisperServer: URL?) {
-        files = Files(modelFolder: modelFolder, whisperServer: whisperServer)
+    /// `modelFolder` keeps the models. With a `whisperServer` or `llamaServer`, only that one is used, never one the user installed.
+    public static func configure(modelFolder: URL, whisperServer: URL?, llamaServer: URL? = nil) {
+        files = Files(modelFolder: modelFolder, whisperServer: whisperServer, llamaServer: llamaServer)
     }
 }

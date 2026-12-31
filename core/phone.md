@@ -15,7 +15,8 @@ before, in a small packed frame.
 The commands, the news and the requests are those of the Swift bridge (Bridge.swift), so `SharedCall` looks the same to the rest of the app.
 With each event come a clock that never goes back and the time of day. At the start come random numbers for ids, and the time zone with its
 changes of offset, again whenever it changes. The API key and the network never come here: `ask` says which tools a run may have, and Claude.kt
-sends it. Only phone_asks.blood can make one, and one that searches the web only from a `WebQuery` (core/refused).
+sends it. Only phone_asks.blood can make one, and one that searches the web only from a `WebQuery` (core/refused). One with
+`isLocal` is for the model on the phone and never goes to the web.
 
 ## Who holds what
 
@@ -63,6 +64,26 @@ What isn't made good, because the user sees it and can do it again, or because i
   its line in the usage.
 - The final notes on their way for a call that is deleted: the AI finishes them, and nobody gets them.
 - An event that trapped all four times. For a line that is the line, for a start the call, and for a time zone the right times until it changes again.
+
+## Private calls
+
+One with `isPrivate` at its `start`, or after the command `makePrivate`, for which there is no way back. While it goes on nothing is asked for it. After
+it a model on the phone writes the final notes (phone_private.blood), with the words and limits of `core/fixtures/private-notes.json`
+(private_notes.blood), which the Mac follows too.
+
+- **One gate:** every request goes through `Session.send`. For a private call it only lets through what `Ask.on_phone` made, which has `isLocal` in its
+  JSON, and it lets that through for no other call. It goes by the session and by the saved call.
+- **Nothing is queued:** a private call with lines, no final notes and no failure is one that waits (`waitsForModel`). Its notes begin when
+  `hasLocalModel` is true and no call goes on, one request at a time over all calls. A call that starts, a model that goes or a call that is deleted
+  ends the request.
+- **Finished parts are kept,** because Android may end the app after a few minutes: `privateParts` in the call's file has the notes of each part and of
+  each group that was merged, in order, with a fingerprint of the lines, names, language and splitting. If that still fits, the next start takes them
+  as if they had just come and goes on from there. Otherwise it begins again. They are in no news, search or sharing, and go with the final notes.
+- **After a failure** of the same request twice, only `writeNotes` or the next start of the app tries again, and after failures in two runs of the app
+  (`privateFailures`) only `writeNotes`. Each try has another `attempt`, or the model would answer the same.
+- **Traps:** beginning them is tried three times and then counts as failed. The transcript is in its file before any of this.
+- `done` comes once the call is saved, and `notesWritten` when the notes are there.
+- `World.earlier_calls` leaves private calls out, so no AI gets one as an earlier call.
 
 ## Compared with Swift
 

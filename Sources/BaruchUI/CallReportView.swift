@@ -8,6 +8,8 @@ public struct CallReportActions {
     var fix: @MainActor (Problem) -> Void
     /// Gives a speaker another name, everywhere in the call.
     public var renameSpeaker: RenameSpeaker?
+    /// Opens the choice of the model on this Mac that writes private notes.
+    public var choosePrivateModel: (@MainActor () -> Void)?
 
     /// `retry` writes the notes after a failure, or when the call ended without them. `delete` should ask first.
     public init(copy: @escaping @MainActor () -> Void, email: @escaping @MainActor () -> Void,
@@ -108,6 +110,9 @@ public struct CallReportView: View {
             .help("Click to rename").accessibilityLabel("Call title")
             Text(verbatim: callFacts(report.date.formatted(date: .abbreviated, time: .shortened), report.duration, report.appName))
                 .font(.system(size: 12)).foregroundStyle(Theme.muted)
+            if report.isPrivate {
+                Label("Private. This Mac writes the notes.", systemImage: "lock.fill").font(.system(size: 12)).foregroundStyle(Theme.brandText)
+            }
         }
     }
 
@@ -172,7 +177,18 @@ public struct CallReportView: View {
         case .notWritten:
             writeNow("This call ended before its final notes were written.").padding(16).card()
             draft
+        case .waiting(let wait):
+            HStack {
+                Text(wait.text).font(.system(size: 13)).foregroundStyle(Theme.body).fixedSize(horizontal: false, vertical: true)
+                Spacer()
+                if wait.needsModel, let choose = actions.choosePrivateModel { Button("Choose a model…", action: choose).buttonStyle(PillButtonStyle(kind: .primary)) }
+            }
+            .padding(16).card()
         case .ready:
+            if report.isByApple {
+                Label("Apple's model on this Mac wrote these notes. They may contain mistakes, so check the transcript.", systemImage: "exclamationmark.circle")
+                    .font(.system(size: 12)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
+            }
             section("Summary") { summary(report.summary.isEmpty ? String(localized: "There wasn't enough said to summarize.") : report.summary) }
             section("Action items", count: report.actionItems.count) {
                 if report.actionItems.isEmpty {
