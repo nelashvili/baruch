@@ -114,7 +114,7 @@ def score_terms(pairs, said, heard):
     used, out = set(), []
     for k, (word, there, _) in enumerate(places):
         term = latin(word or "") and latin(pairs[k][0])
-        if len(term) < 2:
+        if len(term) < 2 or term == "percent":  # that is how tokens writes %
             continue
         found = next((i for i in (k, k - 1, k + 1) if 0 <= i < len(places) and i not in used
                       and places[i][2] == latin(pairs[k][0])), None)
