@@ -195,7 +195,11 @@ class Baruch(private val context: Context) {
     /** Claude can't be asked, and is what the user picked. */
     val lacksKey get() = !hasKey && !choices.isPrivate
 
-    fun begin(id: String, appName: String, app: UsageApp, microphoneOnly: Boolean) {
+    /** Who may be in the call that begins. Not on the main thread. */
+    fun guests(app: UsageApp) = if (choices.usesCalendarNames && !choices.isPrivate) accounts.guestsNow(app, choices.userName) else emptyList()
+
+    /** `guests` were invited and may not be there. They are only for finding out who is speaking, and are told to nobody else. */
+    fun begin(id: String, appName: String, app: UsageApp, microphoneOnly: Boolean, guests: List<String> = emptyList()) {
         secondsToStart = 0; makingPrivate.isDone()
         inCall = InCall(choices.isProactive, choices.looksThingsUp, choices.searchesWeb)  // The last call may have had its own.
         tellInCall()
@@ -204,14 +208,18 @@ class Baruch(private val context: Context) {
         val isPrivate = choices.isPrivate && CallCore.KNOWS_PRIVATE
         shared.send("start", "start" to JSONObject().put("id", id).put("appName", appName).put("participants", org.json.JSONArray(people)).put("background", background.trim())
             .put("language", choices.language.takeIf { it != "automatic" } ?: JSONObject.NULL).put("microphoneOnly", microphoneOnly)
-            .apply { if (isPrivate) put("isPrivate", true) })
+            .apply { if (isPrivate) put("isPrivate", true) else if (guests.isNotEmpty()) put("guests", org.json.JSONArray(guests)) })
         nowId = id
         Usage.tell(UsageEvent.CALL_STARTED, UsageKey.APP to UsageValue.name(app), UsageKey.LANGUAGE to UsageValue.name(UsageLanguage.of(choices.language)),
             UsageKey.PROACTIVE to UsageValue.flag(choices.isProactive && !isPrivate), UsageKey.LOOKS_THINGS_UP to UsageValue.flag(choices.looksThingsUp && !isPrivate), UsageKey.SEARCHES_WEB to UsageValue.flag(choices.searchesWeb && !isPrivate),
             UsageKey.TRANSLATES_WITH_AI to UsageValue.flag(choices.translatesCalls && !isPrivate), UsageKey.SIGNED_IN to UsageValue.flag(hasKey),
             UsageKey.HAS_NAMES to UsageValue.flag(people.isNotEmpty()), UsageKey.HAS_BACKGROUND to UsageValue.flag(background.isNotBlank()), UsageKey.FILES to amount(live?.files?.size ?: 0))
         participants = ""; background = ""
+        if (offersCalendarNames) choices.offeredCalendarNames = true  // It was there to see.
     }
+
+    /** Once, before a call that isn't the first: then the user has enough to allow. */
+    val offersCalendarNames get() = !choices.offeredCalendarNames && !choices.usesCalendarNames && !choices.isPrivate && savedCalls > 0
 
     /** `startedAt` is when the sound began, in seconds since 1970. From any thread. */
     fun heard(line: Line, startedAt: Double) = shared.send("line", "line" to JSONObject().put("isMe", line.isMe).put("text", line.text)

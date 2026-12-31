@@ -9,6 +9,7 @@
 <key>CFBundleShortVersionString</key><string>0.1</string>
 <key>CFBundleVersion</key><string>1</string>
 <key>LSMinimumSystemVersion</key><string>26.0</string>
+<key>NSCalendarsFullAccessUsageDescription</key><string>Baruch reads who was invited to the meeting that is on, to tell who is speaking. It changes nothing.</string>
 <key>NSMicrophoneUsageDescription</key><string>Baruch transcribes your side of the call on this Mac.</string>
 <key>NSSpeechRecognitionUsageDescription</key><string>Baruch turns call audio into text on this Mac.</string>
 </dict></plist>

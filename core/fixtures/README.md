@@ -19,8 +19,8 @@ Write them again only when the behavior was meant to change, and read the differ
 | --- | --- | --- | --- |
 | `prompts.jsonl` | 363 | `RecordedPrompts` | Every prompt and every fixed instruction, over all languages and options |
 | `notes.jsonl` | 222 | `RecordedNotes` | Transcript lines, the memory, the JSON in a reply, the replies with notes and hints, corrections, the notes as Markdown |
-| `speaker-names.jsonl` | 465 | `RecordedNames` | `SpeakerNamer`: folding, likeness and checking of names. `Renaming` |
-| `speaker-labels.jsonl` | 381 | `RecordedLabels` | `SpeakerLabels`, `GivenNames`, `SpokenNames`, `MyVoice.learned` |
+| `speaker-names.jsonl` | 547 | `RecordedNames` | `SpeakerNamer`: folding, likeness and checking of names. `Renaming` |
+| `speaker-labels.jsonl` | 397 | `RecordedLabels` | `SpeakerLabels`, `GivenNames`, `SpokenNames`, `MyVoice.learned` |
 | `lookups.jsonl` | 701 | `RecordedLookups` | Facts, decisions, topics, cues, private queries, the briefing, translated lines |
 | `files.jsonl` | 224 | `RecordedFiles` | `CallFile`, `CallFiles`, `FileIndex` |
 | `requests.jsonl` | 555 | `RecordedRequests` | Models, limits, failures, `RequestPauses`, `RequestTally` |

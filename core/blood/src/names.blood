@@ -43,6 +43,8 @@ pub struct Proposed {
     pub names: Vec<Name>
     pub lines: Vec<Line>
     pub participants: Vec<str>
+    /// Invited, but they may not have come. They are only for names that were said just so.
+    pub guests: Vec<str>
     pub user_name: str
     /// Lines that have to name a voice that didn't introduce itself.
     pub needed: i64
@@ -76,7 +78,10 @@ priv fn contains_words(text: str, part: str) -> bool {
     if few.len() == 0 || few.len() > all.len() { return false }
     for start in 0..all.len() - few.len() + 1 {
         let is_here = true
-        for i in 0..few.len() { if !same(all[start + i], few[i]) { is_here = false; break } }
+        for i in 0..few.len() {
+            // Hebrew writes "and" together with the name: ודנה.
+            if !same(all[start + i], few[i]) && !(i == 0 && same(all[start], "ו${few[0]}")) { is_here = false; break }
+        }
         if is_here { return true }
     }
     false
@@ -120,22 +125,44 @@ priv fn letters(word: [u8]) -> Vec<u32> {
     result
 }
 
-/// The spoken form could be this name: a word of it in close spelling. Names in other scripts can't be compared, so they pass.
+/// Letters that `is_close` can compare.
+priv fn is_comparable(word: [u8]) -> bool {
+    if is_latin(word) { return true }
+    for c in letters(word) { if (c < 0x591 || c > 0x5ea) && c != '\'' { return false } }
+    true
+}
+
+/// The spoken form could be this name: the name or a part of it in close spelling. Hebrew and Latin letters are compared
+/// by sound. Names in other scripts can't be compared, so they pass.
 pub fn matches(said: str, name: str, other_scripts: bool) -> bool {
     let spoken = words(said)
     let wanted = words(name)
-    let latin = true
-    for word in spoken { if !is_latin(word) { latin = false } }
-    for word in wanted { if !is_latin(word) { latin = false } }
-    if !latin && other_scripts { return true }
-    for a in spoken {
-        for b in wanted {
-            if same(a, b) { return true }
-            if !latin { continue }
-            let (x, y) = (letters(a), letters(b))
-            if std.num.min(x.len(), y.len()) >= 4 && distance(x, y) <= std.num.max(1u64, y.len() / 4) { return true }
-        }
+    if other_scripts {
+        for word in spoken { if !is_comparable(word) { return true } }
+        for word in wanted { if !is_comparable(word) { return true } }
     }
+    is_alike(spoken, wanted) { a, b => is_close(a, b) }
+}
+
+/// Every word of the shorter one is in the other: "Dana Levi" is neither Omar Levi nor Dana Cohen.
+priv fn is_alike(said: [str], name: [str], is_like: fn(str, str) -> bool) -> bool {
+    let count = 0u64
+    for a in said { for b in name { if is_like(a, b) { count += 1; break } } }
+    count > 0 && count >= std.num.min(said.len(), name.len())
+}
+
+priv fn is_close(spoken: str, word: str) -> bool {
+    if is_same_name(spoken, word) { return true }
+    if !is_latin(spoken) || !is_latin(word) { return false }
+    let (x, y) = (letters(spoken), letters(word))
+    std.num.min(x.len(), y.len()) >= 4 && distance(x, y) <= std.num.max(1u64, y.len() / 4)
+}
+
+/// The spoken form is this name or a part of it, only spelled another way.
+priv fn is_said(said: str, name: str) -> bool { is_alike(words(said), words(name)) { a, b => is_same_name(a, b) } }
+
+priv fn is_any_said(said: str, names: [str]) -> bool {
+    for name in names { if is_said(said, name) { return true } }
     false
 }
 
@@ -150,9 +177,16 @@ pub fn check(given: Proposed) -> Vec<Name> {
         if !same(line.speaker, ME) && !has_same(labels, line.speaker) { labels.push(line.speaker.clone()) }
     }
     let user = fold(given.user_name)
+    // Whom the user listed comes first.
+    let guests: Vec<str> = []
+    for guest in given.guests {
+        let is_listed = false
+        for participant in given.participants { if is_said(participant, guest) { is_listed = true } }
+        if !is_listed { guests.push(guest.clone()) }
+    }
     let found: Vec<Name> = []
     for label in labels {
-        if name_of(given, label, user) is .Some(name) { found.push(name.clone()) }
+        if name_of(given, guests, label, user) is .Some(name) { found.push(name.clone()) }
     }
     // One name on several voices is a mistake unless each of them gave it themselves.
     let folded: Vec<str> = [fold(name.name) for name in found]
@@ -170,7 +204,7 @@ priv fn is_introduced(evidence: [Evidence]) -> bool {
     false
 }
 
-priv fn name_of(given: Proposed, label: str, user: str) -> Option<Name> {
+priv fn name_of(given: Proposed, guests: Vec<str>, label: str, user: str) -> Option<Name> {
     let first: Option<str> = .None
     let evidence: Vec<Evidence> = []
     for claim in given.names {
@@ -184,13 +218,16 @@ priv fn name_of(given: Proposed, label: str, user: str) -> Option<Name> {
         for e in claim.evidence { if holds(e, label, given.lines) { evidence.push(e.clone()) } }
     }
     let .Some(claimed) = first else { return .None }
-    let .Some(name) = resolve(claimed, evidence, given.participants) else { return .None }
+    let .Some(name) = resolve(claimed, evidence, given.participants, guests) else { return .None }
     let plain = fold(name)
     if same(plain, user) { return .None }
-    let kept: Vec<Evidence> = [e.clone() for e in evidence if matches(e.said, name, true)]
-    // A name the list doesn't have, said like the user's, is more likely the user being named.
-    let is_listed = false
-    for participant in given.participants { if same(fold(participant), plain) { is_listed = true } }
+    let is_listed = is_among(given.participants, plain)
+    let is_guest = !is_listed && is_among(guests, plain)
+    // What is said as much of someone else expected doesn't tell the two apart.
+    let others: Vec<str> = [p.clone() for p in given.participants if !same(fold(p), plain)]
+    if is_guest { for guest in guests { if !same(fold(guest), plain) { others.push(guest.clone()) } } }
+    let kept: Vec<Evidence> = [e.clone() for e in evidence if (if is_guest { is_said(e.said, name) } else { matches(e.said, name, true) }) && !is_any_said(e.said, others)]
+    // A name the user didn't list, said like the user's, is more likely the user being named.
     if !is_listed && user.len() > 0 {
         for e in kept { if matches(e.said, given.user_name, false) { return .None } }
     }
@@ -229,26 +266,42 @@ priv fn holds(e: Evidence, label: str, lines: [Line]) -> bool {
     false
 }
 
+priv fn is_among(names: [str], plain: str) -> bool {
+    for name in names { if same(fold(name), plain) { return true } }
+    false
+}
+
 /// The participant the name stands for, or the name itself when the voice introduced itself with a name not listed.
-priv fn resolve(name: str, evidence: [Evidence], participants: [str]) -> Option<str> {
+priv fn resolve(name: str, evidence: [Evidence], participants: [str], guests: [str]) -> Option<str> {
     let plain = fold(name)
-    for participant in participants { if same(fold(participant), plain) { return .Some(participant.clone()) } }
-    // Speech recognition may have spelled it its own way: one participant whose name it resembles.
-    let similar: Option<str> = .None
-    let count = 0u64
-    for participant in participants {
-        let is_similar = false
-        for e in evidence { if matches(e.said, participant, true) { is_similar = true; break } }
-        if is_similar {
-            count += 1
-            similar = .Some(participant.clone())
-        }
-    }
-    if count == 1 { return similar }
+    for person in participants { if same(fold(person), plain) { return .Some(person.clone()) } }
+    for person in guests { if same(fold(person), plain) { return .Some(person.clone()) } }
+    let (listed, listed_one) = the_one(participants, evidence) { said, person => is_said(said, person) }
+    if listed > 0 { return if listed == 1 { listed_one } else { .None } }
+    let (invited, invited_one) = the_one(guests, evidence) { said, person => is_said(said, person) }
+    if invited > 0 { return if invited == 1 { invited_one } else { .None } }
+    // Speech recognition may have spelled it its own way: one participant whose name it resembles. Guests may not be there, so not theirs.
+    let (close, similar) = the_one(participants, evidence) { said, person => matches(said, person, true) }
+    if close == 1 { return similar }
     let bytes: [u8] = name
     let cleaned = baruch_core.text.joined(bytes, baruch_core.text.pieces(bytes, .White), " ")
-    if count > 0 || !is_introduced(evidence) || cleaned.len() == 0 || baruch_core.text.count(cleaned) > 40 { return .None }
+    if close > 0 || !is_introduced(evidence) || cleaned.len() == 0 || baruch_core.text.count(cleaned) > 40 { return .None }
     .Some(baruch_core.text.text_of(cleaned))
+}
+
+/// How many of them one of the lines may mean, and the last of those.
+priv fn the_one(people: [str], evidence: [Evidence], is_meant: fn(str, str) -> bool) -> (u64, Option<str>) {
+    let count = 0u64
+    let found: Option<str> = .None
+    for person in people {
+        for e in evidence {
+            if !is_meant(e.said, person) { continue }
+            count += 1
+            found = .Some(person.clone())
+            break
+        }
+    }
+    (count, found)
 }
 
 // MARK: Showing
@@ -285,20 +338,20 @@ pub fn display_names(lines: [Line], names: [Name]) -> Vec<Shown> {
 pub fn may_name(texts: [str], participants: [str]) -> bool {
     let names: Vec<str> = []
     for participant in participants {
-        for word in words(participant) { if baruch_core.text.count(word) > 2 { names.push(word.clone()) } }
+        for word in words(participant) { if baruch_core.text.count(word) > 2 || word.len() > 3 { names.push(word.clone()) } }  // Such as טל.
     }
     for text in texts {
         let lower = baruch_core.text.lower(text)
         for cue in CUES { if baruch_core.text.contains(lower, cue) { return true } }
-        if names.len() > 0 { for word in words(text) { if has_same(names, word) { return true } } }
+        if names.len() > 0 { for word in words(text) { for name in names { if is_same_name(word, name) { return true } } } }
         if has_capital_inside(text) { return true }
     }
     false
 }
 
-priv const CUES: [str; 15] = [
-    "my name", "this is ", "i'm ", "i am ", " here", "thanks", "thank you", "hey ", "hi ",
-    "שמי", "קוראים לי", "אני ", "כאן ", "תודה", "היי",
+priv const CUES: [str; 19] = [
+    "my name", "this is ", "i'm ", "i’m ", "i am ", " here", "thanks", "thank you", "hey ", "hi ",
+    "שמי", "קוראים לי", "אני ", "כאן ", " כאן", "תודה", "היי", "שלום ", "מדבר",
 ]
 
 priv fn has_capital_inside(text: [u8]) -> bool {

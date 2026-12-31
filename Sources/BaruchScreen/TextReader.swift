@@ -9,6 +9,8 @@ public struct TextReading: Sendable, Equatable {
         public let text: String
         /// 0 to 1 coordinates from the top left.
         public let box: CGRect
+        /// Vision has no doubt about it. What it makes of a script it can't read is often in doubt.
+        public var isSure = true
     }
     public var lines: [Line] = []
     /// Places that look like writing Vision couldn't read, such as Hebrew.
@@ -34,9 +36,7 @@ public final class TextReader: Sendable {
         return (try? request.supportedRecognitionLanguages()) ?? []
     }
 
-    public static var readsHebrew: Bool {
-        supportedLanguages.contains { $0.hasPrefix("he") || $0.hasPrefix("iw") }
-    }
+    public static let readsHebrew = supportedLanguages.contains { $0.hasPrefix("he") || $0.hasPrefix("iw") }
 
     /// Loads Vision's text models. The first use after each install or build takes a minute or more,
     /// so call this when the app starts.
@@ -96,7 +96,7 @@ public final class TextReader: Sendable {
             let good = all.filter { isReadable($0, hebrew: hebrew) }
             let box = flipped(found.boundingBox)
             if good.count == all.count { read.append(box) } else { reading.unreadBoxes.append(box) }
-            if !good.isEmpty { reading.lines.append(.init(text: good.joined(separator: " "), box: box)) }
+            if !good.isEmpty { reading.lines.append(.init(text: good.joined(separator: " "), box: box, isSure: best.confidence == 1)) }
         }
         for place in places.results ?? [] {
             let box = flipped(place.boundingBox)

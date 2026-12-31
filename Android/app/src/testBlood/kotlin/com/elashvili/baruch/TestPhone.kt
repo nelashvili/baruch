@@ -40,7 +40,7 @@ class TestPhone(files: Map<String, String> = emptyMap(), settings: JSONObject = 
     }
     fun rest(milliseconds: Long) = until(ms + milliseconds)
 
-    fun start(id: String = CALL, background: String = "") = perform("start", "start" to JSONObject().put("id", id).put("appName", "Zoom").put("participants", JSONArray(listOf("Dana Levi"))).put("background", background).put("microphoneOnly", false).put("language", "english"))
+    fun start(id: String = CALL, background: String = "", guests: List<String>? = null) = perform("start", "start" to JSONObject().put("id", id).put("appName", "Zoom").put("participants", JSONArray(listOf("Dana Levi"))).put("background", background).put("microphoneOnly", false).put("language", "english").put("guests", guests?.let(::JSONArray)))
     /** `voice` is a number for each person, from 0 to 9. */
     fun say(text: String, isMe: Boolean = false, language: String = "english", voice: Int? = null) {
         val now = 1_790_000_000 + ms / 1000.0

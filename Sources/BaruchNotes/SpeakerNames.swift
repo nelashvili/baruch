@@ -49,11 +49,12 @@ public struct SpeakerNamer: Sendable {
     public init(assistant: any Assistant) { self.assistant = assistant }
 
     /// Names the labels it can. `participants` are the other people expected on the call; a name not among them
-    /// is used only when that voice introduced itself.
-    public func names(for lines: [LabeledLine], participants: [String], userName: String = "",
+    /// is used only when that voice introduced itself. `guests` were invited and may not have come, so they are only for names that were
+    /// said just so.
+    public func names(for lines: [LabeledLine], participants: [String], guests: [String] = [], userName: String = "",
                       language: NotesLanguage = .english) async throws -> (names: [SpeakerName], usage: ClaudeUsage) {
-        let proposed = try await propose(for: lines, participants: participants, userName: userName, language: language)
-        return (Self.check(proposed.names, lines: lines, participants: participants, userName: userName), proposed.usage)
+        let proposed = try await propose(for: lines, participants: participants + guests, userName: userName, language: language)
+        return (Self.check(proposed.names, lines: lines, participants: participants, guests: guests, userName: userName), proposed.usage)
     }
 
     /// What Claude proposes, before `check`.
@@ -74,22 +75,23 @@ public struct SpeakerNamer: Sendable {
 
     /// Keeps only names the transcript backs up: each piece of evidence must be in the line it points to, in the
     /// right place in the talk, and a voice needs its own introduction or `mentionsNeeded` lines that name it.
-    public static func check(_ proposed: [SpeakerName], lines: [LabeledLine], participants: [String], userName: String,
+    public static func check(_ proposed: [SpeakerName], lines: [LabeledLine], participants: [String], guests: [String] = [], userName: String,
                              mentionsNeeded: Int = 2) -> [SpeakerName] {
         guard !proposed.isEmpty else { return [] }
         return CoreFunction.checkNames.ask {
             $0.put(proposed) { $0.put($1) }
             $0.put(lines) { $0.put($1) }
             $0.put(participants)
+            $0.put(guests)
             $0.put(userName)
             $0.put(mentionsNeeded)
         } read: { try $0.list { try $0.speakerName() } } orSwift: {
-            SpeakerNamesInSwift.check(proposed, lines: lines, participants: participants, userName: userName, mentionsNeeded: mentionsNeeded)
+            SpeakerNamesInSwift.check(proposed, lines: lines, participants: participants, guests: guests, userName: userName, mentionsNeeded: mentionsNeeded)
         }
     }
 
-    /// The spoken form could be this name: a word of it in close spelling. Names in other scripts can't be compared,
-    /// so they pass.
+    /// The spoken form could be this name: the name or a part of it in close spelling. Hebrew and Latin letters are
+    /// compared by sound. Names in other scripts can't be compared, so they pass.
     static func matches(_ said: String, _ name: String, otherScripts: Bool = true) -> Bool {
         CoreFunction.namesMatch.ask {
             $0.put(said)

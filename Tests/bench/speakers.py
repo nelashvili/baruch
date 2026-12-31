@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Speaker naming benchmark: how many "Them" lines get the right person's name from what was said (clue 2).
 
-usage: speakers.py [--data Tests/bench/data] [--modes voices,turns] [--jobs 4] [--fresh] [MEETING...]
+usage: speakers.py [--data Tests/bench/data] [--modes voices,turns] [--jobs 4] [--fresh|--recheck] [MEETING...]
 
 Reads AMI Meeting Corpus sidecars, DATA/ami/MEETING.speakers.json, made by ami_to_transcript.py from the AMI manual
 annotations (CC BY 4.0). They hold the true speaker of every line. The people in AMI meetings play roles and introduce
@@ -14,12 +14,13 @@ other speakers' names as the participant list and the "Me" speaker's name as the
   voices  every Them speaker is one label ("Speaker A"), as if voices were grouped perfectly on the device
   turns   every run of lines by one Them speaker is its own label, as if there were no voice grouping at all
 and scores each Them line as correct, wrong or unnamed. Replies are kept in DATA/results-speakers (git ignores DATA),
-so a rerun only scores, unless --fresh. Every run that asks Claude uses your Claude plan.
+so a rerun only scores, unless --fresh. Every run that asks Claude uses your Claude plan. --recheck puts the kept replies
+through the checks as they are now, and asks and writes nothing: that shows what a change of the checks does.
 
 DATA/interviews/en-work.txt (a GitLab meeting with no per-line speakers) is run in turns mode and its names printed,
 to be checked by hand.
 """
-import argparse, json, os, re, subprocess, sys
+import argparse, json, os, re, subprocess, sys, tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -74,7 +75,16 @@ def labelled(lines, mode):
     return labels
 
 
-def run(name, payload, out, fresh, binary):
+def run(name, payload, out, fresh, recheck, binary):
+    if recheck:
+        with tempfile.NamedTemporaryFile("w", suffix=".json") as given:
+            json.dump(payload, given)
+            given.flush()
+            result = subprocess.run([binary, given.name, out], capture_output=True, text=True, timeout=60)
+        if result.returncode != 0:
+            print(f"{name}: {result.stderr.strip()}", file=sys.stderr)
+            return None
+        return json.loads(result.stdout)
     if os.path.exists(out) and not fresh:
         return json.load(open(out))
     path = out.replace(".json", ".input.json")
@@ -126,6 +136,7 @@ def main():
     parser.add_argument("--modes", default="voices,turns")
     parser.add_argument("--jobs", type=int, default=4)
     parser.add_argument("--fresh", action="store_true")
+    parser.add_argument("--recheck", action="store_true")
     args = parser.parse_args()
 
     subprocess.run(["swift", "build", "--product", "name-speakers"], cwd=ROOT, check=True, capture_output=True)
@@ -162,7 +173,7 @@ def main():
         jobs.append(("en-work", "turns", None, payload, os.path.join(results, "en-work.turns.json")))
 
     with ThreadPoolExecutor(args.jobs) as pool:
-        replies = list(pool.map(lambda j: run(f"{j[0]} {j[1]}", j[3], j[4], args.fresh, binary), jobs))
+        replies = list(pool.map(lambda j: run(f"{j[0]} {j[1]}", j[3], j[4], args.fresh, args.recheck, binary), jobs))
 
     totals = {(mode, rule): {"correct": 0, "wrong": 0, "unnamed": 0, "lines": 0, "no_true_name": 0}
               for mode in modes for rule in RULES}

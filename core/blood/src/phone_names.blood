@@ -162,6 +162,13 @@ priv fn Session.not_covered(s: Session, lines: Vec<Labeled>) -> Vec<str> {
     texts
 }
 
+/// Who may be on the call: those the user wrote down, and then whoever was invited.
+priv fn Session.expected(s: Session) -> Vec<str> {
+    let all: Vec<str> = s.participants.clone()
+    for guest in s.guests { all.push(guest.clone()) }
+    all
+}
+
 /// Asks when it could help: some voice has no name, and the new lines may say one.
 pub fn Session.listen_for_names(mut s: Session, mut w: World) {
     if !w.settings.tells_voices_apart || !s.has_notes || s.stage != .Listening || s.is_naming { return }
@@ -169,7 +176,7 @@ pub fn Session.listen_for_names(mut s: Session, mut w: World) {
     if s.unnamed().len() == 0 { return }
     let lines = s.labeled()
     let new = s.not_covered(lines)
-    if new.len() < 4 || !baruch_core.names.may_name(new, s.participants) { return }
+    if new.len() < 4 || !baruch_core.names.may_name(new, s.expected()) { return }
     s.ask_for_names(mut w, lines)
 }
 
@@ -180,7 +187,7 @@ priv fn Session.ask_for_names(mut s: Session, mut w: World, lines: Vec<Labeled>)
     s.is_naming = true
     let ask = asks.Ask.plain(asks.Plain {
         job: .Names, instructions: .SpeakerInstructions,
-        prompt: .Speakers { user_name: w.settings.user_name.clone(), participants: s.participants.clone(), lines: [baruch_core.names.Line { speaker: l.speaker.clone(), text: l.text.clone() } for l in s.naming] },
+        prompt: .Speakers { user_name: w.settings.user_name.clone(), participants: s.expected(), lines: [baruch_core.names.Line { speaker: l.speaker.clone(), text: l.text.clone() } for l in s.naming] },
         schema: .Some(.SpeakerSchema), effort: .Medium, seconds: 300.0,
     })
     s.send(mut w, .Names, ask, .None)
@@ -191,7 +198,7 @@ pub fn Session.names_came(mut s: Session, mut w: World, what: Came) {
     match what {
         .Replied(reply) => if proposed_in(reply.json) is .Some(names) {
             s.take_names(baruch_core.names.check(baruch_core.names.Proposed {
-                names, lines: [baruch_core.names.Line { speaker: l.speaker.clone(), text: l.text.clone() } for l in s.naming], participants: s.participants.clone(),
+                names, lines: [baruch_core.names.Line { speaker: l.speaker.clone(), text: l.text.clone() } for l in s.naming], participants: s.participants.clone(), guests: s.guests.clone(),
                 user_name: w.settings.user_name.clone(), needed: 2,
             }))
         } else { w.failed(.Names, wrong_format(), true) },
@@ -269,7 +276,7 @@ priv fn Session.look_again(mut s: Session, mut w: World) {
     let .Some(look) = s.last_look.clone() else { return }
     if s.is_last_look { return w.later(s.key, .Named) }
     s.is_last_look = true
-    if look.unnamed.len() == 0 || !baruch_core.names.may_name(s.not_covered(look.lines), s.participants) { return w.later(s.key, .Named) }
+    if look.unnamed.len() == 0 || !baruch_core.names.may_name(s.not_covered(look.lines), s.expected()) { return w.later(s.key, .Named) }
     s.ask_for_names(mut w, look.lines)
     if !s.is_naming { w.later(s.key, .Named) }
 }

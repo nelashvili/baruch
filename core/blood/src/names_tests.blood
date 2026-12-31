@@ -9,7 +9,7 @@ priv fn said(kind: Kind, line: i64, said: str) -> Evidence { Evidence { kind, li
 priv fn found(evidence: Evidence, name: str, participants: Vec<str>) -> u64 {
     let lines = [line("Me", "Rafi, can you start?"), line("Voice 1", "Sure, I'm Dana by the way."), line("Me", "Thanks Dana.")].to_vec()
     let names = [Name { label: "Voice 1", name: name.clone(), evidence: [evidence.clone()] }].to_vec()
-    check(Proposed { names, lines, participants: participants.clone(), user_name: "Noa", needed: 2 }).len()
+    check(Proposed { names, lines, participants: participants.clone(), guests: [], user_name: "Noa", needed: 2 }).len()
 }
 
 test "a voice is named by what it said itself, or by two others" {
@@ -23,8 +23,35 @@ test "a voice is named by what it said itself, or by two others" {
 test "close spellings match, other scripts pass" {
     assert matches("Rafy", "Rafi Cohen", true)
     assert !matches("Dan", "Dana", true)
-    assert matches("דנה", "Dana", true)
-    assert !matches("דנה", "Dana", false)
+    assert matches("Анна", "Dana", true)
+    assert !matches("Анна", "Dana", false)
+}
+
+test "Hebrew and Latin letters are compared by sound" {
+    assert matches("דנה", "Dana Levi", false)
+    assert matches("Dana", "דנה לוי", true)
+    assert matches("ודוויד", "David", true)
+    assert !matches("דנה", "Dina", true)
+    assert !matches("דינה", "Dana", true)
+    assert !matches("נועה", "Noam", true)
+    assert !matches("דנה", "Omri", true)
+    assert !matches("Dana Levi", "Omar Levi", true)
+    assert !is_same_name("", "Dana")
+    assert !is_same_name("'", "'a")
+}
+
+test "a guest is named only when said just so, and after whom the user listed" {
+    assert guest(["Dana Levi"], []) == "Dana Levi"
+    assert guest(["Dina Levi"], []) == "Dana"
+    assert guest(["Dana Levi", "Dana Cohen"], []) == ""
+    assert guest(["Dana Cohen"], ["Dana Levi"]) == "Dana Levi"
+}
+
+/// What the voice that says it is Dana is called.
+priv fn guest(guests: Vec<str>, participants: Vec<str>) -> str {
+    let names = [Name { label: "Voice 1", name: "Dana", evidence: [said(.Introduced, 0, "Dana")] }].to_vec()
+    let found = check(Proposed { names, lines: [line("Voice 1", "I'm Dana.")], participants: participants.clone(), guests: guests.clone(), user_name: "Noa", needed: 2 })
+    if found.len() == 1 { found[0].name.clone() } else { "" }
 }
 
 test "a capital inside a sentence may be a name" {
@@ -32,4 +59,7 @@ test "a capital inside a sentence may be a name" {
     assert !may_name(["Yes. Dana agreed"], [])
     assert !may_name(["so dana agreed"], [])
     assert may_name(["so dana agreed"], ["Dana Levi"])
+    assert may_name(["so dana agreed"], ["דנה"])
+    assert may_name(["ומה דנה חושבת"], ["Dana Levi"])
+    assert !may_name(["ומה דינה חושבת"], ["Dana Levi"])
 }

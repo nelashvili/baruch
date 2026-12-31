@@ -58,6 +58,37 @@ class Accounts(private val context: Context, private val pastCalls: PastCalls) {
         if (found.isEmpty()) "No events." else found.joinToString("\n\n")
     }
 
+    /** Who was invited to the meeting that is on, for `CalendarGuests`. Nobody without the permission. Not on the main thread. */
+    fun guestsNow(app: UsageApp, userName: String): List<String> = if (!hasCalendar) emptyList() else try {
+        val now = System.currentTimeMillis()
+        CalendarGuests.names(eventsAt(now), now, app, userName)
+    } catch (_: RuntimeException) { emptyList() }  // A calendar app can fail in its own ways, and the call goes on without the names.
+
+    private fun eventsAt(time: Long): List<CalendarGuests.Event> {
+        val mine = addresses().values.mapNotNull { it.second?.trim()?.lowercase() }.toSet()
+        fun isMine(address: String?) = address?.trim()?.lowercase() in mine
+        val uri = Instances.CONTENT_URI.buildUpon().also { ContentUris.appendId(it, time); ContentUris.appendId(it, time + CalendarGuests.EARLY) }.build()
+        val columns = arrayOf(Instances.EVENT_ID, Instances.TITLE, Instances.BEGIN, Instances.END, Instances.EVENT_LOCATION, Instances.DESCRIPTION, Instances.ALL_DAY,
+            Instances.STATUS, Instances.SELF_ATTENDEE_STATUS, Instances.ORGANIZER)
+        val found = mutableListOf<CalendarGuests.Event>()
+        context.contentResolver.query(uri, columns, null, null, null)?.use { row ->
+            while (row.moveToNext()) {
+                if (row.getInt(8) == Attendees.ATTENDEE_STATUS_DECLINED) continue
+                val guests = mutableListOf<CalendarGuests.Guest>()
+                context.contentResolver.query(Attendees.CONTENT_URI, arrayOf(Attendees.ATTENDEE_NAME, Attendees.ATTENDEE_EMAIL, Attendees.ATTENDEE_TYPE, Attendees.ATTENDEE_STATUS),
+                    "${Attendees.EVENT_ID} = ?", arrayOf("${row.getLong(0)}"), null)?.use {
+                    while (it.moveToNext()) guests += CalendarGuests.Guest(it.getString(0), it.getString(1), isMine(it.getString(1)),
+                        it.getInt(2) != Attendees.TYPE_RESOURCE && CalendarGuests.isPerson(it.getString(1)), it.getInt(3) == Attendees.ATTENDEE_STATUS_DECLINED)
+                }
+                // Some calendars don't have the organizer among the guests.
+                if (isMine(row.getString(9)) && guests.none { it.isUser }) guests += CalendarGuests.Guest(null, row.getString(9), isUser = true)
+                found += CalendarGuests.Event("${row.getString(1)} ${row.getLong(2)} ${row.getLong(3)}", row.getLong(2), row.getLong(3), guests,
+                    listOfNotNull(row.getString(4), row.getString(5)).joinToString("\n"), row.getInt(6) == 1, !row.isNull(7) && row.getInt(7) == Instances.STATUS_CANCELED)
+            }
+        }
+        return found
+    }
+
     /** Of each calendar, its own address and that of the account it is seen with. They differ for one that is shared. */
     private fun addresses(): Map<Long, Pair<String?, String?>> {
         val found = mutableMapOf<Long, Pair<String?, String?>>()

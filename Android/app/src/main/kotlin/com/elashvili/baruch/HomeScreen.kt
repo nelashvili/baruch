@@ -75,6 +75,10 @@ import java.time.format.FormatStyle
         if (context.app.models.lacksHebrew) item(key = "no hebrew") { Banner("The Hebrew model is missing", "Baruch needs it to write down Hebrew, with a 1.6 GB download on Wi-Fi.", "Get it") { context.app.models.fetch() } }
         if (baruch.lacksKey) item(key = "key") { Banner("No Claude key", "Baruch writes down what is said, without notes or answers.", "Add key", openSettings) }
         if (baruch.hasKey && !baruch.choices.isPrivate && baruch.spending.isOver) item(key = "limit") { Banner("This month's limit is used up", "Baruch writes down what is said, without notes or answers.", "Change", openSettings) }
+        if (baruch.offersCalendarNames) item(key = "calendar") {
+            val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { baruch.choices.usesCalendarNames = it; baruch.choices.offeredCalendarNames = true; baruch.choicesChanged() }
+            QuestionBanner("Use names from your calendar?", "A meeting's guests can help Baruch tell who is speaking. It is also in Settings.", "Yes", { baruch.choices.offeredCalendarNames = true }) { ask.launch(android.Manifest.permission.READ_CALENDAR) }
+        }
         (context.app.updater.state as? Updater.State.Ready)?.let { item(key = "update") { UpdateBanner(it.version) } }
         if (context.app.updater.state == Updater.State.Installing) item(key = "installing") { Banner("Updating Baruch…", "It closes when the new version is in place.") }
         item(key = "form") { StartForm() }

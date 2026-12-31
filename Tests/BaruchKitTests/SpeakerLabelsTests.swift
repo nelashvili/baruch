@@ -142,6 +142,8 @@ struct SpeakerLabelsTests {
         #expect(SpokenNames.mayName(["what does dana think"], participants: ["Dana Levi"]))
         #expect(SpokenNames.mayName(["and then Rafi will do it"], participants: []))
         #expect(SpokenNames.mayName(["קוראים לי דנה"], participants: []))
+        #expect(SpokenNames.mayName(["ומה דנה חושבת על זה"], participants: ["Dana Levi"]) && SpokenNames.mayName(["what does dana think"], participants: ["דנה לוי"]))
+        #expect(SpokenNames.mayName(["רן ישלח"], participants: ["רן"]) && !SpokenNames.mayName(["ומה דינה חושבת על זה"], participants: ["Dana Levi"]))
         #expect(!SpokenNames.mayName(["We shipped it. Then we waited."], participants: ["Dana"]))
     }
 

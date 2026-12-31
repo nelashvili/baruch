@@ -438,6 +438,8 @@ pub struct Session {
     pub stage: Stage = .Idle
     pub app_name: str = ""
     pub participants: Vec<str> = []
+    /// Invited, but they may not be there. Only for finding out who is speaking: never shown or saved.
+    pub guests: Vec<str> = []
     pub background: str = ""
     pub user_name: str = ""
     pub microphone_only: bool = false

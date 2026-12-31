@@ -194,7 +194,7 @@ struct RecordedLabels {
 
     private static let maySay: [May] = [
         "", "My name is tom", "this is it", "This is", "I'm late", "I’m late", "i am", "over here", "Here we go", "Thanks", "hey you", "They hid it", "hi there", "chi square", "שמי דנה", "קוראים לי דנה", "אני כאן", "אני", "תודה", "היית", "היי",
-        "So dana agreed", "So Dana agreed", "Dana agreed", "Yes. Dana agreed", "Yes, Dana agreed", "Yes… Dana agreed", "So I agreed", "So It works", "So Its works", "we met  Dana", "we met\nDana", "a b c", "so É is", "so Élan is", "the van of rafi", "al said", "הרכב של נועם", "ok 中文字 yes",
+        "So dana agreed", "So Dana agreed", "Dana agreed", "Yes. Dana agreed", "Yes, Dana agreed", "Yes… Dana agreed", "So I agreed", "So It works", "So Its works", "we met  Dana", "we met\nDana", "a b c", "so É is", "so Élan is", "the van of rafi", "al said", "הרכב של נועם", "מה דנה חושבת", "ודנה תשלח", "רפי אמר", "he met nóam", "דנה כאן", "שלום לכולם", "מדברת דנה", "זה הכל", "ok 中文字 yes",
     ].flatMap { text in [[], ["Dana Levi", "Rafi Al", "נועם"]].map { May(text: text, participants: $0) } }
 
     private static func ask(_ looks: [Look]) async throws -> [Asked] {
