@@ -123,7 +123,7 @@ class Baruch(private val context: Context) {
     /** The user opened Baruch. Coming back within the hour isn't told again. */
     fun opened() { isOpening = true; tellOpened() }
     private fun tellOpened() {
-        if (!isOpening || !isLoaded) return
+        if (!isOpening || !isLoaded || asksAboutUsage) return
         isOpening = false
         val now = android.os.SystemClock.elapsedRealtime()
         if (toldOpenedAt?.let { now - it < 3_600_000 } == true) return
@@ -133,8 +133,17 @@ class Baruch(private val context: Context) {
         choices.openedBefore = true
     }
 
+    /** The user hasn't said whether they share how Baruch is used. What is told only once waits for that. */
+    val asksAboutUsage get() = UsageLog.isActive(context) && choices.sharesUsage == null
+    fun shareUsage(isOn: Boolean) {
+        choices.sharesUsage = isOn
+        UsageLog.turn(context, isOn)
+        tellOpened()
+    }
+
     /** What setup still needs, or null. Each step is told once, and so is its end. */
     fun tellSetup(step: SetupStep?) {
+        if (asksAboutUsage) return
         if ((step?.told ?: "") == choices.toldStep) return
         choices.toldStep = step?.told ?: ""
         val again = UsageKey.AGAIN to UsageValue.flag(choices.wasReady)

@@ -36,8 +36,8 @@ class Choices(private val saved: SharedPreferences) {
     var keepsSoundFor by number("keepsSoundFor", 10)
     var showsPanel by flag("showsPanel", true)
     var updatesAutomatically by flag("updatesAutomatically", true)
-    /** UsageLog reads it by its name too. */
-    var sharesUsage by flag("sharesUsage", true)
+    /** Null until the user answered. UsageLog reads it by its name too. */
+    var sharesUsage by answer("sharesUsage")
     /** Someone without a Hebrew keyboard asked for the Hebrew model. */
     var understandsHebrew by flag("understandsHebrew", false)
     /** A call had Hebrew in it, and there was no model to write it down. */
@@ -61,6 +61,7 @@ class Choices(private val saved: SharedPreferences) {
     var toldStep by text("toldStep", "")
 
     private fun flag(key: String, default: Boolean) = Choice(mutableStateOf(saved.getBoolean(key, default))) { saved.edit().putBoolean(key, it).apply() }
+    private fun answer(key: String) = Choice(mutableStateOf(if (saved.contains(key)) saved.getBoolean(key, false) else null)) { if (it != null) saved.edit().putBoolean(key, it).apply() }
     private fun number(key: String, default: Int) = Choice(mutableStateOf(saved.getInt(key, default))) { saved.edit().putInt(key, it).apply() }
     private fun text(key: String, default: String) = Choice(mutableStateOf(saved.getString(key, default)!!)) { saved.edit().putString(key, it).apply() }
 

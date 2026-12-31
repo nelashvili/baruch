@@ -12,6 +12,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,6 +39,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -139,6 +141,21 @@ enum class SetupStep(val number: Int) : UsageName {
     }
 }
 
+/** Asked once, before anything about how Baruch is used is kept or sent. */
+@Composable fun UsageQuestion(onAnswer: (Boolean) -> Unit) {
+    val context = LocalContext.current
+    Column(Modifier.fillMaxSize().background(theme.window).safeDrawingPadding().verticalScroll(rememberScrollState()).padding(24.dp), Arrangement.spacedBy(16.dp)) {
+        Image(painterResource(R.drawable.mark), null, Modifier.padding(top = 32.dp).size(72.dp))
+        Title("Help make Baruch better?")
+        Words("Baruch is free. Anonymous usage shows what to improve: which features are used and what fails, sent about once a day.", color = theme.body)
+        Words("Never what is said or written, names or files.", color = theme.body)
+        TextLink("See everything that is sent") { context.browse(USAGE) }
+        MainButton("OK, share") { onAnswer(true) }
+        Words("Don't share", Modifier.align(Alignment.CenterHorizontally).clip(CircleShape).clickable(role = Role.Button) { onAnswer(false) }.padding(horizontal = 24.dp, vertical = 14.dp), 14.sp, theme.body)
+        Note("You can change this in Settings.", Modifier.align(Alignment.CenterHorizontally))
+    }
+}
+
 /** A field for the key. It is checked with Anthropic before it is kept. */
 @Composable fun KeyField(onSaved: () -> Unit) {
     val baruch = LocalContext.current.app.baruch; val scope = rememberCoroutineScope()
@@ -187,6 +204,7 @@ enum class SetupStep(val number: Int) : UsageName {
 }
 
 fun size(bytes: Long) = if (bytes >= 1e8) "%.1f GB".format(bytes / 1e9) else "%.0f MB".format(bytes / 1e6)
+const val USAGE = "https://github.com/nelashvili/baruch/blob/main/docs/details.md#usage"
 const val KEYS = "https://platform.claude.com/settings/keys"
 fun Context.browse(link: String) { runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link))) } }
 private fun Context.open(screen: String, highlight: String? = null) =

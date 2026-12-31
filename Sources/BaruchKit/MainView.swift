@@ -13,6 +13,10 @@ public struct MainView: View {
             .sheet(item: $model.welcome, onDismiss: { model.welcomeNext() }) { welcome in
                 switch welcome {
                 case .intro: IntroView { model.welcome = nil }
+                case .usage:
+                    if let question = model.usageQuestion {
+                        UsageQuestionView(details: question.details, answer: { question.answer($0); model.welcome = nil }, close: { model.welcome = nil })
+                    }
                 }
             }
             .sheet(isPresented: $model.showsHebrewSetup) { HebrewSetupView(model.hebrew, actions: model.hebrewActions) }

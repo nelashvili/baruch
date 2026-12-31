@@ -77,7 +77,7 @@ public final class AppModel {
 
     /// What comes at the start, one after the other and never over a call. The question about Hebrew is the last.
     enum Welcome: Identifiable {
-        case intro
+        case intro, usage
         var id: Self { self }
     }
     var welcome: Welcome?
@@ -85,6 +85,10 @@ public final class AppModel {
     private(set) var isWelcomed = false
     /// Off in an app that shows Baruch, and in test runs.
     package var hasIntro = false
+    /// Whether to share how Baruch is used. Nil in an app that shows Baruch.
+    package var usageQuestion: UsageQuestion?
+    /// Closed without an answer, it comes back at the next start.
+    @ObservationIgnored private var askedAboutUsage = false
 
     /// The question which model writes the notes of private calls.
     var showsPrivateSetup = false
@@ -311,6 +315,10 @@ public final class AppModel {
         guard welcome == nil else { return }
         let isFree = session.state == .idle && !isWaiting
         if !isWelcomed, isFree, canShowIntro, isNew, !defaults.bool(forKey: Key.sawIntro) { return showIntro() }
+        if !isWelcomed, isFree, !askedAboutUsage, let usageQuestion, usageQuestion.isOpen() {
+            askedAboutUsage = true
+            return welcome = .usage
+        }
         isWelcomed = true
         guard isFree else { return }
         // Whoever isn't asked isn't marked as asked either, so a Hebrew keyboard added later brings the question.
@@ -351,7 +359,8 @@ public final class AppModel {
             .mayUseMicrophone: .flag(AVCaptureDevice.authorizationStatus(for: .audio) == .authorized),
             .provider: setup.provider.usage, .signedIn: .flag(isSignedIn),
         ])
-        defaults.set(true, forKey: Key.openedBefore)
+        // Until then nothing of this was kept, and the first time is still to be told.
+        if usageQuestion?.isOpen() != true { defaults.set(true, forKey: Key.openedBefore) }
     }
 
     /// Looks again at everything that can change outside the app. Without permission, listing the apps makes macOS ask for it,

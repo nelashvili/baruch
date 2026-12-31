@@ -88,7 +88,7 @@ After a restart, the phone needs Wi-Fi once before Baruch can hear calls. It upd
 - **Your own AI agents** can read saved calls only after you connect them, and private calls only if you allow that too. What one reads goes to its AI provider.
 - **Calls are saved on your device** until you delete them. On a phone, uninstalling Baruch deletes them too; on a Mac, use **Remove Baruch…** in the menu, which asks about the calls.
 - **Baruch's windows are hidden from screen sharing.** Try it with your meeting app before you rely on it.
-- **Anonymous usage is shared,** unless you turn off **Share anonymous usage** in Settings. It is only metadata, under a random ID: which features are used and what fails, about once a day. It never has words, names or files in it. [Everything that is sent](docs/details.md#usage).
+- **Anonymous usage is shared only if you agree.** Baruch asks once, at the first start, and sends nothing before you answer. **Share anonymous usage** in Settings changes it later. It is only metadata, under a random ID: which features are used and what fails, about once a day. It never has words, names or files in it. [Everything that is sent](docs/details.md#usage).
 - **For updates,** Baruch asks GitHub for its list of releases.
 
 Tell people when you're taking notes or recording. In many places the law requires it. [All the details](docs/details.md#privacy).

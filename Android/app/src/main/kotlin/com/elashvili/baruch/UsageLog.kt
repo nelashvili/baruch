@@ -8,6 +8,7 @@ import android.app.job.JobScheduler
 import android.app.job.JobService
 import android.content.ComponentName
 import android.content.Context
+import android.content.SharedPreferences
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.os.Build
@@ -28,8 +29,9 @@ import kotlin.concurrent.thread
  * Keeps what `Usage` tells on this phone, and sends it to PostHog about once a day, never during a call. The events can't hold
  * anything that was said or written: see `UsageValue`. The same as UsageLog.swift on the Mac: change both.
  *
- * Everything is in `file`, also the random ID, so turning it off is deleting that file. `post` sends one batch and gives the
- * server's status, or null when it wasn't reached.
+ * Everything is in `file`, also the random ID, so turning it off is deleting that file. Before the user said whether they share,
+ * it isn't touched: an earlier version may have left something in it. `post` sends one batch and gives the server's status, or
+ * null when it wasn't reached.
  */
 class UsageLog(private val file: File, private val common: JSONObject, isOn: Boolean, private val now: () -> Long = System::currentTimeMillis, private val post: (ByteArray) -> Int?) {
     private var saved: JSONObject? = null
@@ -38,7 +40,9 @@ class UsageLog(private val file: File, private val common: JSONObject, isOn: Boo
     /** Known also while it is off, in case it is turned on during a call. */
     private var isInCall = false
 
-    init { if (isOn) saved = runCatching { JSONObject(file.readText()).also(::check) }.getOrNull() ?: anew() }
+    init { if (isOn) saved = read() ?: anew() }
+
+    private fun read() = runCatching { JSONObject(file.readText()).also(::check) }.getOrNull()
 
     /** Throws for a damaged file, which would otherwise fail at every try to send it. */
     private fun check(saved: JSONObject) {
@@ -53,8 +57,9 @@ class UsageLog(private val file: File, private val common: JSONObject, isOn: Boo
     @get:Synchronized val waiting get() = saved?.getJSONArray("events")?.length() ?: 0
 
     @Synchronized fun turn(isOn: Boolean) {
-        if (isOn == (saved != null)) return
-        saved = if (isOn) anew().put("isInCall", isInCall) else null
+        if (isOn && saved != null) return
+        // What an earlier version left goes too, now that the user said yes.
+        saved = if (isOn) (read() ?: anew()).put("startedAt", now()).put("isInCall", isInCall) else null
         save()
     }
 
@@ -140,7 +145,7 @@ class UsageLog(private val file: File, private val common: JSONObject, isOn: Boo
         const val MOST = 500
         private const val JOB = 7
 
-        /** Not in a build made here. Then nothing is kept or sent, and there is no switch. */
+        /** Not in a build made here. Then nothing is kept or sent, and there is no question and no switch. */
         fun isActive(context: Context) = published ?: isPublished(context).also { published = it }
         @Volatile private var published: Boolean? = null
         /** A copy with another ID or key isn't the published app, even when it can't be debugged. */
@@ -153,7 +158,10 @@ class UsageLog(private val file: File, private val common: JSONObject, isOn: Boo
         fun isBaruchs(certificate: String) = certificate.length == 64 && certificate.startsWith("8ff70f55") && certificate.endsWith("f448a5")
 
         fun of(context: Context) = UsageLog(File(context.filesDir, "usage.json"), aboutThisPhone(context),
-            isActive(context) && context.getSharedPreferences("choices", Context.MODE_PRIVATE).getBoolean("sharesUsage", true)) { send(SERVER, it) }
+            isActive(context) && isShared(context.getSharedPreferences("choices", Context.MODE_PRIVATE))) { send(SERVER, it) }
+
+        /** Only once the user said so. */
+        fun isShared(choices: SharedPreferences) = choices.getBoolean("sharesUsage", false)
 
         /** One thread, so that events stay in order and nobody waits for the disk. */
         private val worker = Executors.newSingleThreadExecutor()
@@ -162,7 +170,7 @@ class UsageLog(private val file: File, private val common: JSONObject, isOn: Boo
             if (!isActive(context)) return
             worker.execute { runCatching { context.app.usage.begin(ends(context)) }.onFailure { Log.w(Helper.TAG, "Usage", it) } }
             Usage.report = { name, values -> worker.execute { context.app.usage.add(name, values) } }
-            schedule(context, context.getSharedPreferences("choices", Context.MODE_PRIVATE).getBoolean("sharesUsage", true))
+            schedule(context, isShared(context.getSharedPreferences("choices", Context.MODE_PRIVATE)))
         }
 
         fun turn(context: Context, isOn: Boolean) { worker.execute { context.app.usage.turn(isOn) }; schedule(context, isOn) }

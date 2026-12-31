@@ -11,19 +11,25 @@ private let log = Logger(subsystem: "com.elashvili.baruch", category: "usage")
 final class UsageLog {
     static let shared = UsageLog()
 
-    /// On unless the user turned it off. Then what wasn't sent is deleted, and so is the ID.
+    /// Only once the user said so. Turned off, what wasn't sent is deleted, and so is the ID.
     var isOn: Bool {
-        didSet {
-            guard isOn != oldValue else { return }
-            defaults.set(isOn, forKey: Self.onKey)
-            if isOn {
-                startAnew()
-                defaults.set(isInCall ? "call" : "open", forKey: Self.runningKey)
-            } else { forget() }
+        get { answer ?? false }
+        set {
+            guard newValue != answer else { return }
+            answer = newValue
+            defaults.set(newValue, forKey: Self.onKey)
+            guard newValue else { return forget() }
+            waiting = readFile()  // What an earlier version left goes too, now that the user said yes.
+            if defaults.string(forKey: Self.idKey) == nil { startAnew() }
+            defaults.set(isInCall ? "call" : "open", forKey: Self.runningKey)
         }
     }
-    /// False in a build that isn't published, and in test runs: nothing is kept or sent, and there is no switch.
+    /// Nil until the user answered. Nothing is kept or sent then, and what an earlier version left stays as it is.
+    private var answer: Bool?
+    var isUnanswered: Bool { isActive && answer == nil }
+    /// False in a build that isn't published, and in test runs: nothing is kept or sent, and there is no question and no switch.
     let isActive: Bool
+    static let details = URL(string: "https://github.com/nelashvili/baruch/blob/main/docs/details.md#usage")!
 
     /// Lets the project take in events, and nothing else. It is meant to be public.
     private static let key = "phc_ui8UqEy9wmRv3CW28zheBda95txc5ry2o2x2af68fFqw"
@@ -41,7 +47,7 @@ final class UsageLog {
     /// Known also while it is off, in case it is turned on during a call.
     @ObservationIgnored private var isInCall = false
     @ObservationIgnored private var nextTry = Date.distantPast
-    /// For trying it in a build that isn't published: -test-usage-url <URL> sends there, and right away.
+    /// For trying it in a build that isn't published: -test-usage-url <URL> sends there, and right away. The question comes too.
     private static let testServer = isPublished ? nil : UserDefaults.standard.string(forKey: "test-usage-url").flatMap(URL.init)
     /// A trial copy with an ID of its own can be signed like the published app, but isn't it.
     private static let isPublished = Updater.shared.current != nil && Bundle.main.bundleIdentifier == "com.elashvili.baruch"
@@ -74,11 +80,10 @@ final class UsageLog {
 
     init(isActive: Bool, defaults: UserDefaults, file: URL, post: @escaping @Sendable (Data) async -> Int?) {
         (self.isActive, self.defaults, self.file, self.post) = (isActive, defaults, file, post)
-        isOn = defaults.object(forKey: Self.onKey) as? Bool ?? true
+        answer = defaults.object(forKey: Self.onKey) as? Bool
         common = Self.aboutThisMac
         guard isActive, isOn else { return }
-        waiting = (try? Data(contentsOf: file)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [[String: Any]] } ?? []
-        waiting.removeAll { !($0["uuid"] is String && $0["event"] is String && $0["properties"] is [String: Any]) }  // From a damaged file.
+        waiting = readFile()
         if defaults.string(forKey: Self.idKey) == nil { startAnew() }
     }
 
@@ -154,6 +159,12 @@ final class UsageLog {
         // Turned off and on meanwhile, it has another ID, whose first batch goes after an hour.
         if isOn, defaults.string(forKey: Self.idKey) == id { defaults.set(now, forKey: Self.sentKey) }
         save()
+    }
+
+    /// Without what a damaged file has.
+    private func readFile() -> [[String: Any]] {
+        let events = (try? Data(contentsOf: file)).flatMap { try? JSONSerialization.jsonObject(with: $0) as? [[String: Any]] } ?? []
+        return events.filter { $0["uuid"] is String && $0["event"] is String && $0["properties"] is [String: Any] }
     }
 
     private func save() {

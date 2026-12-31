@@ -53,6 +53,45 @@ struct WelcomeTests {
         #expect(model.welcome == nil && model.isWelcomed && !model.canShowIntro)
     }
 
+    /// Whether usage is shared, as far as the model knows.
+    private final class Answer { var value: Bool? }
+    private func ask(_ model: AppModel, _ answer: Answer) {
+        model.usageQuestion = UsageQuestion(details: URL(string: "https://example.com")!, isOpen: { answer.value == nil }, answer: { answer.value = $0 })
+    }
+
+    @Test func theQuestionAboutUsageComesAfterTheIntroUntilItIsAnswered() async {
+        defer { forget() }
+        let model = make(), answer = Answer()
+        ask(model, answer)
+        await model.open()
+        #expect(model.welcome == .intro)
+        close(model)
+        #expect(model.welcome == .usage && !model.showsHebrewSetup && !model.isWelcomed)
+        close(model)  // Without an answer.
+        #expect(model.welcome == nil && model.isWelcomed && model.showsHebrewSetup == HebrewUse.isLikely)
+        await model.open()  // Not again in the same run.
+        #expect(model.welcome == nil)
+        let next = make()
+        ask(next, answer)
+        await next.open()
+        #expect(next.welcome == .usage)
+        next.usageQuestion?.answer(false)
+        close(next)
+        let last = make()
+        ask(last, answer)
+        await last.open()
+        #expect(last.welcome == nil && last.isWelcomed)
+    }
+
+    @Test func whoeverUpdatesIsAskedWithoutTheIntro() async {
+        defer { forget() }
+        defaults.set(true, forKey: "openedBefore")
+        let model = make()
+        ask(model, Answer())
+        await model.open()
+        #expect(model.welcome == .usage)
+    }
+
     @Test func theHelpMenuOpensItAgain() async {
         defer { forget() }
         defaults.set(true, forKey: "openedBefore")
