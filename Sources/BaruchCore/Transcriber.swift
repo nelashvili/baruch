@@ -90,7 +90,9 @@ public struct TranscriberError: LocalizedError {
 
     public let errorDescription: String?
     package let reason: Reason
-    init(_ reason: Reason, _ message: String) { (self.reason, errorDescription) = (reason, message) }
+    /// Trying again later may help, without the user doing anything.
+    let mayPass: Bool
+    init(_ reason: Reason, _ message: String, mayPass: Bool = false) { (self.reason, errorDescription, self.mayPass) = (reason, message, mayPass) }
 }
 
 /// Picks the engines for a call: Apple's by default, or Whisper for Hebrew when the user has installed it.

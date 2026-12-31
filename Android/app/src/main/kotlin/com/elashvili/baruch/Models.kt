@@ -41,6 +41,18 @@ class ModelNeeds(private val have: Set<String>, private val needed: Boolean, pri
     }
 }
 
+/** What goes wrong with a download, and what comes after it. */
+object Fetching {
+    /** Not only being offline: a connection that breaks in the middle of an encrypted answer is an SSLException or an end that came too soon. */
+    fun isOffline(e: Exception) = e is java.net.UnknownHostException || e is java.net.SocketException || e is java.net.SocketTimeoutException
+        || e is javax.net.ssl.SSLException || e is java.net.ProtocolException || e is java.io.EOFException || e.cause is java.io.EOFException
+    /** Android tries again later. A full phone or a file that isn't there any more waits for the user. */
+    fun mayPass(e: Exception) = isOffline(e) || (e as? Failed)?.mayPass == true
+    fun refused(status: Int) = Failed("The server answered $status.", UsageCode.SERVER_REFUSED, mayPass = status >= 500 || status == 408 || status == 429)
+    /** `asked` is Choices.fetchesModels. Only once each time Baruch runs, or what can't work would be tried whenever it comes to the front. */
+    fun goesOn(asked: String, wasTried: Boolean, isWorking: Boolean) = asked.isNotEmpty() && !wasTried && !isWorking
+}
+
 /** The speech models, and the one for private notes: fetched once from where they are published, checked, and kept in the app's own storage. */
 class Models(private val context: Context, private val picksHebrew: () -> Boolean, private val wasReady: () -> Boolean, private val asksForHebrew: () -> Boolean, private val wantsNotes: () -> Boolean) {
     /** `shrunk` is its size after it is made smaller on the phone, or null if it stays as it is. */
@@ -74,6 +86,7 @@ class Models(private val context: Context, private val picksHebrew: () -> Boolea
     @Volatile private var askedAt = 0L
     @Volatile private var isStopped = false
     private val main = Handler(Looper.getMainLooper())
+    private val choices get() = context.app.baruch.choices
 
     private fun there() = PARTS.map { it.name }.filter { File(folder, it).exists() }.toSet()
     private fun missing() = needs(there()).let { needs -> SPEECH.filter { needs.isMissing(it.name) } }
@@ -82,13 +95,29 @@ class Models(private val context: Context, private val picksHebrew: () -> Boolea
 
     /** Goes on by itself when the connection comes back, also with the app closed. */
     fun fetch(alsoOnMobileData: Boolean = false) {
-        val network = NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).apply { if (!alsoOnMobileData) addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) }
-        val result = context.getSystemService(JobScheduler::class.java).schedule(JobInfo.Builder(JOB, ComponentName(context, FetchJob::class.java))
-            .setUserInitiated(true).setRequiredNetwork(network.build()).setEstimatedNetworkBytes(left, 0).build())
+        choices.fetchesModels = if (alsoOnMobileData) "any" else "wifi"
+        val isScheduled = schedule(byUser = true)
         askedAt = System.currentTimeMillis()
-        if (result == JobScheduler.RESULT_SUCCESS) Usage.tell(UsageEvent.MODELS_DOWNLOAD, UsageKey.STEP to UsageValue.name(UsageStep.STARTED), UsageKey.HEBREW_MODEL to UsageValue.flag(missing().any { it.shrinks }))
+        if (isScheduled) Usage.tell(UsageEvent.MODELS_DOWNLOAD, UsageKey.STEP to UsageValue.name(UsageStep.STARTED), UsageKey.HEBREW_MODEL to UsageValue.flag(missing().any { it.shrinks }))
         else Usage.problem(UsageArea.MODELS, UsageCode.NOT_STARTED, goesOn = false)
-        show(if (result == JobScheduler.RESULT_SUCCESS) Progress(isRunning = true, share = share()) else Progress(share = share(), problem = "The download couldn't start."))
+        show(if (isScheduled) Progress(isRunning = true, share = share()) else Progress(share = share(), problem = "The download couldn't start."))
+    }
+
+    /** Android takes one by the user only while Baruch is in front, and forgets it when the phone restarts. Another may be ended after ten minutes, and then goes on. */
+    private fun schedule(byUser: Boolean): Boolean {
+        val network = NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).apply { if (choices.fetchesModels != "any") addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) }
+        val job = JobInfo.Builder(JOB, ComponentName(context, FetchJob::class.java)).setRequiredNetwork(network.build())
+        // With its size, one that isn't by the user would never begin where it takes longer than those ten minutes.
+        if (byUser) job.setUserInitiated(true).setEstimatedNetworkBytes(left, 0) else job.setPersisted(true)
+        return context.getSystemService(JobScheduler::class.java).schedule(job.build()) == JobScheduler.RESULT_SUCCESS
+    }
+
+    /** After a restart of the phone or of Baruch: goes on with what the user asked for, over the network they chose. */
+    fun goOn() {
+        if (!Fetching.goesOn(choices.fetchesModels, wasTried = progress != Progress(), context.app.baruch.isWorking)) return
+        if (missing().isEmpty()) { choices.fetchesModels = ""; return }
+        // One that Android still has only wasn't shown.
+        if (context.getSystemService(JobScheduler::class.java).getPendingJob(JOB) != null || schedule(byUser = true) || schedule(byUser = false)) show(Progress(isRunning = true, share = share()))
     }
 
     /** When they don't load: takes away those that aren't whole, so they are fetched again. True if there were any. */
@@ -103,8 +132,8 @@ class Models(private val context: Context, private val picksHebrew: () -> Boolea
     private fun show(new: Progress) = main.post { progress = new; have = there() }
     fun stop() { isStopped = true }
 
-    /** Null when all is there, or what went wrong. Waits. */
-    @Synchronized fun run(onShare: (Int) -> Unit): String? {
+    /** Whether Android should try again later. Waits. */
+    @Synchronized fun run(onShare: (Int) -> Unit): Boolean {
         isStopped = false
         try {
             for (part in missing()) {
@@ -123,21 +152,24 @@ class Models(private val context: Context, private val picksHebrew: () -> Boolea
                 } else if (!into.renameTo(File(folder, part.name))) throw Failed("A model couldn't be saved.", UsageCode.NOT_SAVED)
             }
             show(Progress())
+            val wasAsked = choices.fetchesModels.isNotEmpty()
+            choices.fetchesModels = ""
             if (askedAt > 0) Usage.tell(UsageEvent.MODELS_DOWNLOAD, UsageKey.STEP to UsageValue.name(UsageStep.FINISHED), UsageKey.MINUTES to UsageValue.number(((System.currentTimeMillis() - askedAt) / 60_000).toInt() + 1))
-            return null
+            // Begun before Baruch last started, so nobody knows how long it took.
+            else if (wasAsked) Usage.tell(UsageEvent.MODELS_DOWNLOAD, UsageKey.STEP to UsageValue.name(UsageStep.FINISHED))
+            return false
         } catch (e: Exception) {
             Log.w(Helper.TAG, "Fetching the speech models stopped", e)
-            val isOffline = isOffline(e)
-            if (!isStopped) Usage.problem(UsageArea.MODELS, if (isOffline) UsageCode.CONNECTION_LOST else (e as? Failed)?.code ?: UsageCode.OTHER, goesOn = isOffline)
-            val why = why(e)
-            show(Progress(share = share(), problem = why))
-            return why
+            val mayPass = Fetching.mayPass(e)
+            if (!isStopped) Usage.problem(UsageArea.MODELS, code(e), goesOn = mayPass)
+            show(Progress(share = share(), problem = why(e)))
+            return mayPass
         }
     }
 
     private fun checkSpace(needed: Long) { if (context.filesDir.usableSpace < needed + 200_000_000) throw Failed("There isn't enough free space on the phone.", UsageCode.NO_SPACE) }
-    private fun isOffline(e: Exception) = e is java.net.UnknownHostException || e is java.net.SocketException || e is java.net.SocketTimeoutException
-    private fun why(e: Exception) = if (isOffline(e)) OFFLINE else e.message ?: "It stopped."
+    private fun code(e: Exception) = if (Fetching.isOffline(e)) UsageCode.CONNECTION_LOST else (e as? Failed)?.code ?: UsageCode.OTHER
+    private fun why(e: Exception) = if (Fetching.isOffline(e)) OFFLINE else e.message ?: "It stopped."
 
     private fun fetch(part: Part, into: File, isStopped: () -> Boolean, onMore: () -> Unit) {
         if (into.length() < part.size) {
@@ -145,7 +177,7 @@ class Models(private val context: Context, private val picksHebrew: () -> Boolea
             connection.connectTimeout = 15_000; connection.readTimeout = 30_000
             if (into.length() > 0) connection.setRequestProperty("Range", "bytes=${into.length()}-")
             try {
-                if (connection.responseCode !in 200..299) throw Failed("The server answered ${connection.responseCode}.", UsageCode.SERVER_REFUSED)
+                if (connection.responseCode !in 200..299) throw Fetching.refused(connection.responseCode)
                 // One that ignores where to go on starts over.
                 val goesOn = connection.responseCode == 206
                 java.io.FileOutputStream(into, goesOn).use { file ->
@@ -162,7 +194,7 @@ class Models(private val context: Context, private val picksHebrew: () -> Boolea
                 }
             } finally { connection.disconnect() }
         }
-        if (into.length() < part.size) throw Failed(OFFLINE, UsageCode.CONNECTION_LOST)
+        if (into.length() < part.size) throw Failed(OFFLINE, UsageCode.CONNECTION_LOST, mayPass = true)
         val digest = MessageDigest.getInstance("SHA-256")
         into.inputStream().use { from -> val buffer = ByteArray(1 shl 17); while (true) { val count = from.read(buffer); if (count < 0) break; digest.update(buffer, 0, count) } }
         if (digest.digest().joinToString("") { "%02x".format(it) } != part.sha256) { into.delete(); throw Failed("A file arrived damaged. Try again.", UsageCode.DAMAGED) }
@@ -175,10 +207,14 @@ class Models(private val context: Context, private val picksHebrew: () -> Boolea
             fun show(share: Int) = setNotification(params, NOTE, note(share), JOB_END_NOTIFICATION_POLICY_REMOVE)
             show(0)
             app.baruch  // It must be made on this thread.
-            thread { val problem = app.models.run(::show); jobFinished(params, problem == OFFLINE) }
+            thread { jobFinished(params, app.models.run(::show)) }
             return true
         }
-        override fun onStopJob(params: JobParameters): Boolean { app.models.stop(); return true }
+        override fun onStopJob(params: JobParameters): Boolean {
+            app.models.stop()
+            if (params.stopReason == JobParameters.STOP_REASON_USER) app.baruch.choices.fetchesModels = ""  // In Android's own list of what runs.
+            return true
+        }
     }
 
     // MARK: The model for private notes
@@ -211,8 +247,8 @@ class Models(private val context: Context, private val picksHebrew: () -> Boolea
             show(if (result == JobScheduler.RESULT_SUCCESS) Progress(isRunning = true, share = share()) else Progress(share = share(), problem = "The download couldn't start."))
         }
 
-        /** Null when it is there, or what went wrong. Waits. */
-        @Synchronized fun run(onShare: (Int) -> Unit): String? {
+        /** Whether Android should try again later. Waits. */
+        @Synchronized fun run(onShare: (Int) -> Unit): Boolean {
             isStopped = false
             try {
                 if (!file.exists()) {
@@ -223,13 +259,13 @@ class Models(private val context: Context, private val picksHebrew: () -> Boolea
                     if (!into.renameTo(file)) throw Failed("The model couldn't be saved.", UsageCode.NOT_SAVED)
                 }
                 show(Progress())
-                return null
+                return false
             } catch (e: Exception) {
                 Log.w(Helper.TAG, "Fetching the model for notes stopped", e)
-                if (!isStopped) Usage.problem(UsageArea.MODELS, if (isOffline(e)) UsageCode.CONNECTION_LOST else (e as? Failed)?.code ?: UsageCode.OTHER, goesOn = true)
+                if (!isStopped) Usage.problem(UsageArea.MODELS, code(e), goesOn = true)
                 if (!wantsNotes()) into.delete()
                 show(if (wantsNotes()) Progress(share = share(), problem = why(e)) else Progress())
-                return why(e)
+                return Fetching.mayPass(e)
             }
         }
         fun stop() { isStopped = true }
@@ -249,7 +285,7 @@ class Models(private val context: Context, private val picksHebrew: () -> Boolea
             fun show(share: Int) = setNotification(params, NOTES_NOTE, Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.note).setContentTitle("Getting the model for private notes").setProgress(100, share, false).setOngoing(true).build(), JOB_END_NOTIFICATION_POLICY_REMOVE)
             show(0)
             app.baruch  // It must be made on this thread.
-            thread { val problem = app.models.forNotes.run(::show); jobFinished(params, problem == OFFLINE) }
+            thread { jobFinished(params, app.models.forNotes.run(::show)) }
             return true
         }
         override fun onStopJob(params: JobParameters): Boolean { app.models.forNotes.stop(); return app.baruch.choices.wantsNotesModel }

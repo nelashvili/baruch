@@ -27,6 +27,9 @@ public enum HebrewModel {
                                  damaged: String(localized: "The downloaded Hebrew model is damaged. Please try again."), progress: progress)
     }
 
+    /// Whether a download that gave up may work later without the user doing anything: the connection was lost or the server is busy, not a full disk.
+    public static func mayPass(_ error: any Error) -> Bool { ResumingDownload.mayPass(error) }
+
     /// Runs the model once and lets it go. macOS prepares it for the graphics chip on its first start, which takes some ten
     /// seconds and would otherwise hold up the first call.
     public static func warmUp() async {

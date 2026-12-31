@@ -61,15 +61,29 @@ public struct HebrewSetupView: View {
                     Text(progress, format: .percent.precision(.fractionLength(0)))
                         .font(.system(size: 12).monospacedDigit()).foregroundStyle(Theme.muted)
                         .frame(width: 34, alignment: .trailing)
-                    Button("Cancel download", systemImage: "xmark", action: actions.cancelDownload)
-                        .buttonStyle(IconButtonStyle()).help("Cancel download")
+                    cancelButton
                 }
             case .failed(let reason):
-                Text(reason).font(.system(size: 12)).foregroundStyle(Theme.redText).fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(reason).foregroundStyle(Theme.redText)
+                        if model.triesAgain { Text("\(Brand.name) tries again by itself.").foregroundStyle(Theme.muted) }
+                    }
+                    .font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
+                    if model.triesAgain {
+                        Spacer(minLength: 0)
+                        cancelButton
+                    }
+                }
             case .notStarted, .done: EmptyView()
             }
         }
         .padding(14)
+    }
+
+    private var cancelButton: some View {
+        Button("Cancel download", systemImage: "xmark", action: actions.cancelDownload)
+            .buttonStyle(IconButtonStyle()).help("Cancel download")
     }
 
     private var whisperRow: some View {
@@ -116,6 +130,7 @@ public struct HebrewSetupView: View {
 
     private var isReady: Bool { model.hasWhisper && model.download == .done }
     private var closeTitle: LocalizedStringKey {
-        if case .running = model.download { "Continue in the background" } else { "Use the built-in one for now" }
+        if case .running = model.download { return "Continue in the background" }
+        return model.triesAgain ? "Continue in the background" : "Use the built-in one for now"
     }
 }

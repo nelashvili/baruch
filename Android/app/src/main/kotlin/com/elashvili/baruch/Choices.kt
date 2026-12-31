@@ -23,6 +23,8 @@ class Choices(private val saved: SharedPreferences) {
         set(value) { isPrivate = value == PRIVATE; if (!isPrivate) model = value }
     /** The user said yes to the download of the model for private notes. */
     var wantsNotesModel by flag("wantsNotesModel", false)
+    /** Over what the user asked for the speech models, until they are there: "wifi" or "any". Empty if they didn't. AfterRestart reads it by its name too. */
+    var fetchesModels by text("fetchesModels", "")
     /** How long that model last took for a whole part of a call, or 0. */
     var secondsForPart by number("secondsForPart", 0)
     var looksThingsUp by flag("looksThingsUp", true)

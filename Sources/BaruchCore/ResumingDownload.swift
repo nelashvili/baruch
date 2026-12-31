@@ -28,7 +28,7 @@ struct ResumingDownload {
 
     /// Downloads it, or the rest of it, and puts it in place only if it is the right file.
     func fetch(to file: URL, sha256: String, refused: String, damaged: String, progress: @escaping @Sendable (Double) -> Void) async throws {
-        do { try await run(progress: progress) } catch is Refused { throw TranscriberError(.modelNotDownloaded, refused) }
+        do { try await run(progress: progress) } catch let error as Refused { throw TranscriberError(.modelNotDownloaded, refused, mayPass: Self.mayPass(error)) }
         let isRight = try Self.checksum(of: partial) == sha256
         try Task.checkCancellation()  // What is there stays, and is only checked the next time.
         guard isRight else {
@@ -54,9 +54,9 @@ struct ResumingDownload {
     var size: Int64 { (try? FileManager.default.attributesOfItem(atPath: partial.path)[.size] as? Int64) ?? 0 }
 
     /// Not a full disk, or a file that isn't there any more.
-    private static func mayPass(_ error: any Error) -> Bool {
+    static func mayPass(_ error: any Error) -> Bool {
         if let refused = error as? Refused { return refused.status >= 500 || [408, 429].contains(refused.status) }
-        return error is URLError
+        return error is URLError || (error as? TranscriberError)?.mayPass == true
     }
 
     private func receive(from start: Int64, progress: @escaping @Sendable (Double) -> Void) async throws {

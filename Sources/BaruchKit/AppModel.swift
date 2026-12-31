@@ -106,7 +106,7 @@ public final class AppModel {
 
     private(set) var account = BaruchUI.ClaudeAccount.checking
     private(set) var permissionProblems: [Problem] = []
-    private(set) var hebrew = HebrewSetup(hasWhisper: HebrewModel.hasWhisper, download: HebrewModel.isDownloaded ? .done : .notStarted)
+    private(set) var hebrew = HebrewSetup(hasWhisper: HebrewModel.hasWhisper)
     /// The app that seems to have the call, kept up to date by `watchApps`.
     private(set) var automaticApp: AutomaticApp?
     /// The user pressed Start before there was a call.
@@ -118,6 +118,9 @@ public final class AppModel {
     /// Whether any call so far had Hebrew in it, for users who have no Hebrew keyboard.
     private var heardHebrew: Bool
     @ObservationIgnored private var download: Task<Void, Never>?
+    /// The user started the download that is running, unlike one that Baruch goes on with by itself.
+    private var isDownloadByUser = false
+    @ObservationIgnored private let hebrewEngine: HebrewEngine
 
     private enum Key {
         /// Set once the user started without the permission to record apps, so opening the window doesn't ask for it again.
@@ -128,6 +131,8 @@ public final class AppModel {
         static let privateModel = "privateNotesModel"
         /// Set from the start of the download until it is done or the user stops it, so only one that Baruch's end or an error stopped goes on by itself.
         static let gemmaIsWanted = "privateNotesModelIsWanted"
+        /// The same for the Hebrew model.
+        static let hebrewIsWanted = "hebrewModelIsWanted"
     }
     /// Tests that change what is picked give their own, so others that run meanwhile don't get it.
     @ObservationIgnored private let defaults: UserDefaults
@@ -148,8 +153,8 @@ public final class AppModel {
         missing.told = { [weak self] in self?.isMissing($1, of: $0) }
     }
 
-    init(session: CallSession, library: CallLibrary, unlocking: Unlocking = .init(), privateEngine: PrivateEngine = .init(), defaults: UserDefaults = HostSettings.defaults) {
-        (self.unlocking, self.privateEngine, self.defaults) = (unlocking, privateEngine, defaults)
+    init(session: CallSession, library: CallLibrary, unlocking: Unlocking = .init(), privateEngine: PrivateEngine = .init(), hebrewEngine: HebrewEngine = .init(), defaults: UserDefaults = HostSettings.defaults) {
+        (self.unlocking, self.privateEngine, self.hebrewEngine, self.defaults) = (unlocking, privateEngine, hebrewEngine, defaults)
         privateModel = defaults.string(forKey: Key.privateModel).flatMap(PrivateModel.init)
         heardHebrew = defaults.bool(forKey: Key.heardHebrew)
         (self.session, self.library) = (session, library)
@@ -167,6 +172,7 @@ public final class AppModel {
         if setup.provider == .private { account = .notNeeded }
         session.startsPrivate = setup.provider == .private
         gemmaDownloaded = privateEngine.isDownloaded() ? .done : .notStarted
+        if hebrewEngine.isDownloaded() { hebrew.download = .done }
         library.privateNotes.findModel = { [weak self] in self?.modelForPrivateNotes }
         Usage.provider = setup.provider.usage
         shelf.onChange = { [weak session] in session?.files = $0 }
@@ -442,10 +448,10 @@ public final class AppModel {
     }
 
     /// Whether anything goes on that would be lost if Baruch ended now: a call or the wait for one, notes being written, or the
-    /// Hebrew model on its way.
+    /// Hebrew model on its way because the user just asked for it. What Baruch does about that by itself can go on for long and must not hold up an update.
     public var isBusy: Bool {
         var isDownloading = false
-        if case .running = hebrew.download { isDownloading = true }
+        if case .running = hebrew.download { isDownloading = isDownloadByUser }
         return session.state != .idle || isWaiting || !library.writing.isEmpty || isDownloading
     }
 
@@ -770,7 +776,7 @@ public final class AppModel {
         var actions = CallReportActions(
             copy: { [self] in used(.copy); library.call(id).map(Self.copy) },
             email: { [self] in used(.email); if let url = library.call(id)?.email { NSWorkspace.shared.open(url) } },
-            shared: { [self] in library.call(id)?.plainText ?? "" },
+            shared: { [self] in library.call(id)?.signedText ?? "" },
             exportMarkdown: { [self] in export(id) },
             retry: { [self] in
                 used(.retry)
@@ -835,7 +841,7 @@ public final class AppModel {
     }
 
     /// With formatting for apps that take it, such as Gmail and Docs, and plain for the rest.
-    private static func copy(_ call: SavedCall) { copy(call.plainText, html: call.html) }
+    private static func copy(_ call: SavedCall) { copy(call.signedText, html: call.signedHTML) }
 
     private static func copy(_ text: String, html: String) {
         NSPasteboard.general.clearContents()
@@ -865,10 +871,11 @@ public final class AppModel {
     }
 
     var hebrewActions: HebrewSetupView.Actions {
-        .init(download: { [self] in downloadHebrew() },
+        .init(download: { [self] in downloadHebrew(byUser: true) },
               cancelDownload: { [self] in
                   download?.cancel()
-                  hebrew.download = .notStarted
+                  (hebrew.download, hebrew.triesAgain) = (.notStarted, false)
+                  defaults.removeObject(forKey: Key.hebrewIsWanted)
                   Usage.tell(.hebrewDownload, [.step: .name(UsageStep.cancelled)])
               },
               checkWhisper: { [self] in hebrew.hasWhisper = HebrewModel.hasWhisper },
@@ -879,29 +886,51 @@ public final class AppModel {
               })
     }
 
-    /// Belongs to the app, not the sheet, so it carries on when the sheet closes.
-    private func downloadHebrew() {
-        hebrew.download = .running(0)
+    /// When Baruch starts, also with no window: a download that its end or an error stopped goes on where it was.
+    package func goOnWithHebrew() {
+        if defaults.bool(forKey: Key.hebrewIsWanted), hebrew.download == .notStarted { downloadHebrew(byUser: false) }
+    }
+
+    /// Belongs to the app, not the sheet, so it carries on when the sheet closes. What Baruch does by itself tells only that it is done, and
+    /// what waiting doesn't help: a Mac that is offline all day would tell of every try.
+    private func downloadHebrew(byUser: Bool) {
+        (hebrew.download, hebrew.triesAgain, isDownloadByUser) = (.running(0), false, byUser)
+        defaults.set(true, forKey: Key.hebrewIsWanted)
         let start = ContinuousClock.now
-        Usage.tell(.hebrewDownload, [.step: .name(UsageStep.started)])
+        if byUser { Usage.tell(.hebrewDownload, [.step: .name(UsageStep.started)]) }
         let earlier = download
+        earlier?.cancel()  // It may be waiting for its next try.
         download = Task {
             await earlier?.value  // One that was cancelled may still be writing to the same file.
             guard !Task.isCancelled else { return }
             do {
-                try await HebrewModel.download { progress in
+                try await hebrewEngine.download { progress in
                     Task { @MainActor in if case .running = self.hebrew.download { self.hebrew.download = .running(progress) } }
                 }
                 hebrew.download = .done
-                Usage.tell(.hebrewDownload, [.step: .name(UsageStep.finished), .minutes: .number(Int((ContinuousClock.now - start).components.seconds / 60) + 1)])
-                await HebrewModel.warmUp()
+                defaults.removeObject(forKey: Key.hebrewIsWanted)
+                var values: [UsageEvent.Key: UsageValue] = [.step: .name(UsageStep.finished)]
+                if byUser { values[.minutes] = .number(Int((ContinuousClock.now - start).components.seconds / 60) + 1) }  // Else nobody knows how long it took in all.
+                Usage.tell(.hebrewDownload, values)
+                await hebrewEngine.warmUp()
             } catch {
                 guard !Task.isCancelled else { return }
-                hebrew.download = .failed(error.localizedDescription)
-                Usage.tell(.hebrewDownload, [.step: .name(UsageStep.failed)])
-                Usage.problem(.hebrewDownload, error, goesOn: false)
+                let mayPass = HebrewModel.mayPass(error)
+                (hebrew.download, hebrew.triesAgain) = (.failed(error.localizedDescription), mayPass)
+                if byUser, !mayPass { Usage.tell(.hebrewDownload, [.step: .name(UsageStep.failed)]) }
+                if byUser || !mayPass { Usage.problem(.hebrewDownload, error, goesOn: mayPass) }
+                if mayPass { await tryHebrewLater() }
             }
         }
+    }
+
+    /// Not during a call, which needs the Mac and the connection for itself.
+    private func tryHebrewLater() async {
+        repeat {
+            try? await Task.sleep(for: hebrewEngine.patience)
+            guard !Task.isCancelled else { return }
+        } while session.state != .idle
+        downloadHebrew(byUser: false)
     }
 
     // MARK: The model for private notes

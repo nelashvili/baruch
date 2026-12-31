@@ -34,6 +34,8 @@ To test with a sample transcript, run `core/build.sh mac` once and then `swift r
 
 If you listen on speakers, your microphone hears the others too. So a line of yours goes to the notes, the answers and the translation only after 3 seconds, in which it can still turn out to be theirs. If nobody else made a sound around it, it goes there at once.
 
+Notes that you copy, email or share, on the Mac and on Android, end with “Scribed by Baruch” and a link to Baruch on GitHub. Those of [private calls](#private-calls) don't, nor does a file you save.
+
 ### Private calls
 
 Pick **Private, on this Mac** or **Private, on this phone** in the same place, and nothing said on the call leaves the device. There is one exception, on the Mac and off unless you turn it on: [**Let agents read private calls**](#your-calls-in-other-ai-agents). You get the live transcript with the speakers told apart, and notes after the call. There are no answers, hints, lookups, briefing or live summary, because those need an AI. Names come only from what you typed, the call's window and names you give, not from what was said. Translation on the Mac is macOS's own, which works without the internet. On the Mac, Baruch doesn't even look for Claude Code or the other programs then, except when you open Settings, which shows the [agents you connected](#your-calls-in-other-ai-agents). They are told nothing of a call by that.
@@ -89,7 +91,7 @@ While someone speaks Hebrew, the **Transcript** tab shows a draft in gray italic
 
 A sentence is transcribed when its speaker pauses. If the pause is silent, that begins after 0.3 s and is thrown away if they go on; the text is the same, only up to half a second sooner. A microphone always hears some noise, so this is mostly for what the others say.
 
-Apple's built-in engine is the default. If your Mac has a Hebrew keyboard or Hebrew among its languages, Baruch asks at its first start whether you want a better Hebrew model. **Download Hebrew model** (1.6 GB) is all it takes: what runs the model comes with Baruch. If the connection drops, it goes on where it stopped, also after you quit Baruch and start the download again. Otherwise, or later, click **Improve Hebrew…** beside the language of a new call. It is there when you pick Hebrew, and with **Automatic** once a call had Hebrew in it.
+Apple's built-in engine is the default. If your Mac has a Hebrew keyboard or Hebrew among its languages, Baruch asks at its first start whether you want a better Hebrew model. **Download Hebrew model** (1.6 GB) is all it takes: what runs the model comes with Baruch. If the connection drops, it goes on where it stopped by itself, also after you quit Baruch and open it again, until it is done or you cancel it. Otherwise, or later, click **Improve Hebrew…** beside the language of a new call. It is there when you pick Hebrew, and with **Automatic** once a call had Hebrew in it.
 
 Words wrong, on 20 recordings per language of people reading aloud ([FLEURS](https://huggingface.co/datasets/google/fleurs)). It's a small test, and real calls are harder:
 
