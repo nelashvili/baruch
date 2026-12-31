@@ -20,6 +20,8 @@ pub struct JargonRequest {
 /// Asks about lines that are new, if there are enough of them. After the call about those that are left.
 pub fn Session.check_jargon(mut s: Session, mut w: World) {
     if s.is_private || !s.has_notes || s.is_quiet || !w.settings.has_key || w.is_careful { return }
+    // After a pause only one request tries whether the AI is there again, and what comes meanwhile isn't sent. A line would stay untranslated for that.
+    if s.translations.into() is .Some(_) && s.has_outage(.Small) { return }
     while s.jargon_requests.len() < MOST_AT_ONCE && !s.is_paused(w, .Small, false) {
         let from = if s.lines.len() > LOOKED_AT { s.lines.len() - LOOKED_AT } else { 0u64 }
         let places = [i for i in from..s.lines.len() if s.lines[i].is_handed_on]

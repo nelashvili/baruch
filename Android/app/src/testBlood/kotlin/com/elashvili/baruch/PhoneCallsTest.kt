@@ -58,9 +58,21 @@ private class Replay(call: JSONObject) {
         null
     }
 
+    /** Swift never asked about tech words. The answer is that there are none, and nothing else in the call may change. */
+    private fun answerAboutJargon() {
+        while (true) {
+            val ask = phone.asks.find { it.json.getString("instructions").startsWith("Speech recognition wrote down") } ?: return
+            phone.told -= ask
+            asksAboutJargon++
+            phone.reply(ask.id, JSONObject().put("text", "[]").put("isEnd", true))
+        }
+    }
+    private var asksAboutJargon = 0
+    private fun withoutRequests(usage: Any?): Any? = (usage as Map<*, *>).mapValues { (name, values) -> if (name == "values") (values as Map<*, *>) - "requests" else values }
+
     private fun difference(step: Int): String? {
         val begin = 1_000_000L + step * 500
-        phone.until(begin)
+        phone.until(begin, ::answerAboutJargon)
         val all = log[step].orEmpty()
         val come = all.filter { it.kind == "perform" || it.kind == "reply" }
         // What Swift does in the same instant: a command before a reply, and a file after the rest.
@@ -71,12 +83,12 @@ private class Replay(call: JSONObject) {
             phone.perform(JSONObject(back(command) as Map<*, *>))
         }
         if (step == 0) phone.load()
-        phone.until(begin + 400)
+        phone.until(begin + 400, ::answerAboutJargon)
         val now = texts()
         val changed = (now.filter { files[it.key] != it.value }.map { Thing("file", 0, it.key, runCatching { plain(JSONObject(it.value)) }.getOrDefault(it.value)) } +
             (files.keys - now.keys).map { Thing("file", 0, it, null) })
         files = now
-        phone.until(begin + 499)
+        phone.until(begin + 499, ::answerAboutJargon)
         var wanted = all - come.toSet()
         val got = told(wanted).toMutableList().apply { addAll(changed) }
         // Swift only said it with the next change.
@@ -134,6 +146,8 @@ private class Replay(call: JSONObject) {
                 val have = b.getOrNull(i) ?: return "missing, $kind: ${want.body.toString().take(900)}"
                 // How a message can't be read is said in other words. Nobody but the log sees it.
                 if (kind == "problem") { if (("Reply" in want.body.toString()) != ("Reply" in have.body.toString())) return "a problem: ${have.body}"; continue }
+                // They count as requests, of which only a rough number is told.
+                if (kind == "usage" && asksAboutJargon > 0) { if (difference(withoutRequests(want.body), withoutRequests(have.body)) == null) continue }
                 if (want.name != have.name) return "$kind ${have.name}, not ${want.name}"
                 difference(want.body, have.body)?.let { return "$kind$it" }
             }

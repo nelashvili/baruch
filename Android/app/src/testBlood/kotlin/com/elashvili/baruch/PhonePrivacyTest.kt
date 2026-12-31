@@ -97,6 +97,7 @@ class PhonePrivacyTest {
                 phone.perform("updateNotes")
                 repeat(5) { phone.rest(1000); answerAll() }
             }
+            phone.say("אז ה-TALKZEBRA נפל לנו אתמול", language = "hebrew")
             phone.perform("stop", "text" to "user")
             repeat(20) { phone.rest(1000); answerAll() }
             // Without this the test could pass because nothing was asked or found.
@@ -108,6 +109,7 @@ class PhonePrivacyTest {
 
     /** As each kind of run would, with the word of the place it looked in. */
     private fun reply(kind: String, round: Int) = when (kind) {
+        "jargon" -> "[]"
         "briefing" -> "- BRIEFOTTER was agreed [Mail: Offer]"
         "notes" -> """{"summary":"They talked about TALKZEBRA.","decisions":[],"followUps":[],"memory":["TALKZEBRA came up."]}"""
         "final notes" -> """{"summary":"They talked about TALKZEBRA.","decisions":[],"actionItems":[]}"""

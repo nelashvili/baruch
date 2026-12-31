@@ -144,6 +144,12 @@ pub fn Pauses.is_paused(p: Pauses, key: Key, now: f64) -> bool {
     false
 }
 
+/// Whether something is still in the way, also when it is time to try again.
+pub fn Pauses.has_outage(p: Pauses, key: Key) -> bool {
+    for outage in p.outages { if p.holds_up(outage, key) { return true } }
+    false
+}
+
 @derive(bind.Pack)
 pub struct Begin {
     pub pauses: Pauses
