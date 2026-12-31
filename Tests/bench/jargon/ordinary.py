@@ -5,8 +5,8 @@ a change of jargon_terms.blood, read what it prints, and then run record.py.
   ordinary.py FOLDER
 
 The folder has word data that isn't in this repository, only the few words found with it are:
-  he_50k.txt      the most frequent words in Hebrew subtitles, github.com/hermitdave/FrequencyWords, content/2018/he
-                  (from OpenSubtitles 2018, CC BY-SA 4.0)
+  tatoeba.tsv     sentences by the people of tatoeba.org, downloads.tatoeba.org/exports/per_language/heb/heb_sentences.tsv.bz2, unpacked
+                  (CC BY 2.0)
   fleurs-*.tsv    transcripts of read sentences, train, dev and test of FLEURS for he_il, huggingface.co/datasets/google/fleurs
                   (CC BY 4.0)
 
@@ -20,6 +20,8 @@ ALSO = set("""
 הדר ארגו ארגוס מורהאוס טריס בינארי בינאריים ראול גיטס הלוגו מטריקס ספארקס דוקר מתעניינת קיוו קיווה גיטה סטורי נוט קפה מקומית
 שארד מנודים טייפ אורקל ג'ובס פייטון קלאודיה מודל אפטי ראפר קונסול פלטפורמה דיסקברי אפלואו קורל רסט ספרינט קלון
 תוקן מתוקן מתוקנים מקוריים קונסוליה מאסטרו הוסט
+סקר סקרים סקרן ספורטאי ספורטאית ספורטאים תרופת תרופה תרופות ספירת מוסתר מוסתרת מוסתרים מסתער מסתערים טרגי טרגית קליני קלינית ספרן ספרנית ספרטה
+רדאר הרדאר קונטיקט רייטינג רפלקס רפלקסים קונטרול אינפרא סכרת סתרים שתיקת שתיקות שגית הדרים פרומתאוס סטרונג קורנל וונדר לנוקס הסטינגס הייסטינגס מקאליסטר
 """.split())
 HEAD = """// Written by Tests/bench/jargon/ordinary.py, which says where the words are from. Don't edit.
 namespace baruch_core.jargon
@@ -29,8 +31,7 @@ priv const ORDINARY: str = "
 """
 
 j, words = Jargon(blocked=()), set()
-for line in open(f"{sys.argv[1]}/he_50k.txt", encoding="utf-8"): words.add(line.split()[0])
-for file in glob.glob(f"{sys.argv[1]}/fleurs-*.tsv"):
+for file in [f"{sys.argv[1]}/tatoeba.tsv", *glob.glob(f"{sys.argv[1]}/fleurs-*.tsv")]:
     for line in open(file, encoding="utf-8"): words |= set(re.findall("[א-ת]+(?:'[א-ת]+)*'?", line.split("\t")[2]))
 
 found, kept = {word for word in ALSO if j.find([word])}, []
