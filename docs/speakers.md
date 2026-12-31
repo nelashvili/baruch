@@ -97,10 +97,14 @@ in real calls isn't known.
 | "Dana Levi" was said, and Omar Levi or Dana Cohen is listed | Passed, by the other word | Not them |
 | A Hebrew name on a tile | Vision reads no Hebrew (macOS 27.2). It made Latin letters of it, the same ones each time, so two readings agreed: נועם was "DVI" | No name. A few real ones are lost too, such as "Jo" |
 | The name's label in the right corner, as may be in a Hebrew window | Another text could be nearer | Both bottom corners are looked at, and only the bottom quarter |
+| Teams | No outline is known, so no name from tiles | The same, see below |
 
 **Two names in two scripts.** Hebrew leaves out most vowels. Only an "a" or "e" may be missing in the Hebrew word; every other vowel has to be
 there, and names that don't follow this (כהן, משה) are in a list. `NameSoundsTests` holds about a hundred names against each other. The only
 ones taken for another are those Hebrew itself writes alike: אורי is Uri and Ori, מיה is Mia and Maya. If both are expected, neither is named.
+
+**Teams** is left out. We found no reliable description of how it marks who is speaking today: users describe a purple ring, a blue frame and a
+glow, from different years, and purple is also the colour of its buttons and selections.
 
 **What needs recordings:** windows of Meet, Zoom and Teams with someone talking, also in Hebrew and with Hebrew names, for the outline's colour,
 the corner of the label and what Vision makes of it; and Hebrew calls in which names are said, for how recognition spells them.
