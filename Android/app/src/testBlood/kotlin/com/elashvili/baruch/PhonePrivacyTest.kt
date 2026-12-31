@@ -31,7 +31,7 @@ class PhonePrivacyTest {
             "briefing" to Kind("accounts", Source.BACKGROUND),
             "notes" to Kind("none", *told), "final notes" to Kind("none", *told),
             "answer" to Kind("none", *told, Source.ACCOUNTS, Source.FILE, Source.WEB), "hints" to Kind("none", *told, Source.ACCOUNTS, Source.FILE, Source.WEB),
-            "names" to Kind("none", Source.TALK, Source.GUEST), "translation" to Kind("none", Source.TALK),
+            "names" to Kind("none", Source.TALK, Source.GUEST), "translation" to Kind("none", Source.TALK), "jargon" to Kind("none", Source.TALK),
             // They write what is searched for, so nothing that was found or looked up may be in them.
             "choice" to Kind("none", Source.TALK, Source.BACKGROUND), "topic check" to Kind("none", Source.TALK, Source.BACKGROUND),
             "lookup in files" to Kind("none", Source.FILE), "lookup in accounts" to Kind("accounts"), "on the web" to Kind("web"),
@@ -50,6 +50,7 @@ class PhonePrivacyTest {
             "look up now for just_said" in prompt -> "choice"
             "from before this call to look up now" in prompt -> "topic check"
             "interpreter" in instructions -> "translation"
+            instructions.startsWith("Speech recognition wrote down") -> "jargon"
             ask.getString("tools") == "side" -> "topic in accounts"
             ask.getString("tools") == "web" -> "on the web"
             ask.getString("tools") == "accounts" -> "lookup in accounts"

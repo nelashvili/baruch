@@ -55,6 +55,7 @@ pub enum Purpose {
     Names
     Briefing
     Translation { request: u64 }
+    Jargon { request: u64 }
     /// The final notes of a private call, or of a part of it. One at a time.
     Private
 }
@@ -217,14 +218,16 @@ pub struct World {
 pub struct Finders {
     pub detector: Option<baruch_core.questions.Detector>
     pub cues: Option<baruch_core.cues.Cues>
+    pub jargon: Option<baruch_core.jargon.Jargon>
 }
 
-pub fn Finders.none() -> Finders { Finders { detector: .None, cues: .None } }
+pub fn Finders.none() -> Finders { Finders { detector: .None, cues: .None, jargon: .None } }
 
 pub fn Finders.new() -> Finders {
     Finders {
         detector: try { Option.Some(baruch_core.questions.Detector.new()?) } catch { _ => .None },
         cues: try { Option.Some(baruch_core.cues.Cues.new()?) } catch { _ => .None },
+        jargon: .Some(baruch_core.jargon.Jargon.new()),
     }
 }
 
@@ -242,6 +245,9 @@ pub fn World.has_cue(mut w: World, text: str, language: baruch_core.prompts.Lang
     w.finders.cues = .Some(move c)
     is_in
 }
+
+/// A line in Hebrew with its tech words in Latin letters.
+pub fn World.with_jargon(w: World, text: str) -> str { if w.finders.jargon is .Some(j) { j.written(text) } else { text.clone() } }
 
 /// Never the same twice, and nothing that has to be secret.
 pub fn World.new_id(mut w: World) -> str {
@@ -283,6 +289,8 @@ pub struct CallLine {
     pub side: baruch_core.labels.Side
     pub time: f64
     pub text: str
+    /// What speech recognition wrote, where `text` has it in Latin letters. Echoes, questions and names are looked for in this.
+    pub heard: Option<str> = .None
     pub words: i64
     pub language: baruch_core.prompts.Language
     pub voice: Option<i64>
@@ -298,7 +306,11 @@ pub struct CallLine {
     /// It had another name while someone was renamed.
     pub is_other: bool = false
     pub translation: Option<str> = .None
+    /// The AI was asked about its tech words, or won't be.
+    pub is_checked: bool = false
 }
+
+pub fn CallLine.as_heard(l: CallLine) -> str { l.heard.clone() ?? l.text.clone() }
 
 /// As the notes and answers have it.
 pub struct NoteLine {
@@ -307,8 +319,11 @@ pub struct NoteLine {
     pub time: f64
     pub name: Option<str>
     pub text: str
+    pub heard: Option<str> = .None
     pub characters: u64
 }
+
+pub fn NoteLine.as_heard(l: NoteLine) -> str { l.heard.clone() ?? l.text.clone() }
 
 pub enum AnswerState { Writing, Done, Failed(Failure) }
 
@@ -517,7 +532,7 @@ pub struct Session {
     pub memory: Vec<str> = []
     pub note_lines: Vec<NoteLine> = []
     /// What the flow's numbers stand for.
-    pub heard: Vec<str> = []
+    pub heard: Vec<NoteLine> = []
     pub renamings: Vec<baruch_core.renaming.Renaming> = []
     pub asked: Vec<str> = []
     pub answer_ids: Vec<AnswerID> = []
@@ -576,6 +591,12 @@ pub struct Session {
     pub translation_failures: Vec<Failure> = []
     /// After the call: when it is given up.
     pub translates_until: Option<i64> = .None
+
+    // Tech words: phone_jargon.blood.
+    pub jargon_requests: Vec<JargonRequest> = []
+    pub last_jargon: u64 = 0
+    /// After the call: when the final notes stop waiting for them.
+    pub jargon_until: Option<i64> = .None
 
     // For what Baruch tells about its use.
     pub pressed: i64 = 0

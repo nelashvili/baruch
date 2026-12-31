@@ -3,10 +3,10 @@ namespace baruch_core.phone
 // Private calls from start to end, with a made-up host. Everything said in one has SECRET in it, so that no request to the web can have a word of
 // it unseen. A trap is a step whose state is thrown away, and then the same event with more care, as PhoneCore does it.
 
-priv struct Heard1 { kind: str, id: i64, text: str }
-priv struct File1 { place: str, text: str }
+pub struct Heard1 { kind: str, id: i64, text: str }
+pub struct File1 { place: str, text: str }
 
-priv struct Host {
+pub struct Host {
     phone: Phone
     told: Vec<Heard1>
     files: Vec<File1>
@@ -22,14 +22,14 @@ priv const KEY: str = ",\"hasKey\":true"
 priv const BOTH: str = ",\"hasKey\":true,\"hasLocalModel\":true"
 priv const MODEL: str = ",\"hasKey\":false,\"hasLocalModel\":true"
 
-priv fn Host.new(more: str) -> Host {
+pub fn Host.new(more: str) -> Host {
     let h = Host.closed(more)
     h.does(.Loaded)
     h
 }
 
 /// Before the saved calls are read.
-priv fn Host.closed(more: str) -> Host {
+pub fn Host.closed(more: str) -> Host {
     let up = "{\"settings\":${settings(more)},\"folder\":\"/f\",\"transcripts\":\"/t/\",\"seed\":[1,2,3,4],\"zone\":{\"id\":\"UTC\",\"changes\":[-100000000000,0]}}"
     let none = SetUp { settings: Settings { user_name: "" }, folder: "", transcripts: "", seed: (0, 0), zone: Zone { id: "UTC", changes: [] } }
     let read = set_up_in(baruch_core.text.bytes(up)) ?? none
@@ -40,7 +40,7 @@ priv fn Host.closed(more: str) -> Host {
 }
 
 /// `traps` is how many tries stop before one ends.
-priv fn Host.does_after(mut h: Host, event: Event, traps: u64) {
+pub fn Host.does_after(mut h: Host, event: Event, traps: u64) {
     for level in 0..traps {
         let lost = h.phone.clone()
         lost.world.level = level
@@ -51,10 +51,10 @@ priv fn Host.does_after(mut h: Host, event: Event, traps: u64) {
     h.takes()
 }
 
-priv fn Host.does(mut h: Host, event: Event) { h.does_after(event, 0) }
+pub fn Host.does(mut h: Host, event: Event) { h.does_after(event, 0) }
 
 /// What the step wants done, with what comes of it.
-priv fn Host.takes(mut h: Host) {
+pub fn Host.takes(mut h: Host) {
     let next: Vec<Event> = []
     for one in std.mem.replace(mut h.phone.world.out, []) {
         match one {
@@ -97,9 +97,9 @@ priv fn assert_fine(asked: Vec<Heard1>) {
     assert local <= 1
 }
 
-priv fn Host.says(mut h: Host, json: str) { h.does(.Perform { json: baruch_core.text.bytes(json).to_vec() }) }
+pub fn Host.says(mut h: Host, json: str) { h.does(.Perform { json: baruch_core.text.bytes(json).to_vec() }) }
 
-priv fn Host.sets(mut h: Host, more: str) { h.says("{\"kind\":\"settings\",\"settings\":${settings(more)}}") }
+pub fn Host.sets(mut h: Host, more: str) { h.says("{\"kind\":\"settings\",\"settings\":${settings(more)}}") }
 
 priv fn call_id(n: u64) -> str { if n < 10 { "AAAAAAAA-0000-4000-8000-00000000000$n" } else { "AAAAAAAA-0000-4000-8000-0000000000$n" } }
 
@@ -110,7 +110,7 @@ priv fn start_of(n: u64, is_private: bool) -> str {
 }
 
 /// Which number it has.
-priv fn Host.starts(mut h: Host, is_private: bool) -> u64 {
+pub fn Host.starts(mut h: Host, is_private: bool) -> u64 {
     h.calls += 1
     h.says(start_of(h.calls, is_private))
     h.calls
@@ -121,12 +121,12 @@ priv fn said_in(h: Host, text: str, language: str) -> str {
     "{\"kind\":\"line\",\"line\":{\"isMe\":false,\"text\":\"$text\",\"began\":$now,\"ended\":$now,\"language\":\"$language\"}}"
 }
 
-priv fn Host.hears(mut h: Host, text: str) {
+pub fn Host.hears(mut h: Host, text: str) {
     h.says(said_in(h, text, "english"))
     h.waits(1000)
 }
 
-priv fn Host.waits(mut h: Host, ms: i64) {
+pub fn Host.waits(mut h: Host, ms: i64) {
     let end = h.phone.world.ms + ms
     for _ in 0..100000 {
         let at = h.phone.wake_at() ?? end + 1
@@ -142,7 +142,7 @@ priv fn Host.waits(mut h: Host, ms: i64) {
     h.goes_to(end)
 }
 
-priv fn Host.goes_to(mut h: Host, ms: i64) {
+pub fn Host.goes_to(mut h: Host, ms: i64) {
     h.phone.world.date += (ms - h.phone.world.ms).to_f64() / 1000.0
     h.phone.world.ms = ms
 }
@@ -159,40 +159,40 @@ priv const PART: str = "{\"points\":[\"SECRET point\"],\"decisions\":[],\"tasks\
 priv const FINAL: str = "{\"title\":\"Plans for May\",\"summary\":[\"They talked.\",\"- Launch is in May\",\"\"],\"decisions\":[\"May\"],\"actionItems\":[{\"task\":\"Call Tom\",\"owner\":\"Me\",\"due\":null}]}"
 
 /// The one the model on the phone is at.
-priv fn Host.local(h: Host) -> Option<Heard1> {
+pub fn Host.local(h: Host) -> Option<Heard1> {
     for one in h.asked { if one.text.contains("\"isLocal\":true") { return .Some(one.clone()) } }
     .None
 }
 
-priv fn Host.replies(mut h: Host, text: str) {
+pub fn Host.replies(mut h: Host, text: str) {
     let .Some(one) = h.local() else { return assert false }
     h.asked.retain { a => a.id != one.id }
     h.does(.Reply { id: one.id, json: reply_of(text) })
 }
 
 /// As the model would.
-priv fn Host.writes(mut h: Host) {
+pub fn Host.writes(mut h: Host) {
     for _ in 0..200 {
         let .Some(one) = h.local() else { return }
         h.replies(if one.text.contains("actionItems") { FINAL } else { PART })
     }
 }
 
-priv fn Host.last(h: Host, kind: str) -> str {
+pub fn Host.last(h: Host, kind: str) -> str {
     let text = ""
     for one in h.told { if one.kind == kind { text = one.text.clone() } }
     text
 }
 
-priv fn Host.count(h: Host, kind: str) -> u64 { [0u64 for one in h.told if one.kind == kind].len() }
+pub fn Host.count(h: Host, kind: str) -> u64 { [0u64 for one in h.told if one.kind == kind].len() }
 
-priv fn Host.file(h: Host, n: u64) -> str {
+pub fn Host.file(h: Host, n: u64) -> str {
     for one in h.files { if one.place == place_of_call(call_id(n)) { return one.text.clone() } }
     ""
 }
 
 /// As a host with only the files, after the app ended.
-priv fn Host.again(h: Host, more: str) -> Host {
+pub fn Host.again(h: Host, more: str) -> Host {
     let new = Host.closed(more)
     for one in h.files { if one.place.contains("calls/") {
         new.files.push(one.clone())
@@ -203,7 +203,7 @@ priv fn Host.again(h: Host, more: str) -> Host {
     new
 }
 
-priv fn Host.has_a_private_call(mut h: Host) -> u64 {
+pub fn Host.has_a_private_call(mut h: Host) -> u64 {
     let n = h.starts(true)
     h.hears("SECRET we launch in May.")
     h.hears("SECRET and Dana calls Tom.")
@@ -361,7 +361,7 @@ test "what fails is tried once more, and then only when the user asks" {
     assert h.last("usage").contains("\"retry\":true")
 }
 
-priv fn Host.is_at_attempt(h: Host, n: u64) -> bool { if h.local() is .Some(one) { one.text.contains("\"attempt\":$n}") } else { false } }
+pub fn Host.is_at_attempt(h: Host, n: u64) -> bool { if h.local() is .Some(one) { one.text.contains("\"attempt\":$n}") } else { false } }
 
 test "notes that failed in two runs of the app are only tried again when the user asks" {
     let h = Host.new(BOTH)
@@ -388,7 +388,7 @@ test "notes that failed in two runs of the app are only tried again when the use
 // MARK: Going on after a stop
 
 /// Of about ten parts, and at the first.
-priv fn Host.has_a_long_private_call(mut h: Host) -> u64 {
+pub fn Host.has_a_long_private_call(mut h: Host) -> u64 {
     let n = h.starts(true)
     let words = many("words that make it long enough for a part ", 40)
     for i in 0..40u64 { h.hears("SECRET line-$i. $words") }
@@ -397,7 +397,7 @@ priv fn Host.has_a_long_private_call(mut h: Host) -> u64 {
 }
 
 /// What the model is given, from the first request to the last, with each reply another. `stops` begins the app anew after each.
-priv fn Host.all_asked(mut h: Host, n: u64, size: u64, stops: bool) -> Vec<str> {
+pub fn Host.all_asked(mut h: Host, n: u64, size: u64, stops: bool) -> Vec<str> {
     let all: Vec<str> = []
     let more = many("and so on ", size)
     for i in 0..60u64 {
@@ -625,7 +625,7 @@ test "names given while the notes are written are in them" {
 
 // MARK: Made private halfway
 
-priv fn Host.is_busy_in_a_call(mut h: Host) -> u64 {
+pub fn Host.is_busy_in_a_call(mut h: Host) -> u64 {
     let n = h.starts(false)
     for i in 0..12u64 { h.hears("Do you know what the plan costs, Netta, number $i?") }
     h.says(said_in(h, "מה המחיר של התוכנית החדשה?", "hebrew"))

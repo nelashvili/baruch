@@ -103,6 +103,7 @@ pub fn Session.make_private(mut s: Session, mut w: World) {
     s.asked_before_briefing = []
     s.topic_cards = []
     s.unread = []
+    s.jargon_requests = []
     s.has_translator = false
     s.translates = false
     s.starts_translating = false

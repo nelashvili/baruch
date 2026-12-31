@@ -52,17 +52,17 @@ pub fn Session.note(mut s: Session, mut w: World, line: NoteLine, may_be_user: b
     let place = 0u64
     for i in 0..s.note_lines.len() { if s.note_lines[i].time <= line.time { place = i + 1 } }
     let _ = try s.note_lines.insert(place, line.clone())
-    s.heard.push(line.text.clone())
+    s.heard.push(line.clone())
     let voice: baruch_core.notes_flow.Voice = if line.is_me { if line.name is .None { .User } else { .Room } } else if may_be_user { .Unsure } else { .Them }
     // Looking for a question takes a moment, so only where it can matter.
-    let asks = voice == .Them && s.is_automatic && !s.is_late(w, line.time) && !s.is_paused(w, .Main, false) && s.question_in(mut w, line.text) is .Some(_)
+    let asks = voice == .Them && s.is_automatic && !s.is_late(w, line.time) && !s.is_paused(w, .Main, false) && s.question_in(mut w, line.as_heard()) is .Some(_)
     let text = baruch_core.text.bytes(line.text)
     let last = text[baruch_core.text.character_before(text, text.len())..]
     s.tell_flow(mut w, .Heard(baruch_core.notes_flow.Heard {
         line: s.heard.len().to_i64() - 1, voice, time: line.time, characters: line.characters.to_i64(), pieces: spaced(line.text),
         words: baruch_core.text.word_count(line.text).to_i64(), asks, is_whole: last == b"." || last == b"?" || last == b"!",
     }))
-    s.lookups_hear(mut w, line, s.spoken_in(line.text), s.is_late(w, line.time))
+    s.lookups_hear(mut w, line, s.spoken_in(line.as_heard()), s.is_late(w, line.time))
     s.pauses_before = .None
 }
 
@@ -99,6 +99,7 @@ pub fn Session.answers_by_itself(mut s: Session, mut w: World, is_on: bool) {
 pub fn Session.quiet(mut s: Session, mut w: World, is_on: bool) {
     if s.is_quiet == is_on { return }
     s.is_quiet = is_on
+    if is_on { s.finish_jargon(mut w) }
     s.tell_lookups(mut w, .Quiet { is_on }, .None)
     s.tell_topics(mut w, .Quiet { is_on }, .None)
     s.tell_flow(mut w, .Quiet(is_on))
@@ -302,19 +303,22 @@ priv fn Session.file_text(s: Session, question: Option<str>) -> Vec<baruch_core.
 priv fn Session.ask_answer(
     mut s: Session, mut w: World, request: i64, answer: i64, detected: bool, question: baruch_core.notes_flow.Question, recent: baruch_core.notes_flow.Span,
 ) {
+    let language: Option<baruch_core.prompts.Language> = .None
     let words: Option<str> = match question {
         .Nothing => .None,
         .Given(number) => .Some(s.asked[number.to_u64()].clone()),
         .Heard(numbers) => {
-            let said = std.text.join([s.heard[n.to_u64()].clone() for n in numbers], " ")
-            .Some(s.question_in(mut w, said) ?? said)
+            let said = std.text.join([s.heard[n.to_u64()].text.clone() for n in numbers], " ")
+            // In a Hebrew question the only Hebrew words may be those that are in Latin letters now.
+            language = .Some(s.spoken_in(std.text.join([s.heard[n.to_u64()].as_heard() for n in numbers], " ")))
+            .Some(w.question(said, language ?? s.spoken_language, s.user_name) ?? said)
         }
     }
     let _ = s.id_of(mut w, answer)
     s.asking.push(Asking { request, answer, question: words.clone(), written: "", detected, is_hints: false })
     let someone = SOMEONE.clone()
     let ask = asks.Ask.plain(asks.Plain {
-        job: .Answer, instructions: .AnswerInstructions { language: s.spoken_in(words ?? ""), microphone_only: s.microphone_only, someone },
+        job: .Answer, instructions: .AnswerInstructions { language: language ?? s.spoken_in(words ?? ""), microphone_only: s.microphone_only, someone },
         prompt: .Answer { talk: s.talk(w, recent, words), detected }, seconds: 40.0, is_by_hand: !detected,
     })
     s.send(mut w, .Flow { request }, ask, .None)

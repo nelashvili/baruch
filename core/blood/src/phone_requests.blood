@@ -126,7 +126,7 @@ pub fn Session.replied(mut s: Session, mut w: World, place: u64, text: str, erro
     s.tokens += tokens
     s.ended(w, one, .Worked)
     // The price on screen is that of the notes, the answers and what was looked up.
-    match one.purpose { .Flow { .. } | .Lookup { .. } | .Topic { .. } => s.usd += usd, .Names | .Briefing | .Translation { .. } | .Private => {} }
+    match one.purpose { .Flow { .. } | .Lookup { .. } | .Topic { .. } => s.usd += usd, .Names | .Briefing | .Translation { .. } | .Jargon { .. } | .Private => {} }
     s.came(mut w, one.purpose, .Replied(Reply { text: text.clone(), json }))
 }
 
@@ -138,6 +138,7 @@ priv fn Session.came(mut s: Session, mut w: World, purpose: Purpose, what: Came)
         .Names => s.names_came(mut w, what),
         .Briefing => s.briefing_came(mut w, what),
         .Translation { request } => s.translation_came(mut w, request, what),
+        .Jargon { request } => s.jargon_came(mut w, request, what),
         .Private => s.private_came(mut w, what),
     }
 }
