@@ -48,8 +48,7 @@ final class HebrewDownloadTests {
     /// What is told about the download meanwhile. Other tests may tell of other things.
     private func told(_ work: () async throws -> Void) async rethrows -> [String] {
         var all: [String] = []
-        let before = Usage.report
-        Usage.report = { event in
+        let listener = UsageListeners.add { event in
             if event.name == .hebrewDownload {
                 let step = [UsageStep.started, .finished, .cancelled, .failed].first { event.values[.step] == .name($0) }
                 all.append((step?.rawValue ?? "?") + (event.values[.minutes] == nil ? "" : " with minutes"))
@@ -57,7 +56,7 @@ final class HebrewDownloadTests {
                 all.append(event.values[.goesOn] == .flag(true) ? "problem, goes on" : "problem")
             }
         }
-        defer { Usage.report = before }
+        defer { UsageListeners.remove(listener) }
         Usage.forgetProblems()
         try await work()
         return all

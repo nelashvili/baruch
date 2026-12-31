@@ -227,9 +227,8 @@ final class CallSessionTests {
     /// Other tests may run calls meanwhile, so it looks for what this one said among everything that was told.
     @Test func whatIsToldAboutACallHasNothingThatWasSaid() async throws {
         var told: [UsageEvent] = []
-        let before = Usage.report
-        Usage.report = { told.append($0) }
-        defer { Usage.report = before }
+        let listener = UsageListeners.add { told.append($0) }
+        defer { UsageListeners.remove(listener) }
         let (session, library) = try make()
         let model = AppModel(session: session, library: library)
         session.participants = ["Maya Quillfeather"]

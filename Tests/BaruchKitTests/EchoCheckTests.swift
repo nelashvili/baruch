@@ -61,7 +61,11 @@ import Testing
         say("Assume the users are spread across the globe.", from: 3.1, to: 1.1, .them, in: session)
         #expect(session.lines.map(\.speaker) == [.them])
         try await Task.sleep(for: .milliseconds(3300))
-        #expect(await translator.asked.count == 1)
+        // With all tests at once, the other side's line can take longer than that to get there.
+        for _ in 0..<200 where await translator.asked.isEmpty { try await Task.sleep(for: .milliseconds(50)) }
+        #expect(session.lines.map(\.speaker) == [.them])
+        let asked = await translator.asked
+        #expect(asked == ["Assume the users are spread across the globe."])
         await session.stop()
     }
 

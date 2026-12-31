@@ -92,9 +92,11 @@ struct CallTests {
         await session.stop()
         library.rename(id, to: "The newest title")
         #expect(library.problem?.contains("the store is locked") == true)
-        let tries = store.tries.withLock { $0 }
+        let tries = store.tries.withLock { $0 }, began = ContinuousClock.now
         try await Task.sleep(for: .seconds(1))
-        #expect((1...6).contains(store.tries.withLock { $0 } - tries))
+        #expect(await eventually { store.tries.withLock { $0 } > tries })
+        // One each 200 ms at most, however long it really took, and one that was already on its way.
+        #expect(Double(store.tries.withLock { $0 } - tries) <= (ContinuousClock.now - began) / .milliseconds(200) + 1)
         store.isBroken.withLock { $0 = false }
         #expect(await eventually { library.problem == nil })
         #expect(store.saved.withLock { $0[id]?.title == "The newest title" && $0[id]?.transcript.map(\.text) == ["We start on Monday."] })
