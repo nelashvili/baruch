@@ -18,6 +18,7 @@ public struct PreCallActions {
 }
 
 public struct PreCallView: View {
+    @Environment(\.agentsReadPrivateCalls) private var agentsReadPrivate
     let model: PreCall
     @Binding var setup: CallSetup
     let actions: PreCallActions
@@ -80,7 +81,7 @@ public struct PreCallView: View {
                 }
                 Divider().overlay(Theme.border)
             }
-            row("Notes and answers", detail: isPrivate ? Text("Nothing said leaves this Mac. Transcript now, notes after the call.") : Text("\(setup.provider.label) gets the live transcript.")) {
+            row("Notes and answers", detail: isPrivate ? (agentsReadPrivate ? Text("Transcript now, notes after the call by this Mac. AI agents you connected can read them.") : Text("Nothing said leaves this Mac. Transcript now, notes after the call.")) : Text("\(setup.provider.label) gets the live transcript.")) {
                 Picker("Notes and answers", selection: $setup.provider) {
                     ForEach(AssistantProvider.allCases) { Text($0.label).tag($0) }
                 }
@@ -111,7 +112,7 @@ public struct PreCallView: View {
                 .contentShape(.rect)
             }
             .buttonStyle(.plain)
-            .help(isPrivate ? "Optional. Helps with the notes, and stays on this Mac." : "Optional. Helps \(Brand.name) suggest better answers.")
+            .help(isPrivate ? (agentsReadPrivate ? "Optional. Helps with the notes. AI agents you connected can read it." : "Optional. Helps with the notes, and stays on this Mac.") : "Optional. Helps \(Brand.name) suggest better answers.")
             .accessibilityLabel("Your name and background").accessibilityValue(showsDetails ? "Expanded" : "Collapsed")
             if showsDetails {
                 Divider().overlay(Theme.border)

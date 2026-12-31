@@ -2,6 +2,7 @@ import SwiftUI
 
 /// Content for `MenuBarExtra` with `.menuBarExtraStyle(.window)`.
 public struct MenuBarView: View {
+    @Environment(\.agentsReadPrivateCalls) private var agentsReadPrivate
     public struct Actions {
         var start, stop, openMain, quit: @MainActor () -> Void
         var pause, resume: (@MainActor () -> Void)?
@@ -99,8 +100,8 @@ public struct MenuBarView: View {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(detectedApp.map { String(localized: "On a call in \($0.name)?") } ?? String(localized: "Not listening"))
                         .font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
-                    Text(detectedApp == nil ? "Nothing is being recorded." : isPrivate ? "Private: nothing said leaves this Mac." : "It's using the microphone.")
-                        .font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(1)
+                    Text(detectedApp == nil ? "Nothing is being recorded." : isPrivate ? (agentsReadPrivate ? "Private, but AI agents you connected can read it." : "Private: nothing said leaves this Mac.") : "It's using the microphone.")
+                        .font(.system(size: 12)).foregroundStyle(Theme.muted).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                 }
             }
             Button(action: actions.start) {

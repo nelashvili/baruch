@@ -216,7 +216,7 @@ extension SavedCall {
     // MARK: Apple's model
 
     /// Its notes of a private call are never shown or shared without a warning.
-    var isByApple: Bool { isPrivate == true && final?.isByApple == true }
+    package var isByApple: Bool { isPrivate == true && final?.isByApple == true }
 
     /// The summary for a file, a message or an email, below the warning if it needs one.
     var summaryToShare: String {

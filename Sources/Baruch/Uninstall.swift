@@ -51,6 +51,7 @@ import BaruchUI
     /// As the last thing before Baruch ends, when nothing writes any more.
     static func finish() {
         guard isWanted, isOffered, let id = Bundle.main.bundleIdentifier else { return }
+        AgentConnections.disconnectAll()
         let left = remove(folders(id: id, library: .libraryDirectory, temporary: FileManager.default.temporaryDirectory, keepsCalls: keepsCalls))
         if !left.isEmpty {
             let alert = NSAlert()

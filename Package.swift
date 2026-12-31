@@ -9,6 +9,7 @@ let package = Package(
     products: [
         .executable(name: "Baruch", targets: ["Baruch"]),
         .executable(name: "transcribe-file", targets: ["transcribe-file"]),
+        .executable(name: "baruch-mcp", targets: ["baruch-mcp"]),
     ],
     dependencies: [
         // Voice models for telling the other side's speakers apart. Only the diarizer is built: no TTS, no text engine.
@@ -25,6 +26,10 @@ let package = Package(
         .target(name: "BaruchKit", dependencies: [blood, "BaruchCore", "BaruchNotes", "BaruchScreen", "BaruchUI", "BaruchVoices"]),
         .executableTarget(name: "Baruch", dependencies: ["BaruchKit", "BaruchCore", "BaruchUI"]),
         .testTarget(name: "BaruchTests", dependencies: ["Baruch"]),
+        // The saved calls for AI agents on this Mac. It only reads.
+        .target(name: "BaruchCalls", dependencies: ["BaruchKit", "BaruchNotes"]),
+        .executableTarget(name: "baruch-mcp", dependencies: ["BaruchCalls", "BaruchKit"]),
+        .testTarget(name: "BaruchCallsTests", dependencies: ["BaruchCalls", "BaruchKit", "BaruchNotes"]),
         .target(name: "BaruchUI"),
         .testTarget(name: "BaruchUITests", dependencies: ["BaruchUI"]),
         .executableTarget(name: "ui-demo", dependencies: ["BaruchUI"]),

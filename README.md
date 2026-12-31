@@ -49,7 +49,8 @@ Baruch then updates itself, never by itself during a call. **Update automaticall
 - **Translates** an English call into Hebrew, or the other way around.
 - **Writes the notes** after the call: a summary, decisions, and who does what by when.
 - **Works in a room too,** with only the microphone.
-- **Keeps a call private** if you pick **Private** instead of an AI: nothing said leaves your device, and a model on it writes the notes after the call. [How that works](docs/details.md#private-calls).
+- **Keeps a call private** if you pick **Private** instead of an AI: nothing said leaves your device, and a model on it writes the notes after the call. Only on the Mac, and only if you turn that on, can AI agents you connected read it. [How that works](docs/details.md#private-calls).
+- **Lets your AI agents read your calls,** if you connect them on the Mac: tell Claude Code, Codex or another one "Implement what we just agreed on". Baruch gives them no way to change one. [How to connect them](docs/details.md#your-calls-in-other-ai-agents).
 
 Suggestions, facts and translations can be wrong, so check what you rely on. [How each part works](docs/details.md), with its limits and test results.
 
@@ -81,9 +82,10 @@ After a restart, the phone needs Wi-Fi once before Baruch can hear calls. It upd
 ## Privacy
 
 - **Sound stays on your device.** The Mac never saves it. The phone keeps a call's recording for 10 minutes, or up to 72 hours if you choose so, and then deletes it unless you keep it.
-- **The words go to the AI you chose,** for notes and answers. In a [private call](docs/details.md#private-calls) they go to nobody. With Claude, so do lines to translate, unless you turn that off.
+- **The words go to the AI you chose,** for notes and answers. In a [private call](docs/details.md#private-calls) they go to nobody, unless you let your own AI agents read those. With Claude, so do lines to translate, unless you turn that off.
 - **It only reads.** Baruch can't send or change anything in your accounts or files, even if an email tries to trick it: Claude Code may only use a fixed list of tools that read, and every other one is blocked before it runs. The other AI programs have no way into your accounts. A setting for Claude Code, off unless you turn it on, lifts this. [How that works](docs/details.md#reading-only).
 - **Lookups** can read the accounts you connected in claude.ai, files on your Mac and past calls, and send what they find to Anthropic. On a phone they read past calls and, if you allow it, the calendar. Web searches go to a search service, and a private detail could end up in one. Turn off **Look things up** or **Search the web too** in Settings for calls where that matters.
+- **Your own AI agents** can read saved calls only after you connect them, and private calls only if you allow that too. What one reads goes to its AI provider.
 - **Calls are saved on your device** until you delete them. On a phone, uninstalling Baruch deletes them too; on a Mac, use **Remove Baruch…** in the menu, which asks about the calls.
 - **Baruch's windows are hidden from screen sharing.** Try it with your meeting app before you rely on it.
 - **Anonymous usage is shared,** unless you turn off **Share anonymous usage** in Settings. It is only metadata, under a random ID: which features are used and what fails, about once a day. It never has words, names or files in it. [Everything that is sent](docs/details.md#usage).

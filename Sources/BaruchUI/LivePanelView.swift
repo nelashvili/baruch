@@ -44,6 +44,7 @@ public struct LiveCallActions {
 /// user's language when others speak another. Everything else is in the menu. The answer is at the top and grows downwards, so
 /// its lines stay put while it is written. Each tab holds still while scrolled, and is as it was when the user comes back to it.
 public struct LivePanelView: View {
+    @Environment(\.agentsReadPrivateCalls) private var agentsReadPrivate
     let call: LiveCall
     let levels: @MainActor () -> AudioLevels
     let actions: LiveCallActions
@@ -165,7 +166,8 @@ public struct LivePanelView: View {
             Button("Make Private") { actions.makePrivate?() }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("From now on nothing said goes to an AI. Its notes and answers so far are deleted, and this Mac writes the notes after the call. What was already sent can't be taken back, and you can't undo this.")
+            agentsReadPrivate ? Text("From now on Baruch sends nothing said to an AI, but AI agents you connected can read this call, because you allowed that in Settings. The notes and answers so far are deleted, and this Mac writes the notes after the call. What was already sent can't be taken back, and you can't undo this.")
+                : Text("From now on nothing said goes to an AI. Its notes and answers so far are deleted, and this Mac writes the notes after the call. What was already sent can't be taken back, and you can't undo this.")
         }
         .tint(Theme.accent)
     }
@@ -305,8 +307,9 @@ public struct LivePanelView: View {
                 Text("Private").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.text)
                 Group {
                     if case .since(let name) = call.privacy {
-                        Text("Nothing more leaves this Mac. What \(name) already got can't be taken back. The notes come after the call.")
-                    } else { Text("Nothing said leaves this Mac. The notes come after the call.") }
+                        agentsReadPrivate ? Text("Baruch sends nothing more to an AI, but AI agents you connected can read this call. What \(name) already got can't be taken back. The notes come after the call.")
+                            : Text("Nothing more leaves this Mac. What \(name) already got can't be taken back. The notes come after the call.")
+                    } else { agentsReadPrivate ? Text("AI agents you connected can read this call. The notes come after it.") : Text("Nothing said leaves this Mac. The notes come after the call.") }
                 }
                 .font(.system(size: 11)).foregroundStyle(Theme.muted).fixedSize(horizontal: false, vertical: true)
             }

@@ -57,6 +57,11 @@ struct Screen: Identifiable {
                 DataSettingsView(hasVoice: true, canUninstall: true, forgetVoice: {}, uninstall: {})
             }
         },
+        Screen("1-before-call-private-agents", 620, 740) { pre(PreCall(apps: Samples.apps, account: Samples.account), edited(CallSetup(appID: "chrome", userName: "Dana")) { $0.provider = .private }).environment(\.agentsReadPrivateCalls, true) },
+        Screen("1-settings-agents") {
+            AgentsSettingsView(agents: [.init(id: .claude, state: .connected), .init(id: .codex, state: .off), .init(id: .agy, state: .elsewhere), .init(id: .copilot, state: .failed("it didn't answer."))],
+                               readsPrivateCalls: .constant(false), settingsForOthers: "", details: URL(string: "https://example.com")!, connect: { _ in }, disconnect: { _ in })
+        },
         Screen("1-settings-data") {
             VStack(spacing: 0) {
                 settings(CallSetup())

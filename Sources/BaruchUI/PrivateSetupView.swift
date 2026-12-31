@@ -11,6 +11,7 @@ public struct PrivateSetupActions {
 
 /// Asked the first time Private is picked; can be reopened from Settings.
 public struct PrivateSetupView: View {
+    @Environment(\.agentsReadPrivateCalls) private var agentsReadPrivate
     let model: PrivateSetup
     let actions: PrivateSetupActions
 
@@ -25,6 +26,7 @@ public struct PrivateSetupView: View {
                 .accessibilityAddTraits(.isHeader)
                 .padding(.top, 16)
             Text(isReady ? "Gemma 4 writes them on this Mac after each private call."
+                 : agentsReadPrivate ? "A private call has a transcript, and a model on this Mac writes the notes after it. AI agents you connected can read both, because you allowed that in Settings."
                  : "A private call has a transcript, and a model on this Mac writes the notes after it. Nothing said goes to an AI company.")
                 .font(.system(size: 13)).foregroundStyle(Theme.muted)
                 .lineSpacing(2)

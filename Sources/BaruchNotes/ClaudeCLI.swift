@@ -304,13 +304,19 @@ public struct ClaudeCLI: Assistant {
         /// a lookup for a question don't get them, so they may read here.
         static let savedCalls = "Read(~/Library/Application Support/Baruch/Calls/**)"
 
-        /// Private calls are for no AI, whichever run it is, and also not from the Trash. So the ending of their names says what they are.
+        /// Private calls are for no run of Baruch's, whichever it is, and also not from the Trash. Only the user can open them, to their own
+        /// agents (`AgentAccess`). So the ending of their names says what they are.
         package static let privateFolder = "PrivateCalls", privateEnding = "baruch-private.json"
         static let privateCalls = ["Read(~/Library/Application Support/Baruch/\(privateFolder)/**)", "Read(//**/*.\(privateEnding))"]
+
+        /// Baruch's own server for the user's agents, which would get around `savedCalls`. It offers these runs nothing (`ownRunMark`), and
+        /// is refused by name too, also without the lock.
+        static let ownServer = "mcp__\(AgentSetup.name)"
 
         var arguments: [String] { arguments(searchesWeb: false) }
 
         func arguments(searchesWeb: Bool, isSideAgent: Bool = false) -> [String] {
+            let mcpTools = mcpTools.filter { !$0.hasPrefix(Self.ownServer + "__") }
             let files = (readsFiles ? Self.builtInTools : []) + (searchesWeb ? [ClaudeCLI.webTool] : [])
             // Without the lock, the choice to stay off the web still holds; sideAgent never enables web-reaching MCP tools.
             let offWeb = isUnlocked && (!searchesWeb || isSideAgent) ? mcpTools.filter(Self.mayReachWeb) : []
@@ -322,7 +328,7 @@ public struct ClaudeCLI: Assistant {
             let deniedPaths = Self.expandedDeniedReads(Self.deniedReads + Self.privateCalls + (isSideAgent ? [Self.savedCalls] : []))
             arguments += [
                 "--allowedTools", (files + mcpTools.filter { !offWeb.contains($0) }).joined(separator: ","),
-                "--disallowedTools", (Self.deniedBuiltInTools + ["WebFetch"] + deniedPaths + (isUnlocked ? offWeb : denyPatterns + deniedMCPTools)).joined(separator: ","),
+                "--disallowedTools", (Self.deniedBuiltInTools + ["WebFetch", Self.ownServer] + deniedPaths + (isUnlocked ? offWeb : denyPatterns + deniedMCPTools)).joined(separator: ","),
             ]
             return arguments
         }
@@ -399,7 +405,7 @@ public struct ClaudeCLI: Assistant {
         self.provider = provider
         self.executable = executable
         self.model = model ?? provider.defaultModel.id
-        self.environment = Self.cleanEnvironment(environment, executable: executable)
+        self.environment = Self.cleanEnvironment(environment, executable: executable).merging(provider == .claude ? [Self.ownRunMark: "1"] : [:]) { $1 }
     }
 
     public func account() async throws -> ClaudeAccount {
@@ -768,7 +774,7 @@ public struct ClaudeCLI: Assistant {
     /// checks that). Only lookups go without it, and only if the user lifted it (`isUnlocked`). It lets through the tools a run asks for that are also known to only read, so asking for more changes nothing.
     func locked(_ arguments: [String], showsItself: Bool = false) throws -> [String] {
         // These ask no model anything.
-        if [["auth", "status"], ["--help"]].contains(arguments) { return arguments }
+        if [["auth", "status"], ["--help"]].contains(arguments) || AgentSetup.isSetup(arguments, of: .claude) { return arguments }
         guard arguments.first == "-p", !arguments.contains("--settings") else {
             throw ClaudeError.failed(String(localized: "its tools couldn't be limited to reading."), .toolsNotLimited)
         }
@@ -801,7 +807,7 @@ public struct ClaudeCLI: Assistant {
         case .agy: Self.isLimitedAgy(arguments, in: directory)
         case .copilot: Self.isLimitedCopilot(arguments)
         }
-        guard isLimited else { throw ClaudeError.failed(String(localized: "its tools couldn't be turned off."), .toolsNotLimited) }
+        guard isLimited || AgentSetup.isSetup(arguments, of: provider) else { throw ClaudeError.failed(String(localized: "its tools couldn't be turned off."), .toolsNotLimited) }
         var environment = environment ?? self.environment
         if provider == .claude {
             arguments = try locked(arguments, showsItself: showsLock)

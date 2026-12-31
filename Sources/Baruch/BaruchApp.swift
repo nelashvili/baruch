@@ -9,6 +9,7 @@ struct BaruchApp: App {
     @State private var model: AppModel
     @State private var updater = Updater.shared
     @State private var usage = UsageLog.shared
+    @State private var agents = AgentConnections()
     @Environment(\.openWindow) private var openWindow
 
     init() {
@@ -36,7 +37,7 @@ struct BaruchApp: App {
     var body: some Scene {
         let _ = CleanExit.openMain = { [openWindow] in openWindow(id: "main") }
         Window("Baruch", id: "main") {
-            MainWindow(model: model).frame(minWidth: 340, minHeight: 480)
+            MainWindow(model: model).environment(\.agentsReadPrivateCalls, agents.readsPrivateCalls).frame(minWidth: 340, minHeight: 480)
                 .onAppear { ScreenPrivacy.shared.start() }
                 .onChange(of: model.session.callID, initial: true) { _, id in
                     guard AutomatedRun.isRequested, let id else { return }
@@ -57,6 +58,11 @@ struct BaruchApp: App {
             SettingsPage {
                 SettingsView(setup: $model.setup, callUsesClaude: model.callUsesClaude, models: model.models)
                 if model.showsPrivateSettings { PrivateSettingsView(model.privateSetup, actions: model.privateActions) }
+                if let settings = agents.settingsForOthers {
+                    AgentsSettingsView(agents: agents.agents, readsPrivateCalls: $agents.readsPrivateCalls, settingsForOthers: settings,
+                                       details: URL(string: "https://github.com/nelashvili/baruch/blob/main/docs/details.md#your-calls-in-other-ai-agents")!,
+                                       connect: { agent in Task { await agents.connect(agent) } }, disconnect: { agent in Task { await agents.disconnect(agent) } })
+                }
                 if let version = updater.current {
                     UpdateSettingsView(version: version.description, state: updater.state, isAutomatic: $updater.isAutomatic,
                                        canCheck: model.session.state == .idle, canRestart: !model.isBusy,
@@ -71,10 +77,10 @@ struct BaruchApp: App {
             .onChange(of: ScreenPrivacy.shared.isShown) { _, isShown in
                 Usage.tell(.settingChanged, [.setting: .name(UsageSetting.hidesFromSharing), .isOn: .flag(!isShown), .duringCall: .flag(model.ongoing != nil)])
             }
-            .onAppear { ScreenPrivacy.shared.start(); model.lookForVoice(); Task { await model.listModels() } }
+            .onAppear { ScreenPrivacy.shared.start(); model.lookForVoice(); Task { await model.listModels() }; Task { await agents.look() } }
         }
         MenuBarExtra {
-            MenuBarContent(model: model)
+            MenuBarContent(model: model).environment(\.agentsReadPrivateCalls, agents.readsPrivateCalls)
         } label: {
             MenuBarIcon(status: model.ongoing?.status)
         }

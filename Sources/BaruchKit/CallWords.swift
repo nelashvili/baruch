@@ -24,7 +24,7 @@ extension NotesLanguage {
 
 /// The words around a call's notes in a file, a message or an email. They are in the language of the notes, which need not be the
 /// interface's, so they aren't among its strings: they are in call_words.blood.
-struct CallWords {
+package struct CallWords {
     let summary, liveSummary, decisions, actionItems, transcript, with, me, them, inTheRoom, notEnough, noDecisions, noActionItems, lookedUp, files: String
 
     init(_ language: NotesLanguage) {
@@ -39,7 +39,7 @@ struct CallWords {
     }
 
     /// Above notes by Apple's model. The report on the screen says the same in the interface's language.
-    static func byApple(_ language: NotesLanguage) -> String {
+    package static func byApple(_ language: NotesLanguage) -> String {
         switch language {
         case .english: "Apple's model on this Mac wrote these notes. They may contain mistakes, so check the transcript."
         case .hebrew: "המודל של Apple ב-Mac הזה כתב את הסיכום. ייתכן שיש בו טעויות, לכן כדאי לבדוק בתמלול."
