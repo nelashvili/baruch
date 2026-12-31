@@ -8,6 +8,18 @@ For people talking in one room, choose **Microphone only** in the menu under **S
 
 Baruch then tells people apart by voice alone. A line is "Me" only if Baruch knows your voice (see [Who is speaking](#who-is-speaking)); the rest are "Speaker 2", a name that was said, or "Someone". If it doesn't know your voice, nothing is credited to you by voice, and answers come only when you ask for one, because the question may have been yours.
 
+## When a call begins
+
+On the Mac, when Zoom, Teams, a Slack huddle, Google Meet or another call app has used the microphone for 5 seconds, a notification asks whether to take notes. **Take notes** starts as **Start listening** would, for that app. This works for as long as Baruch is open, also with only its icon in the menu bar. It asks once for each call, and not while Baruch listens already or for a call you just stopped it in.
+
+macOS has to allow the notifications. Baruch asks for that after the first call you take notes of, or in Settings, where **Ask when a call begins** turns this off.
+
+- **In a browser,** the title of a window must look like a meeting, as with a Google Meet tab in front. Baruch reads titles only if you allowed the recording of the screen, and doesn't ask for that here.
+- **In Slack, Discord, WhatsApp, Telegram and Signal,** the others must be heard too, since a voice message also uses the microphone.
+- **To notice a call,** Baruch only asks macOS which apps use the microphone or play sound. It hears nothing until you start.
+
+On Android a notification asks too, as soon as the phone says that a call began.
+
 ## Notes and answers
 
 Choose **Claude Code** (default), **Codex CLI**, **Antigravity CLI** or **GitHub Copilot CLI** under **Notes and answers** before starting a call. Baruch remembers your choice. For Codex, use a recent CLI and run `codex login` in Terminal. Baruch also checks for the CLI bundled with ChatGPT or Codex on macOS. For Antigravity CLI, install `agy` and run `agy login` in Terminal. For GitHub Copilot CLI, run `npm install -g @github/copilot`, then `copilot login`, and let it save the login in the Keychain. A login of GitHub's other command, `gh`, isn't used.
@@ -265,7 +277,7 @@ Baruch tells its developer which features are used and what fails, on the Mac an
 | `setup` | Android: a step of setting up begins, or all are done | `step`, `setup_step` (`welcome`, `developer`, `wifi`, `connect`, `key`, `models`), `again` if it was done before |
 | `hebrew_offer` | Mac: the window for setting up Hebrew | `step` |
 | `hebrew_download`, `models_download` | The Hebrew model on the Mac, the speech models on Android | `step`, `minutes`, and on Android whether `hebrew_model` is part of it |
-| `setting_changed` | You change a setting | `setting`, `on`, `during_call` (on the Mac not with `updates_automatically`), and for `provider` the new one instead of `on`. The settings are `provider`, `proactive`, `looks_things_up`, `searches_web`, `translates_with_ai`, `hides_from_sharing`, `updates_automatically`, and on Android `shows_panel`, `asks_when_call_begins`, `tells_voices_apart`, `keeps_sound` (longer than 10 minutes), `understands_hebrew`, `ai_key` (there or not) |
+| `setting_changed` | You change a setting | `setting`, `on`, `during_call` (on the Mac not with `updates_automatically`), and for `provider` the new one instead of `on`. The settings are `provider`, `proactive`, `looks_things_up`, `searches_web`, `translates_with_ai`, `hides_from_sharing`, `updates_automatically`, `asks_when_call_begins`, and on Android `shows_panel`, `tells_voices_apart`, `keeps_sound` (longer than 10 minutes), `understands_hebrew`, `ai_key` (there or not) |
 | `update` | A new version is found, installed, or fails | `step`. On Android a failure is only an `error` |
 | `call_started` | A call begins | `app` (`zoom`, `teams`, `slack`, `webex`, `facetime`, `whatsapp`, `google_meet`, `phone`, `browser`, `microphone` or `other`), `language` picked (`automatic`, `english`, `hebrew`, `other`), `proactive`, `looks_things_up`, `searches_web`, `translates_with_ai`, whether it `has_names` and `has_background`, how many `files`, and on the Mac `seconds_to_start` and `provider`, on Android `signed_in` |
 | `call_ended` | It ends | `ended` (`user`, `by_itself`, `app_quit` for the meeting app, `baruch_quit`, `problem`), `length` (`under_5_min`, `5_to_15_min`, `15_to_30_min`, `30_to_60_min`, `over_60_min`), `kept`, `hebrew_model`, on the Mac `fell_behind`, and on Android `seconds_to_start`. How many `answers_suggested`, `answers_asked`, `answers_failed`, `lookups_accounts`, `lookups_web`, `lookups_files`, `lookups_found`, `lookups_failed`, `problems`. Whether anything was `translated`. How often the AI was asked for anything, `requests` (`0`, `1_to_25`, `26_to_100`, `101_to_300`, `over_300`), how many `tokens` it read and wrote if it told (`0`, `under_100k`, `100k_to_500k`, `500k_to_2m`, `over_2m`), and how many `topics` of the call were looked into by themselves, a second try included. All three until the call ended, so without the final notes; requests that failed or were cancelled count, but not their tokens |

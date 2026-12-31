@@ -512,6 +512,16 @@ public final class AppModel {
         setup.background = ""
     }
 
+    /// As Start with this app picked.
+    package func start(in appID: String) async {
+        guard session.state == .idle else { return }
+        isWaiting = false
+        let picked = (setup.appID, setup.microphoneOnly)
+        (setup.appID, setup.microphoneOnly) = (appID, false)
+        await pressStart()
+        if setup.appID == appID { (setup.appID, setup.microphoneOnly) = picked }  // It didn't start.
+    }
+
     /// The way on without the permission to record apps.
     func startMicrophoneOnly() async {
         isWaiting = false
