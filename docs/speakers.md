@@ -80,6 +80,8 @@ first meeting. 20 meetings, 5,622 Them lines, participant list = the other peopl
 Kick-off meetings, where everyone introduces themselves, are named 100%; later meetings of the same people only 3.9%,
 because names are rarely said. So clue 2 is a safe complement; for most calls clue 1 has to do the naming.
 
+The kept replies can be checked again after a change to the rules, without asking Claude: `speakers.py --recheck`.
+
 ## Several people in one room
 
 **With the user.** The microphone has its own voice tracker. The user is the voice like the stored one (`MyVoice`, learned
