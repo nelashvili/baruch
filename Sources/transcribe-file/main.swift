@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import Synchronization
 import BaruchCore
 
 // Usage: transcribe-file <automatic|english|hebrew> <audio file> [Whisper model to use instead of the default engine]
@@ -7,8 +8,10 @@ import BaruchCore
 // --two-sides transcribes it twice at once, like a call in which both sides talk all the time.
 // --expects-english or --expects-hebrew goes with automatic: what the user picked for the notes.
 // --late begins on a clip only when it has ended, to compare texts and times with the early start.
+// --times prints when each line began and ended in the file, in seconds, before its text. Not with --fast.
 // --fast feeds it as quickly as the engine takes it.
 let isFast = CommandLine.arguments.contains("--fast")
+let printsTimes = CommandLine.arguments.contains("--times")
 let hasTwoSides = CommandLine.arguments.contains("--two-sides")
 var begins = EarlyStart.Switches()
 if CommandLine.arguments.contains("--late") { (begins.apple, begins.whisper) = (false, false) }
@@ -29,15 +32,23 @@ let engine = if args.count == 4 {
 } else {
     try await TranscriptionEngine(choice: choice, expected: expected, begins: begins) { log("language: \($0.label)") }
 }
+/// When the file began to play.
+let played = Mutex(Date())
 let transcriber = try await engine.makeTranscriber { change in
     log("draft " + (change.draft?.text ?? "-") + (change.isLineNext ? " (its line is next)" : ""))
 } onUpdate: { update in
     log((update.isFinal ? "FINAL " : "  ... ") + update.text)
-    if update.isFinal { print(update.text) }
+    guard update.isFinal else { return }
+    if printsTimes, let from = update.began, let to = update.ended {
+        let start = played.withLock { $0 }
+        print(String(format: "%.2f\t%.2f\t", from.timeIntervalSince(start), to.timeIntervalSince(start)), terminator: "")
+    }
+    print(update.text)
 }
 let other = hasTwoSides ? try await engine.makeTranscriber(onUpdate: { _ in }) : nil
 log("ready, engine: \(engine.name)")
 let audioBegan = ContinuousClock.now
+played.withLock { $0 = Date() }
 let chunk = AVAudioFrameCount(file.processingFormat.sampleRate / 10)
 while file.framePosition < file.length {
     let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: chunk)!
