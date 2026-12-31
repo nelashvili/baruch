@@ -124,6 +124,12 @@ extension CoreFunction {
     public static let findJSON = CoreFunction("replies", baruch_find_json)
 }
 
+// Tech words: exports_jargon.blood. `BloodJargon` has the one with a handle.
+extension CoreFunction {
+    static let jargonNext = CoreFunction("tech words", baruch_jargon_next)
+    static let jargonPutRight = CoreFunction("tech words", baruch_jargon_put_right)
+}
+
 // Lookups: exports_facts.blood.
 extension CoreFunction {
     public static let facts = CoreFunction("lookups", baruch_facts)

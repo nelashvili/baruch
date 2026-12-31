@@ -186,7 +186,7 @@ pub fn decode(text: [u8], at: u64) -> (u32, u64) {
     ((a & 7) << 18 | b << 12 | c << 6 | (text[at + 3].to_u32() & 0x3f), 4)
 }
 
-priv fn push_scalar(mut out: Vec<u8>, c: u32) {
+pub fn push_scalar(mut out: Vec<u8>, c: u32) {
     if c < 0x80 {
         out.push(c.to_u8())
     } else if c < 0x800 {

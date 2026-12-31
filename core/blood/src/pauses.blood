@@ -43,7 +43,7 @@ priv fn Failure.is_limit(f: Failure) -> bool { f.problem is .Limit { .. } }
 
 /// In the order of `RequestJob`.
 @derive(Copy, Eq, bind.Pack)
-pub enum Job { Notes, Answer, Hints, FinalNotes, Names, Briefing, Translation, LookupChoice, TopicCheck, Lookup, Topic, Other }
+pub enum Job { Notes, Answer, Hints, FinalNotes, Names, Briefing, Translation, LookupChoice, TopicCheck, Lookup, Topic, Jargon, Other }
 
 @derive(bind.Pack)
 pub struct Outage {

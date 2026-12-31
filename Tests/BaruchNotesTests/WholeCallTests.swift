@@ -25,6 +25,7 @@ struct WholeCallTests {
         "final_notes": [.talk, .background, .briefing],
         "names": [.talk],
         "translation": [.talk],
+        "jargon": [.talk],
         // They write what is searched for, so nothing that was found or looked up may be in them.
         "lookup_choice": [.talk, .background],
         "topic_check": [.talk, .background],
@@ -131,6 +132,7 @@ struct WholeCallTests {
         }
         _ = try await SpeakerNamer(assistant: call.assistant).names(for: [.init(speaker: "Speaker A", time: Date(), text: "I am TALKZEBRA")], participants: ["Dana Levi"])
         _ = try await call.assistant.translate("The TALKZEBRA discount", from: .english, to: .hebrew)
+        _ = try await #require(JargonRequest(before: ["We meet TALKZEBRA"], new: [.init(text: "אז הכשל נפל", isHebrew: true)])).ask(call.assistant)
         _ = try await call.finish()
 
         let asked = fake.asked.withLock { $0 }

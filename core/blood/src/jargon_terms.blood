@@ -1,9 +1,15 @@
-# english: how it is said, in Hebrew letters. Plurals and prefixes are made by the code. "a b" in Hebrew is a phrase.
+namespace baruch_core.jargon
+
+/// English tech words, and how each is said in Hebrew letters. Several ways have ", " between them, and "a b" is a phrase. Prefixes and plurals are
+/// made by the rules in jargon.blood, which also find other vowels and a changed letter in longer words. Of two words that are said the same, the
+/// first one counts. What Hebrew has taken over is left out, so that it stays: אלגוריתם, באג, פידבק, פילטר, האקתון, אינדקס, קפקא, לפטופ, לוג, מיגרציה, אופליין, אונליין, פרוטוקול, סקריפט, סטנדאפ, טרמינל, טריגר, וקטור.
+///
+/// After a change run Tests/bench/jargon/ordinary.py and record.py, which read this list here.
+priv const TERMS: str = r"
 access token: אקסס טוקן
 agent: אייג'נט
 agile: אג'ייל
 alert: אלרט
-algorithm: אלגוריתם-
 analytics: אנליטיקס
 angular: אנגולר
 ansible: אנסיבל
@@ -36,7 +42,6 @@ breaking change: ברייקינג צ'יינג'
 browser: בראוזר
 bucket: באקט
 buffer: באפר
-bug: באג-
 build: בילד
 bundle: באנדל
 bytecode: בייטקוד
@@ -133,10 +138,8 @@ fallback: פולבק
 feature: פיצ'ר
 feature flag: פיצ'ר פלאג
 feature store: פיצ'ר סטור
-feedback: פידבק-
 fetch: פץ'
 file system: פייל סיסטם
-filter: פילטר-
 fine tuning: פיין טיונינג
 firewall: פיירוול
 flag: פלאג
@@ -156,7 +159,6 @@ gitops: גיטאופס, גיט אופס
 grafana: גרפאנה
 graphql: גרף קיו אל, גרפקיואל
 guardrails: גארדריילס
-hackathon: האקתון-
 handler: הנדלר
 handshake: הנדשייק
 hardware: הארדוור
@@ -174,7 +176,6 @@ idempotent: אידמפוטנט
 image: אימג'
 implementation: אימפלמנטיישן
 incident: אינסידנט
-index: אינדקס-
 inference: אינפרנס
 infra: אינפרה
 infrastructure: אינפרסטרקצ'ר
@@ -193,12 +194,10 @@ job: ג'וב
 json: ג'ייסון
 junior: ג'וניור
 jupyter: ג'ופיטר
-kafka: קפקא-
 kernel: קרנל
 kubernetes: קוברנטיס, קוברנטס, קוברנטיז
 label: לייבל
 lambda: למבדה
-laptop: לפטופ-
 latency: לייטנסי
 lead time: ליד טיים
 legacy: לגאסי
@@ -207,7 +206,6 @@ linux: לינוקס
 listener: ליסנר
 load balancer: לוד בלנסר
 load test: לוד טסט
-log: לוג-
 logger: לוגר
 login: לוגין
 logging: לוגינג
@@ -226,7 +224,7 @@ metadata: מטאדאטה, מטא דאטה
 metrics: מטריקס
 microservice: מיקרוסרוויס, מיקרו סרוויס
 middleware: מידלוור
-migration: מיגרציה-, מיגריישן
+migration: מיגריישן
 milestone: מיילסטון
 mobile: מובייל
 mongo: מונגו
@@ -243,11 +241,9 @@ networking: נטוורקינג
 node: נוד
 notebook: נוטבוק
 observability: אובזרבביליטי, אובזרווביליטי
-offline: אופליין-
 on call: און קול
 on prem: און פרם
 onboarding: אונבורדינג, און בורדינג
-online: אונליין-
 open source: אופן סורס
 operator: אופרייטור
 optimization: אופטימיזיישן
@@ -290,7 +286,6 @@ prometheus: פרומתיאוס
 prompt: פרומפט
 prompt engineering: פרומפט אנג'ינירינג
 proof of concept: פרוף אוף קונספט
-protocol: פרוטוקול-
 prototype: פרוטוטייפ
 provider: פרוביידר
 proxy: פרוקסי
@@ -346,7 +341,6 @@ schedule: סקדג'ול
 scheduler: סקדג'ולר
 scheduling: סקדג'ולינג
 scope: סקופ
-script: סקריפט-
 scrum: סקראם
 sdk: אס די קיי
 secret: סיקרט
@@ -377,7 +371,6 @@ stack trace: סטאק טרייס
 stage: סטייג'
 staging: סטייג'ינג
 stakeholder: סטייקהולדר
-standup: סטנדאפ-
 stateful: סטייטפול
 stateless: סטייטלס
 storage: סטורג'
@@ -398,7 +391,6 @@ tech debt: טק דט
 tech lead: טק ליד
 template: טמפלייט
 tenant: טננט
-terminal: טרמינל-
 terraform: טרהפורם
 test coverage: טסט קאברג'
 testing: טסטינג
@@ -420,7 +412,6 @@ trade off: טרייד אוף
 traffic: טראפיק
 training: טריינינג
 transaction: טרנזקשן
-trigger: טריגר-
 troubleshooting: טראבלשוטינג
 trunk: טראנק
 typescript: טייפסקריפט, טייפ סקריפט
@@ -434,7 +425,6 @@ use case: יוז קייס
 user experience: יוזר אקספיריינס
 validation: ולידיישן
 validator: ולידטור
-vector: וקטור-
 vector database: וקטור דאטהבייס, וקטור דאטה בייס
 vendor: ונדור
 vendor lock-in: ונדור לוק אין
@@ -457,3 +447,4 @@ workshop: וורקשופ
 wrapper: ראפר
 yaml: יאמל
 zero day: זירו דיי
+"

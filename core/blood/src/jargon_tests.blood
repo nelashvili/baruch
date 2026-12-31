@@ -1,0 +1,23 @@
+namespace baruch_core.jargon
+
+test "tech words get their Latin letters, with prefixes and plurals" {
+    let j = Jargon.new()
+    for (heard, written) in [
+        ("עשינו דיפלוי לסטייג'ינג אתמול", "עשינו deploy ל-staging אתמול"), ("הדאטה-בייס איטי", "ה-database איטי"), ("פול ריקווסט", "pull request"), ("שלושה קלאסטרים", "שלושה clusters"),
+        ("כשהסרוויס נופל", "כשה-service נופל"), ("קוּבֶּרְנֶטִיס", "kubernetes"), ("(דיפלוי)?", "(deploy)?"),
+    ] { assert j.written(heard) == written }
+}
+
+test "ordinary Hebrew, English and what is only next to a tech word stay" {
+    let j = Jargon.new()
+    for text in [
+        "", " ", "דיברתי עם דנה על הפגישה של יום שלישי", "אני מוביל את הצוות והוא מקורי מאוד", "הילדים בגן עד ארבע", "הבאג תוקן והקוד המקורי הוסר", "We deploy to staging", "ה-API כבר למעלה 🚀",
+    ] { assert j.written(text) == text }
+    for line in ORDINARY.lines() { assert j.written(line) == line }
+}
+
+test "a long line is fast enough" {
+    let j = Jargon.new()
+    let line = std.text.join(["והפייפליינים בסטייג'ינג" for _ in 0..200], " ")
+    assert j.written(line) == std.text.join(["וה-pipelines ב-staging" for _ in 0..200], " ")
+}

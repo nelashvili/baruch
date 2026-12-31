@@ -15,7 +15,8 @@ enum Prompts {
         case notesInstructions, answerInstructions, hintsInstructions, summaryInstructions, briefingInstructions, lookupInstructions, matterInstructions,
              sideAgentInstructions, filesInstructions, accountsInstructions, webInstructions, speakerInstructions, translationInstructions,
              notesSchema, summarySchema, speakerSchema,
-             notes, answer, hints, summary, briefing, lookup, matter, sideAgent, files, accounts, web, speakers, translation
+             notes, answer, hints, summary, briefing, lookup, matter, sideAgent, files, accounts, web, speakers, translation,
+             jargonInstructions, jargon
     }
 
     private static func write(_ request: Request, _ fields: (inout Packer) -> Void = { _ in }, orSwift swift: () -> String) -> String {
@@ -23,6 +24,18 @@ enum Prompts {
             $0.put(count: request.rawValue)
             fields(&$0)
         } read: { try $0.text() } orSwift: { swift() }
+    }
+
+    // MARK: Tech words
+
+    /// There is no Swift for these. Empty if the core fails, and then nobody is asked.
+    static func jargonInstructions() -> String { write(.jargonInstructions, orSwift: { "" }) }
+
+    static func jargonPrompt(before: [String], new: [String]) -> String {
+        write(.jargon) {
+            $0.put(before) { $0.put($1) }
+            $0.put(new) { $0.put($1) }
+        } orSwift: { "" }
     }
 
     // MARK: Instructions

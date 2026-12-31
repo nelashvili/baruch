@@ -1,0 +1,236 @@
+namespace baruch_core.jargon
+
+// The tech words that jargon.blood can't find, because they came out as other Hebrew words: הכשל for ה-cache. A small model looks at a few lines at a
+// time, some lines behind the talk, and says what was meant. Here is which lines it gets and what is taken of its reply. The hosts send it:
+// JargonChecker.swift on the Mac and phone_jargon.blood on the phone, as a request of its own that nothing waits for.
+//
+// The model only proposes. A replacement is taken if the words are in the line, there are few of them, and the English sounds like what was heard. So
+// a reply can't write anything else into what somebody said, whatever is in the lines. There is no Swift for this either.
+
+/// With false nobody is asked, in both apps.
+priv const ASKS_AI: bool = true
+
+/// New lines in a request, and those before them that go along so it is clear what the talk is about.
+priv const LINES: u64 = 4
+priv const BEFORE: u64 = 6
+/// Lines that wait while the AI is left alone, or before it is there. Older ones stay as they are.
+priv const MOST_WAITING: u64 = 12
+
+/// A line that is sure to stay, in the order of the call.
+@derive(bind.Pack)
+pub struct Said {
+    pub is_hebrew: bool
+    /// It was in a request, or passed over.
+    pub is_done: bool
+}
+
+/// Places in what was given. The lines in `passed` and `new` are done with this.
+@derive(Eq, Show, bind.Pack)
+pub struct Next {
+    /// Nobody is asked about these.
+    pub passed: Vec<u64>
+    pub before: Vec<u64>
+    /// Empty if nothing is to be asked now.
+    pub new: Vec<u64>
+}
+
+/// What to ask about now. `is_over` is after the call, when there won't be more lines to wait for. It is enough to give the lines from `BEFORE`
+/// before the first one that isn't done.
+pub fn next(lines: [Said], is_over: bool) -> Next {
+    let result = Next { passed: [], before: [], new: [] }
+    let waiting = [i for i in 0..lines.len() if !lines[i].is_done]
+    if !ASKS_AI { return Next { passed: waiting, ..result } }
+    if waiting.len() > MOST_WAITING {
+        result.passed = waiting.slice(0, waiting.len() - MOST_WAITING)
+        waiting = waiting.slice(waiting.len() - MOST_WAITING, waiting.len())
+    }
+    let at = 0u64
+    while at + LINES <= waiting.len() || (is_over && at < waiting.len()) {
+        let some = waiting.slice(at, std.num.min(at + LINES, waiting.len()))
+        at += LINES
+        if [0u64 for i in some if lines[i].is_hebrew].len() == 0 {
+            result.passed.append_cloned(some)
+            continue
+        }
+        let first = some[0]
+        result.before = [i for i in (if first > BEFORE { first - BEFORE } else { 0u64 })..first]
+        result.new = some
+        break
+    }
+    result
+}
+
+// MARK: The reply
+
+@derive(bind.Pack)
+pub struct Asked {
+    pub text: str
+    pub is_hebrew: bool
+}
+
+/// Each new line as it is with what the reply puts right, or None where nothing changes. A reply that can't be read changes nothing.
+pub fn put_right(lines: [Asked], reply: str) -> Vec<Option<str>> {
+    let texts: Vec<str> = [l.text.clone() for l in lines]
+    for (n, heard, meant) in replacements(reply) {
+        if n < 1 || n.to_u64() > lines.len() { continue }
+        let i = n.to_u64() - 1
+        // English isn't misheard as Hebrew in a line that is in English.
+        if lines[i].is_hebrew && is_believable(heard, meant, texts[i]) { texts[i] = replaced(texts[i], letters(heard), meant) }
+    }
+    [if texts[i] == lines[i].text { Option.None } else { .Some(texts[i].clone()) } for i in 0..lines.len()]
+}
+
+/// The number of the line, what was heard and what was meant, of each that has all three.
+priv fn replacements(reply: [u8]) -> Vec<(i64, str, str)> {
+    let from = 0u64
+    while from < reply.len() && reply[from] != '[' { from += 1 }
+    let to = reply.len()
+    while to > from && reply[to - 1] != ']' { to -= 1 }
+    if from >= to { return [] }
+    let result: Vec<(i64, str, str)> = []
+    let j = baruch_core.phone.Json.of(reply[from..to]) catch { _ => return [] }
+    let items = j.as_list(0, "") catch { _ => return [] }
+    for item in items {
+        if !j.is_object(item) { continue }
+        let one = try { Option.Some((number_in(j, item)?, j.text(item, "heard")?, j.text(item, "meant")?)) } catch { _ => .None }
+        if one is .Some(all) { result.push(all) }
+    }
+    result
+}
+
+/// It may come as "2".
+priv fn number_in(j: baruch_core.phone.Json, item: u64) -> i64 fails { baruch_core.phone.Unreadable } {
+    let text: str = try { j.text(item, "line")? } catch { _ => return j.whole(item, "line")? }
+    std.num.parse_i64(text) catch { _ => 0 }
+}
+
+priv fn is_word_part(c: u32) -> bool { !is_point(c) && (c == '_' || baruch_core.text.is_word(c)) }
+
+/// Where these words are in the line as whole words, from `from` on.
+priv fn place_of(line: [u32], words: [u32], from: u64) -> Option<u64> {
+    let at = from
+    while at + words.len() <= line.len() {
+        let end = at + words.len()
+        if line[at..end] == words && (at == 0 || !is_word_part(line[at - 1])) && (end == line.len() || !is_word_part(line[end])) { return .Some(at) }
+        at += 1
+    }
+    .None
+}
+
+priv fn replaced(text: str, heard: [u32], meant: str) -> str {
+    let line = letters(text)
+    let new = letters(meant)
+    let result: Vec<u32> = []
+    let at = 0u64
+    while place_of(line, heard, at) is .Some(place) {
+        result.append_cloned(line.slice(at, place))
+        result.append_cloned(new)
+        at = place + heard.len()
+    }
+    result.append_cloned(line.slice(at, line.len()))
+    text_of(result)
+}
+
+/// Whether to take a replacement. `meant` is English, perhaps with a Hebrew prefix and a hyphen, and nothing else.
+pub fn is_believable(heard: str, meant: str, line: str) -> bool {
+    let was = letters(heard)
+    let new = letters(meant)
+    let said = pieces(was)
+    if heard == meant || said.len() > 3 || new.len() > 40 || !has_hebrew(was) || !has_latin_pair(new) || place_of(letters(line), was, 0) is .None { return false }
+    for c in new { if c < 0x20 || c == 0x7f || baruch_core.text.is_newline(c) { return false } }
+    let start = 0u64
+    while start < 3 && start < new.len() && (new[start] == VAV || new[start] == HE || new[start] == 0x5e9 || is_little(new[start])) { start += 1 }
+    if start + 1 < new.len() && new[start] == '-' {
+        if was.len() >= start && was[..start] == new[..start] { said = pieces(was[start..]) }
+        new = new.slice(start + 1, new.len())
+    }
+    if has_hebrew(new) { return false }
+    let a: Vec<u32> = []
+    for word in said { a.append_cloned(if has_hebrew(word) { sounds_of_hebrew(word) } else { word }) }
+    let b: Vec<u32> = []
+    for word in pieces(new) { b.append_cloned(sounds_of_english(word)) }
+    a.len() > 0 && b.len() > 0 && likeness(a, b) >= 0.6
+}
+
+priv fn has_hebrew(word: [u32]) -> bool {
+    for c in word { if is_hebrew(c) { return true } }
+    false
+}
+
+priv fn is_latin(c: u32) -> bool { c < 128 && (c | 32) >= 'a' && (c | 32) <= 'z' }
+
+priv fn has_latin_pair(text: [u32]) -> bool {
+    for i in 1..std.num.max(text.len(), 1) { if is_latin(text[i - 1]) && is_latin(text[i]) { return true } }
+    false
+}
+
+/// What is between white space.
+priv fn pieces(text: [u32]) -> Vec<Vec<u32>> {
+    let result: Vec<Vec<u32>> = []
+    let word: Vec<u32> = []
+    for c in text {
+        if !baruch_core.text.is_white(c) {
+            word.push(c)
+            continue
+        }
+        if word.len() > 0 { result.push(std.mem.replace(mut word, [])) }
+    }
+    if word.len() > 0 { result.push(word) }
+    result
+}
+
+// Both are written in the consonants that English and Hebrew have in common. Vowels count for nothing.
+
+priv const SOUNDS: [(str, str); 15] = [
+    ("ב", "b"), ("ג", "g"), ("ד", "d"), ("ז", "z"), ("ח", "k"), ("ת", "t"), ("ק", "k"), ("ל", "l"), ("מ", "m"), ("נ", "n"), ("ס", "s"), ("פ", "p"), ("צ", "s"), ("ר", "r"), ("ש", "s"),
+]
+
+priv fn sounds_of_hebrew(word: [u32]) -> Vec<u32> {
+    let result: Vec<u32> = []
+    for c in loose(word) {
+        if is_latin(c) { result.push(c | 32) } else if c >= '0' && c <= '9' { result.push(c) } else {
+            for (letter, sound) in SOUNDS { if letters(letter)[0] == c { result.push(letters(sound)[0]) } }
+        }
+    }
+    once(result)
+}
+
+/// In this order: "ck" goes before "c", and "ph" before "p".
+priv const SPELLINGS: [(str, str); 13] = [
+    ("ck", "k"), ("ph", "p"), ("sh", "s"), ("ch", "s"), ("th", "t"), ("x", "ks"), ("qu", "k"), ("tion", "sn"), ("c", "k"), ("v", "b"), ("f", "p"), ("j", "g"), ("w", ""),
+]
+
+priv fn sounds_of_english(word: [u32]) -> Vec<u32> {
+    let text = text_of([if is_latin(c) { c | 32 } else { c } for c in word])
+    for (spelling, sound) in SPELLINGS { text = text.replace(spelling, sound) }
+    once([c for c in letters(text) if is_latin(c) && !(c == 'a' || c == 'c' || c == 'e' || c == 'f' || c == 'h' || c == 'i' || c == 'j' || c == 'o' || c == 'q' || (c >= 'u' && c <= 'y'))])
+}
+
+/// Of two that are the same, one.
+priv fn once(sounds: Vec<u32>) -> Vec<u32> {
+    let result: Vec<u32> = []
+    let i = 0u64
+    while i < sounds.len() {
+        result.push(sounds[i])
+        i += if i + 1 < sounds.len() && sounds[i + 1] == sounds[i] { 2u64 } else { 1u64 }
+    }
+    result
+}
+
+/// How much of both is the same and in the same order, from 0 to 1: `SequenceMatcher.ratio` of Python's difflib.
+priv fn likeness(a: [u32], b: [u32]) -> f64 { 2.0 * in_common(a, b).to_f64() / (a.len() + b.len()).to_f64() }
+
+/// The longest run that both have, and then the same on either side of it.
+priv fn in_common(a: [u32], b: [u32]) -> u64 {
+    let best = (0u64, 0u64, 0u64)
+    for i in 0..a.len() {
+        for k in 0..b.len() {
+            let size = 0u64
+            while i + size < a.len() && k + size < b.len() && a[i + size] == b[k + size] { size += 1 }
+            if size > best.2 { best = (i, k, size) }
+        }
+    }
+    let (i, k, size) = best
+    if size == 0 { return 0 }
+    size + in_common(a[..i], b[..k]) + in_common(a[i + size..], b[k + size..])
+}

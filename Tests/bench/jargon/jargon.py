@@ -1,4 +1,23 @@
-import re, collections
+#!/usr/bin/env python3
+"""English tech words that speech recognition wrote in Hebrew letters, in Latin ones: what core/blood/src/jargon.blood and jargon_check.blood do,
+in Python. This came first and was measured, so the core is held to it: record.py writes the cases. The words are read from the core.
+
+  jargon.py FILE    writes the lines of a text file as they would be in a call
+"""
+import difflib, json, os, re, sys
+
+CORE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../core/blood/src")
+
+
+def listed(name):
+    """What is between the quotation marks of the one text in this file of the core."""
+    return re.search(r'= r?"\n(.*?)\n"', open(f"{CORE}/{name}.blood", encoding="utf-8").read(), re.S)[1]
+
+
+def terms(): return listed("jargon_terms").splitlines()
+def ordinary(): return listed("jargon_ordinary").split()
+
+
 FINAL=str.maketrans("ךםןףץ","כמנפצ")
 def light(w):
     w=re.sub("[\u0591-\u05C7]","",w); w=re.sub("[’׳`´]","'",w).translate(FINAL)
@@ -18,18 +37,13 @@ def far(a,b,most):
     return row[-1]
 def count(b): return len(b.replace("'",""))
 class Jargon:
-    def __init__(s,path="terms.txt",blocked=()):
-        s.light={}; s.bones={}; s.blocked=set(blocked); s.most=1; clash=set()
-        for line in open(path):
-            if line.startswith("#") or ":" not in line: continue
-            en,he=line.strip().split(": ",1)
+    def __init__(s,blocked=None):
+        s.light={}; s.blocked=set(ordinary() if blocked is None else blocked); s.most=1
+        for line in terms():
+            en,he=line.split(": ",1)
             for form in he.split(", "):
-                if form.endswith("-"): continue
                 parts=form.split(" "); s.most=max(s.most,len(parts))
-                k=" ".join(map(light,parts)); s.light.setdefault(k,en)
-                b=" ".join(map(bones,parts))
-                if all(count(x)>=4 for x in b.split(" ")) or len(parts)>1 and count(b)>=6:
-                    if s.bones.setdefault(b,en)!=en: clash.add(b)
+                s.light.setdefault(" ".join(map(light,parts)),en)
         s.long=[(loose(k),bones(k),en) for k,en in s.light.items() if " " not in k and count(bones(k))>=4]
         s.known={}
     def near(s,word):
@@ -79,3 +93,33 @@ class Jargon:
                     out.append(text[at:span[0][0]]+new); at=span[-1][1]; i+=n; break
             else: i+=1
         return "".join(out)+text[at:]
+SOUND={"ב":"b","ג":"g","ד":"d","ז":"z","ח":"k","ת":"t","ק":"k","ל":"l","מ":"m","נ":"n","ס":"s","פ":"p","צ":"s","ר":"r","ש":"s","ו":"","י":"","א":"","ה":"","ע":"","'":""}
+def en(w):
+    w=w.lower()
+    for a,b in (("ck","k"),("ph","p"),("sh","s"),("ch","s"),("th","t"),("x","ks"),("qu","k"),("tion","sn"),("c","k"),("v","b"),("f","p"),("j","g"),("w","")): w=w.replace(a,b)
+    return re.sub(r"(.)\1","\\1",re.sub("[^bdgklmnprstz]","",w))
+def he(w): return re.sub(r"(.)\1","\\1","".join(SOUND.get(c,c if c.isascii() and c.isalnum() else "") for c in loose(w).lower()))
+def ok(heard,meant,line):
+    if not re.search(r"(?<![\wא-ת])"+re.escape(heard)+r"(?![\wא-ת])",line) or len(heard.split())>3 or heard==meant: return False
+    if not re.search("[A-Za-z]{2}",meant) or len(meant)>40 or not re.search("[א-ת]",heard): return False
+    m=re.match("([ובהלכמש]{0,3})-(.+)",meant); core=heard; pre=""
+    if m: pre,meant=m.groups(); core=heard[len(pre):] if heard.startswith(pre) else heard
+    if re.search("[א-ת]",meant): return False
+    a="".join(he(x) if re.search("[א-ת]",x) else x for x in core.split()); b="".join(map(en,meant.split()))
+    return bool(a and b) and difflib.SequenceMatcher(None,a,b).ratio()>=.6
+def put_right(lines,reply):
+    """The lines, which are (text, whether it is in Hebrew), with what the reply of the AI puts right."""
+    m=re.search(r"\[.*\]",reply,re.S); texts=[t for t,_ in lines]
+    try: fixes=json.loads(m[0]) if m else []
+    except ValueError: return texts
+    for f in fixes:
+        try: i,heard,meant=int(f["line"])-1,f["heard"]+"",f["meant"]+""
+        except (KeyError,TypeError,ValueError): continue
+        if 0<=i<len(texts) and lines[i][1] and ok(heard,meant,texts[i]):
+            texts[i]=re.sub(r"(?<![\wא-ת])"+re.escape(heard)+r"(?![\wא-ת])",lambda _:meant,texts[i])
+    return texts
+
+
+if __name__=="__main__":
+    j=Jargon()
+    for line in open(sys.argv[1],encoding="utf-8"): print(j.fix(line.rstrip("\n")))

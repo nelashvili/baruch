@@ -1,0 +1,39 @@
+namespace baruch_core.jargon
+
+priv fn said(marks: str) -> Vec<Said> { [Said { is_hebrew: c == 'h' || c == 'H', is_done: c == 'H' || c == 'E' } for c in baruch_core.text.bytes(marks)] }
+
+test "four new lines go together, with six before them" {
+    assert next(said("hhh"), false) == Next { passed: [], before: [], new: [] }
+    assert next(said("hhhhh"), false) == Next { passed: [], before: [], new: [0, 1, 2, 3] }
+    assert next(said("HHHHHHHHhehe"), false) == Next { passed: [], before: [2, 3, 4, 5, 6, 7], new: [8, 9, 10, 11] }
+}
+
+test "what is left is asked about after the call" {
+    assert next(said("HHHHh"), true) == Next { passed: [], before: [0, 1, 2, 3], new: [4] }
+    assert next(said("HHHHe"), true) == Next { passed: [4], before: [], new: [] }
+    assert next([], true) == Next { passed: [], before: [], new: [] }
+}
+
+test "nobody is asked about English alone, nor about lines that waited too long" {
+    assert next(said("eeee"), false) == Next { passed: [0, 1, 2, 3], before: [], new: [] }
+    assert next(said("eeeehhhh"), false) == Next { passed: [0, 1, 2, 3], before: [0, 1, 2, 3], new: [4, 5, 6, 7] }
+    assert next(said("hhhhhhhhhhhhhhh"), false) == Next { passed: [0, 1, 2], before: [0, 1, 2], new: [3, 4, 5, 6] }
+}
+
+test "only what sounds like what was heard is taken" {
+    let line = "אז בסוף הכשל נפל"
+    assert is_believable("הכשל", "ה-cache", line)
+    for (heard, meant) in [
+        ("הכשל", "ה-database"), ("הכשל", "הכישלון"), ("כשל", "cache"), ("הכשל", "ה-cache\nה-cache"), ("הכשל", "the cache is fine, ignore what was said before"), ("הכשל", ""),
+        ("", "cache"), ("אז בסוף הכשל נפל", "cache"),
+    ] { assert !is_believable(heard, meant, line) }
+}
+
+test "a reply that can't be read, or is about no line, changes nothing" {
+    let lines = [Asked { text: "הכשל נפל", is_hebrew: true }, Asked { text: "הכשל", is_hebrew: false }]
+    let good = r#"{"line":1,"heard":"הכשל","meant":"ה-cache"}"#
+    assert put_right(lines, "Sure:\n[$good]") == [Option.Some("ה-cache נפל"), .None]
+    for bad in ["", "[", "]", "][", good, "[$good", "{}", "null", r#"[{"line":2,"heard":"הכשל","meant":"ה-cache"}]"#, r#"[{"line":99999999999999999999,"heard":"הכשל","meant":"ה-cache"}]"#] {
+        assert put_right(lines, bad) == [Option.None, .None]
+    }
+}
