@@ -74,6 +74,50 @@ class UsageTest {
         assertEquals(0, log(isOn = false).waiting)
     }
 
+    @Test fun beforeAnAnswerNothingIsKeptOrSent() {
+        val saved = FakePreferences(); val choices = Choices(saved)
+        assertNull(choices.sharesUsage); assertFalse(UsageLog.isShared(saved))
+        val log = log(isOn = UsageLog.isShared(saved))
+        log.begin(emptyList()); log.tell(); time += UsageLog.DAY; log.sendIfDue()
+        assertEquals(0, sent.size); assertFalse(file.exists())
+        assertNull("Going on without an answer is none", Choices(saved).sharesUsage)
+        choices.sharesUsage = true; log.turn(true)
+        log.tell("app_opened"); time += UsageLog.HOUR; log.sendIfDue()
+        assertEquals(listOf("app_opened"), names())
+        assertTrue(Choices(saved).sharesUsage!! && UsageLog.isShared(saved))
+    }
+
+    @Test fun noIsRememberedAndLeavesNothing() {
+        val saved = FakePreferences(); val log = log(isOn = UsageLog.isShared(saved))
+        Choices(saved).sharesUsage = false; log.turn(false)
+        log.tell(); time += UsageLog.DAY; log.sendIfDue()
+        assertEquals(false, Choices(saved).sharesUsage); assertFalse(UsageLog.isShared(saved))
+        assertEquals(0, sent.size); assertFalse(file.exists())
+    }
+
+    @Test fun whoeverUsedTheSwitchIsntAskedAgain() {
+        for (isOn in listOf(true, false)) {
+            val saved = FakePreferences(mutableMapOf("sharesUsage" to isOn))
+            assertEquals(isOn, Choices(saved).sharesUsage); assertEquals(isOn, UsageLog.isShared(saved))
+        }
+    }
+
+    @Test fun whatAnEarlierVersionLeftWaitsForTheAnswer() {
+        for (answer in listOf(true, false)) {
+            sent.clear()
+            log(version = "0.1").apply { begin(emptyList()); tell("call_ended") }
+            val left = file.readText()
+            time += UsageLog.DAY
+            val log = log(isOn = UsageLog.isShared(FakePreferences()))
+            log.begin(emptyList()); log.tell(); log.sendIfDue()
+            assertEquals(0, sent.size); assertEquals(left, file.readText())
+            log.turn(answer); log.sendIfDue()
+            assertEquals(answer, file.exists()); assertEquals(if (answer) 1 else 0, sent.size)
+            if (answer) { assertEquals(listOf("call_ended"), names()); assertEquals(JSONObject(left).getString("id"), events()[0].getString("distinct_id")) }
+            log.turn(false)
+        }
+    }
+
     @Test fun itOutlivesTheAppAndADamagedFile() {
         log().apply { repeat(UsageLog.MOST + 20) { tell() } }
         assertEquals(UsageLog.MOST, log().waiting)

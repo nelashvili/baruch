@@ -20,6 +20,9 @@ struct UsageLogTests {
     private let defaults: UserDefaults = MemoryDefaults()
     private let event = UsageEvent(name: .callEnded, values: [.answersAsked: .rough(3), .isKept: .flag(true), .ended: .name(CallTally.Ending.user)])
 
+    /// As for a user who said yes, unless a test says otherwise.
+    init() { defaults.set(true, forKey: UsageLog.onKey) }
+
     private final class Server: Sendable {
         let bodies = Mutex<[Data]>([])
         let status = Mutex<Int?>(200)
@@ -100,6 +103,54 @@ struct UsageLogTests {
         #expect(defaults.string(forKey: UsageLog.idKey) != id && defaults.string(forKey: UsageLog.idKey) != nil)
     }
 
+    private var hasFile: Bool { FileManager.default.fileExists(atPath: folder.appending(path: "usage.json").path) }
+    private var kept: [Any?] { [UsageLog.onKey, UsageLog.idKey, UsageLog.sentKey, UsageLog.runningKey, UsageLog.versionKey].map { defaults.object(forKey: $0) } }
+
+    @Test(arguments: [true, false]) func beforeAnAnswerNothingIsKeptOrSent(_ answer: Bool) async throws {
+        let before = Usage.report; defer { Usage.report = before }
+        defaults.removeObject(forKey: UsageLog.onKey)
+        let server = Server()
+        for _ in 0..<2 {  // Closed without an answer, it is asked again.
+            let log = make(server)
+            #expect(log.isUnanswered && !log.isOn)
+            log.begin()
+            log.add(event)
+            await log.sendIfDue(always: true)
+            #expect(log.waiting.isEmpty && !hasFile && kept.allSatisfy { $0 == nil } && log.isUnanswered)
+            log.end()
+        }
+        let log = make(server)
+        log.isOn = answer
+        log.add(event)
+        await log.sendIfDue(always: true)
+        #expect(!log.isUnanswered && !make(server).isUnanswered && make(server).isOn == answer)
+        #expect(server.bodies.withLock { $0.count } == (answer ? 1 : 0) && (defaults.string(forKey: UsageLog.idKey) != nil) == answer)
+        #expect(!hasFile)
+    }
+
+    @Test(arguments: [true, false]) func whatAnEarlierVersionLeftWaitsForTheAnswer(_ answer: Bool) async throws {
+        let server = Server()
+        make(server).add(event)
+        let id = try #require(defaults.string(forKey: UsageLog.idKey))
+        defaults.removeObject(forKey: UsageLog.onKey)  // It only remembered the switch when it was used.
+        let log = make(server)
+        log.add(event)
+        await log.sendIfDue(always: true)
+        #expect(log.isUnanswered && server.bodies.withLock { $0.isEmpty } && hasFile)
+        log.isOn = answer
+        await log.sendIfDue(always: true)
+        #expect(!hasFile)
+        guard answer else { return #expect(server.bodies.withLock { $0.isEmpty } && defaults.string(forKey: UsageLog.idKey) == nil) }
+        let sent = try batch(server)
+        #expect(sent.count == 1 && sent.first?["distinct_id"] as? String == id)
+    }
+
+    @Test(arguments: [true, false]) func whoeverUsedTheSwitchIsNotAsked(_ isOn: Bool) {
+        defaults.set(isOn, forKey: UsageLog.onKey)
+        let log = make()
+        #expect(!log.isUnanswered && log.isOn == isOn)
+    }
+
     @Test func keepsOnlyTheNewest() {
         let log = make()
         for _ in 0..<(UsageLog.most + 5) { log.add(event) }
@@ -107,7 +158,9 @@ struct UsageLogTests {
     }
 
     @Test func aBuildThatIsNotPublishedKeepsNothing() async {
+        defaults.removeObject(forKey: UsageLog.onKey)
         let server = Server(), log = make(server, isActive: false)
+        #expect(!log.isUnanswered)
         log.add(event)
         await log.sendIfDue(always: true)
         #expect(log.waiting.isEmpty && server.bodies.withLock { $0.isEmpty } && defaults.string(forKey: UsageLog.idKey) == nil)

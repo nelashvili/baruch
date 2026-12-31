@@ -166,6 +166,16 @@ enum UsageSystem: String, UsageName {
     }
 }
 
+/// The question whether Baruch may send how it is used. It is open until the user answers, here or in Settings.
+package struct UsageQuestion {
+    let isOpen: @MainActor () -> Bool
+    let answer: @MainActor (Bool) -> Void
+    let details: URL
+    package init(details: URL, isOpen: @escaping @MainActor () -> Bool, answer: @escaping @MainActor (Bool) -> Void) {
+        (self.details, self.isOpen, self.answer) = (details, isOpen, answer)
+    }
+}
+
 /// Where BaruchKit tells what happened. It goes nowhere unless the app sets `report`: Baruch does, an app that shows Baruch
 /// need not.
 @MainActor public enum Usage {

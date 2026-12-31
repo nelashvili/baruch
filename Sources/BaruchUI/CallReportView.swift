@@ -277,7 +277,7 @@ public struct CallReportView: View {
     }
 }
 
-private struct ActionItemRow: View {
+struct ActionItemRow: View {
     let item: ActionItem
 
     var body: some View {

@@ -214,6 +214,10 @@ struct Screen: Identifiable {
         Screen("4-history-empty", 1060, 760, chrome: true) { HistoryDemo(calls: [], selection: []) },
 
         // 5. First run
+        Screen("5-intro-1-call") { IntroView(page: 0) {} },
+        Screen("5-intro-2-agent") { IntroView(page: 1) {} },
+        Screen("5-intro-3-notes") { IntroView(page: 2) {} },
+        Screen("5-usage-question") { UsageQuestionView(details: URL(string: "https://example.com")!, answer: { _ in }, close: {}) },
         setup("5-setup-not-downloaded", HebrewSetup(hasWhisper: true)),
         setup("5-setup-missing-whisper", HebrewSetup(hasWhisper: false)),
         setup("5-setup-downloading", HebrewSetup(hasWhisper: true, download: .running(0.42))),

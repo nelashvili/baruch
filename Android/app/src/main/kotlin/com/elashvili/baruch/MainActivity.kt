@@ -34,12 +34,14 @@ class MainActivity : ComponentActivity() {
     private var showsSettings by mutableStateOf(false)
     /** Back in setup, because the connection to the phone or a model is gone. */
     private var repairs by mutableStateOf(false)
+    /** The user went on without answering. The next start asks again. */
+    private var skipsUsage by mutableStateOf(false)
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
         enableEdgeToEdge()
         step = SetupStep.next(this).also(app.baruch::tellSetup)
-        if (state == null) read(intent) else { opened = state.getString(CALL); showsSettings = state.getBoolean("settings") }
+        if (state == null) read(intent) else { opened = state.getString(CALL); showsSettings = state.getBoolean("settings"); skipsUsage = state.getBoolean("skipsUsage") }
         val baruch = app.baruch
         opened?.let(baruch::open)
         if (state == null) app.updater.begin()
@@ -65,6 +67,9 @@ class MainActivity : ComponentActivity() {
                         wasLive = isLive
                     }
                     when {
+                        baruch.asksAboutUsage && !skipsUsage && opened == null && !showsSettings && baruch.listening.state == Listening.State.OFF -> {
+                            BackHandler { skipsUsage = true }; UsageQuestion { baruch.shareUsage(it); look() }
+                        }
                         now != null && !isLive && (repairs || !baruch.choices.wasReady) -> { BackHandler(repairs) { repairs = false }; SetupScreen(now, ::look) }
                         opened != null -> { BackHandler { close() }; ReportScreen(opened!!, ::close) }
                         showsSettings -> { BackHandler { showsSettings = false }; SettingsScreen { showsSettings = false } }
@@ -80,7 +85,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); read(intent); opened?.let(app.baruch::open) }
-    override fun onSaveInstanceState(state: Bundle) { super.onSaveInstanceState(state); state.putString(CALL, opened); state.putBoolean("settings", showsSettings) }
+    override fun onSaveInstanceState(state: Bundle) { super.onSaveInstanceState(state); state.putString(CALL, opened); state.putBoolean("settings", showsSettings); state.putBoolean("skipsUsage", skipsUsage) }
     override fun onResume() {
         super.onResume()
         app.baruch.isInFront(true)

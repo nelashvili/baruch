@@ -75,6 +75,21 @@ public final class AppModel {
         didSet { if showsHebrewSetup, !oldValue { Usage.tell(.hebrewOffer, [.step: .name(UsageStep.shown)]) } }
     }
 
+    /// What comes at the start, one after the other and never over a call. The question about Hebrew is the last.
+    enum Welcome: Identifiable {
+        case intro, usage
+        var id: Self { self }
+    }
+    var welcome: Welcome?
+    /// Nothing of it is left. Only then is macOS made to ask for its permissions, so that its window isn't in the way.
+    private(set) var isWelcomed = false
+    /// Off in an app that shows Baruch, and in test runs.
+    package var hasIntro = false
+    /// Whether to share how Baruch is used. Nil in an app that shows Baruch.
+    package var usageQuestion: UsageQuestion?
+    /// Closed without an answer, it comes back at the next start.
+    @ObservationIgnored private var askedAboutUsage = false
+
     /// The question which model writes the notes of private calls.
     var showsPrivateSetup = false
     /// What the user chose there. Nil until they were asked.
@@ -109,7 +124,7 @@ public final class AppModel {
         static let goesWithoutApps = "goesWithoutApps"
         static let app = "meetingApp", language = "language", userName = "userName", setupDone = "setupDone"
         /// Set once a call had Hebrew in it.
-        static let heardHebrew = "heardHebrew", openedBefore = "openedBefore"
+        static let heardHebrew = "heardHebrew", openedBefore = "openedBefore", sawIntro = "sawIntro"
         static let privateModel = "privateNotesModel"
         /// Set from the start of the download until it is done or the user stops it, so only one that Baruch's end or an error stopped goes on by itself.
         static let gemmaIsWanted = "privateNotesModelIsWanted"
@@ -288,12 +303,35 @@ public final class AppModel {
     }
 
     func open() async {
-        // Whoever isn't asked isn't marked as asked either, so a Hebrew keyboard added later brings the question.
-        showsHebrewSetup = !defaults.bool(forKey: Key.setupDone) && HebrewUse.isLikely
         await library.load()
+        welcomeNext()
         if privateModel == .gemma, gemma != .done, defaults.bool(forKey: Key.gemmaIsWanted), gemmaProblem == nil { downloadGemma() }  // It goes on where it stopped.
         isLoaded = true
         tellOpened()
+    }
+
+    /// The next thing to show at the start. Also when one was closed.
+    func welcomeNext() {
+        guard welcome == nil else { return }
+        let isFree = session.state == .idle && !isWaiting
+        if !isWelcomed, isFree, canShowIntro, isNew, !defaults.bool(forKey: Key.sawIntro) { return showIntro() }
+        if !isWelcomed, isFree, !askedAboutUsage, let usageQuestion, usageQuestion.isOpen() {
+            askedAboutUsage = true
+            return welcome = .usage
+        }
+        isWelcomed = true
+        guard isFree else { return }
+        // Whoever isn't asked isn't marked as asked either, so a Hebrew keyboard added later brings the question.
+        showsHebrewSetup = !defaults.bool(forKey: Key.setupDone) && HebrewUse.isLikely
+    }
+
+    private var isNew: Bool { library.calls.isEmpty && !defaults.bool(forKey: Key.openedBefore) && !defaults.bool(forKey: Key.setupDone) }
+
+    package var canShowIntro: Bool { hasIntro && welcome == nil && !showsHebrewSetup && !showsPrivateSetup && deleting == nil && !isLive }
+    package func showIntro() {
+        guard canShowIntro else { return }
+        defaults.set(true, forKey: Key.sawIntro)
+        welcome = .intro
     }
 
     // MARK: Before a call
@@ -321,7 +359,8 @@ public final class AppModel {
             .mayUseMicrophone: .flag(AVCaptureDevice.authorizationStatus(for: .audio) == .authorized),
             .provider: setup.provider.usage, .signedIn: .flag(isSignedIn),
         ])
-        defaults.set(true, forKey: Key.openedBefore)
+        // Until then nothing of this was kept, and the first time is still to be told.
+        if usageQuestion?.isOpen() != true { defaults.set(true, forKey: Key.openedBefore) }
     }
 
     /// Looks again at everything that can change outside the app. Without permission, listing the apps makes macOS ask for it,
@@ -585,6 +624,7 @@ public final class AppModel {
     }
 
     private func callBegan() {
+        welcome = nil  // It can begin from the menu bar.
         callProvider = setup.provider
         Usage.provider = setup.provider.usage
         isCallTold = true

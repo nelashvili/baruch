@@ -22,6 +22,8 @@ struct BaruchApp: App {
         // Test calls never end up among the user's own.
         let model = AppModel(store: AutomatedRun.isRequested ? nil : FolderStore())
         model.isUnattended = AutomatedRun.isRequested
+        model.hasIntro = !AutomatedRun.isRequested
+        model.usageQuestion = UsageQuestion(details: UsageLog.details, isOpen: { UsageLog.shared.isUnanswered }, answer: { UsageLog.shared.isOn = $0 })
         _model = State(initialValue: model)
         let session = model.session
         session.readsAnyTab = AutomatedRun.readsAnyTab
@@ -50,6 +52,7 @@ struct BaruchApp: App {
         .restorationBehavior(Updater.staysInMenuBar ? .disabled : .automatic)
         .commands {
             WindowPlaceCommands()
+            CommandGroup(replacing: .help) { IntroCommand(model: model) }
             CommandGroup(after: .appSettings) {
                 if Uninstall.isOffered { Button("Remove \(productName)…") { Uninstall.ask(privateModel: model.privateSetup.sizeOnDisk) }.disabled(model.isBusy) }
             }
@@ -69,7 +72,7 @@ struct BaruchApp: App {
                                        check: { Task { await updater.check(byUser: true) } }, restart: { updater.restart(model) })
                 }
                 if usage.isActive {
-                    UsageSettingsView(isOn: $usage.isOn, details: URL(string: "https://github.com/nelashvili/baruch/blob/main/docs/details.md#usage")!)
+                    UsageSettingsView(isOn: $usage.isOn, details: UsageLog.details)
                 }
                 DataSettingsView(hasVoice: model.hasVoice, canUninstall: !model.isBusy, forgetVoice: { model.forgetVoice() },
                                  uninstall: Uninstall.isOffered ? { Uninstall.ask(privateModel: model.privateSetup.sizeOnDisk) } : nil)
@@ -85,6 +88,19 @@ struct BaruchApp: App {
             MenuBarIcon(status: model.ongoing?.status)
         }
         .menuBarExtraStyle(.window)
+    }
+}
+
+private struct IntroCommand: View {
+    let model: AppModel
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Button("What \(productName) Does") {
+            openWindow(id: "main")
+            model.showIntro()
+        }
+        .disabled(!model.canShowIntro)
     }
 }
 

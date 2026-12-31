@@ -10,6 +10,7 @@ struct UsageEdgeTests {
     private let folder = FileManager.default.temporaryDirectory.appending(path: "baruch-usage-\(UUID().uuidString)")
     private let defaults: UserDefaults = MemoryDefaults()
     private var file: URL { folder.appending(path: "usage.json") }
+    init() { defaults.set(true, forKey: UsageLog.onKey) }
     private let event = UsageEvent(name: .callEnded, values: [.answersAsked: .rough(3)])
     private let started = UsageEvent(name: .callStarted, values: [.files: .rough(1)])
     private final class Server: Sendable {

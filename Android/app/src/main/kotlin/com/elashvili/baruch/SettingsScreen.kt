@@ -140,8 +140,8 @@ import androidx.compose.ui.unit.sp
         if (UsageLog.isActive(context)) {
             SectionLabel("Usage")
             Card {
-                SwitchRow("Share anonymous usage", "Which features are used and what fails, sent about once a day. Never what is said or written, names or files.", choices.sharesUsage) { choices.sharesUsage = it; UsageLog.turn(context, it) }
-                Row(Modifier.padding(start = 8.dp, bottom = 8.dp)) { TextLink("See everything that is sent") { context.browse("https://github.com/nelashvili/baruch/blob/main/docs/details.md#usage") } }
+                SwitchRow("Share anonymous usage", "Which features are used and what fails, sent about once a day. Never what is said or written, names or files.", choices.sharesUsage == true, onChange = context.app.baruch::shareUsage)
+                Row(Modifier.padding(start = 8.dp, bottom = 8.dp)) { TextLink("See everything that is sent") { context.browse(USAGE) } }
             }
         }
         var showsLicences by remember { mutableStateOf(false) }
