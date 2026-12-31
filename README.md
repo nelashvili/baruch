@@ -48,6 +48,7 @@ Baruch then updates itself, never by itself during a call. **Update automaticall
 - **Looks things up** as people talk: in the accounts you connected in claude.ai, such as Gmail, Google Drive, Outlook, Slack, Notion, Jira and Linear ([all of them](docs/details.md#reading-only)), your files and past calls, and on the web. It only reads. Each fact has its source. Codex and Copilot look only in files you add; Antigravity also on the web.
 - **Translates** an English call into Hebrew, or the other way around.
 - **Writes the notes** after the call: a summary, decisions, and who does what by when.
+- **Asks when a call begins** whether to take notes, so you don't have to remember. [When it asks](docs/details.md#when-a-call-begins).
 - **Works in a room too,** with only the microphone.
 - **Keeps a call private** if you pick **Private** instead of an AI: nothing said leaves your device, and a model on it writes the notes after the call. Only on the Mac, and only if you turn that on, can AI agents you connected read it. [How that works](docs/details.md#private-calls).
 - **Lets your AI agents read your calls,** if you connect them on the Mac: tell Claude Code, Codex or another one "Implement what we just agreed on". Baruch gives them no way to change one. [How to connect them](docs/details.md#your-calls-in-other-ai-agents).

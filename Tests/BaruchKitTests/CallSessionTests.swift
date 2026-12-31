@@ -540,4 +540,20 @@ final class CallSessionTests {
         #expect(session.state == .idle && !Recordings.isActive && library.calls.isEmpty)
         #expect(model.setup.microphoneOnly)  // What was filled in is still there.
     }
+
+    /// As the notification does when a call begins.
+    @Test func startsInTheAppThatWasOffered() async throws {
+        let (session, library) = try make()
+        let suite = "offer-\(UUID())", defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = AppModel(session: session, library: library, defaults: defaults)
+        (session.usesMicrophone, session.playsThem, session.tellsVoicesApart, session.takesNotes) = (false, true, false, false)
+        (model.setup.microphoneOnly, model.setup.language) = (true, .english)
+        await model.start(in: "made.up.meeting")
+        #expect(session.state == .listening && session.appID == "made.up.meeting" && session.microphoneOnly == nil, "\(session.error ?? "")")
+        #expect(model.selection == session.callID && model.setup.appID == nil)
+        await model.start(in: "another.meeting")
+        #expect(session.appID == "made.up.meeting" && model.setup.appID == nil)
+        await session.stop()
+    }
 }

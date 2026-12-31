@@ -31,7 +31,7 @@ struct Line: Identifiable {
 /// One call at a time, from the first sound to the final notes. `AppModel` starts and stops it.
 @MainActor @Observable
 public final class CallSession {
-    public enum State: Equatable { case idle, preparing, listening, stopping }
+    public enum State: Equatable, Sendable { case idle, preparing, listening, stopping }
 
     public private(set) var state = State.idle { didSet { library.privateNotes.isHeld = state != .idle } }
     private(set) var apps: [SCRunningApplication] = []

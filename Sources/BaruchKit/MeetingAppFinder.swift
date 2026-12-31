@@ -32,6 +32,10 @@ enum MeetingAppFinder {
         "com.google.Chrome", "com.apple.Safari", "com.microsoft.edgemac", "org.mozilla.", "company.thebrowser.", "com.brave.", "com.vivaldi.", "com.operasoftware.",
     ]
     static func isUsedForCalls(_ id: String) -> Bool { (callApps + browsers).contains { id.hasPrefix($0) } }
+    /// A voice message has only the microphone, a call in these apps plays sound too.
+    static func hasVoiceMessages(_ id: String) -> Bool {
+        ["com.tinyspeck.slack", "com.hnc.Discord", "net.whatsapp.", "ru.keepcoder.Telegram", "org.whispersystems.signal"].contains { id.hasPrefix($0) }
+    }
     static func isBrowser(_ id: String) -> Bool { browsers.contains { id.hasPrefix($0) } }
 
     // MARK: Asking macOS

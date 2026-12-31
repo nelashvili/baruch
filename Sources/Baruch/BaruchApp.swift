@@ -10,6 +10,7 @@ struct BaruchApp: App {
     @State private var updater = Updater.shared
     @State private var usage = UsageLog.shared
     @State private var agents = AgentConnections()
+    @State private var meetings: MeetingNotice
     @Environment(\.openWindow) private var openWindow
 
     init() {
@@ -23,6 +24,8 @@ struct BaruchApp: App {
         let model = AppModel(store: AutomatedRun.isRequested ? nil : FolderStore())
         model.isUnattended = AutomatedRun.isRequested
         _model = State(initialValue: model)
+        let meetings = MeetingNotice(model)
+        _meetings = State(initialValue: meetings)
         let session = model.session
         session.readsAnyTab = AutomatedRun.readsAnyTab
         CleanExit.willQuit = { model.willQuit() }
@@ -32,6 +35,7 @@ struct BaruchApp: App {
         Task { await AutomatedRun.runIfRequested(session) }
         Task { await Updater.shared.run(model) }
         Task { await UsageLog.shared.run(model) }
+        Task { await meetings.run() }
     }
 
     var body: some Scene {
@@ -57,6 +61,11 @@ struct BaruchApp: App {
         Settings {
             SettingsPage {
                 SettingsView(setup: $model.setup, callUsesClaude: model.callUsesClaude, models: model.models)
+                if meetings.isActive {
+                    MeetingSettingsView(isOn: $meetings.isOn, permission: meetings.permission) { meetings.allow() }
+                        .task { await meetings.look() }
+                        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in Task { await meetings.look() } }
+                }
                 if model.showsPrivateSettings { PrivateSettingsView(model.privateSetup, actions: model.privateActions) }
                 if let settings = agents.settingsForOthers {
                     AgentsSettingsView(agents: agents.agents, readsPrivateCalls: $agents.readsPrivateCalls, settingsForOthers: settings,

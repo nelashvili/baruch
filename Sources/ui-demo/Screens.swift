@@ -52,6 +52,7 @@ struct Screen: Identifiable {
         Screen("1-settings-whole") {
             SettingsPage(most: 2000) {
                 settings(CallSetup())
+                MeetingSettingsView(isOn: .constant(true), permission: .denied) {}
                 UpdateSettingsView(version: "0.4", state: .upToDate, isAutomatic: .constant(true), canRestart: true, check: {}, restart: {})
                 UsageSettingsView(isOn: .constant(true), details: URL(string: "https://example.com")!)
                 DataSettingsView(hasVoice: true, canUninstall: true, forgetVoice: {}, uninstall: {})

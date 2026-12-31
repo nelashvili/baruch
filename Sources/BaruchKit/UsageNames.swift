@@ -18,7 +18,7 @@ enum UsageApp: String, UsageName {
 
 package enum UsageSetting: String, UsageName {
     case provider, proactive, looksThingsUp = "looks_things_up", searchesWeb = "searches_web", translatesWithAI = "translates_with_ai"
-    case hidesFromSharing = "hides_from_sharing", updatesAutomatically = "updates_automatically"
+    case hidesFromSharing = "hides_from_sharing", updatesAutomatically = "updates_automatically", asksWhenCallBegins = "asks_when_call_begins"
 }
 
 enum UsageAction: String, UsageName { case copy, email, export, delete, retry }
