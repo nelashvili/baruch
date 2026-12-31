@@ -106,6 +106,20 @@ struct ResumingDownloadTests {
         #expect(ranges.count == 1 && !FileManager.default.fileExists(atPath: file.path))
     }
 
+    /// What decides whether Baruch tries it again later.
+    @Test func onlyWhatMayPassIsWorthAnotherTry() async throws {
+        defer { try? FileManager.default.removeItem(at: folder) }
+        func mayPass(_ steps: [FakeServer.Step], sha256: String? = nil) async -> Bool? {
+            do { try await fetch(steps, sha256: sha256) } catch { return HebrewModel.mayPass(error) }
+            return nil
+        }
+        #expect(await mayPass(Array(repeating: .send(0, thenFails: true), count: 3)) == true)
+        #expect(await mayPass(Array(repeating: .status(503), count: 3)) == true)
+        #expect(await mayPass([.status(404)]) == false)
+        #expect(await mayPass([], sha256: "0") == false)
+        #expect(!HebrewModel.mayPass(CocoaError(.fileWriteOutOfSpace)) && !HebrewModel.mayPass(POSIXError(.ENOSPC)))
+    }
+
     @Test func aDamagedFileIsDeletedAndNotUsed() async throws {
         defer { try? FileManager.default.removeItem(at: folder) }
         await #expect(throws: TranscriberError.self) { try await fetch([], sha256: "0") }

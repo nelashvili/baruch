@@ -130,5 +130,5 @@ object Usage {
     }
 }
 
-/** A failure that knows its code. Its message is for the user. */
-class Failed(message: String, val code: UsageCode) : java.io.IOException(message)
+/** A failure that knows its code. Its message is for the user. `mayPass` is whether trying again later may help. */
+class Failed(message: String, val code: UsageCode, val mayPass: Boolean = false) : java.io.IOException(message)

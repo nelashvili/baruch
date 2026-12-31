@@ -88,6 +88,7 @@ class MainActivity : ComponentActivity() {
         look()
         app.baruch.recordings.sweep()
         app.models.dropLeftovers()
+        app.models.goOn()
         // So that a call begins without a wait, and is noticed at all.
         if (app.helper.isPaired) thread { app.helper.ensureRunning() }
     }

@@ -30,6 +30,7 @@ struct BaruchApp: App {
         CleanExit.timeLeft = { session.secondsBehind }
         // Not tied to the window: macOS may not open one when the app starts in the background.
         Task { await AutomatedRun.runIfRequested(session) }
+        if !AutomatedRun.isRequested { model.goOnWithHebrew() }
         Task { await Updater.shared.run(model) }
         Task { await UsageLog.shared.run(model) }
     }

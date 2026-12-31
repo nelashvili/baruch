@@ -43,6 +43,8 @@ class AfterRestart : BroadcastReceiver() {
         if (intent.action != Intent.ACTION_BOOT_COMPLETED && intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
         context.getSystemService(JobScheduler::class.java).schedule(JobInfo.Builder(1, ComponentName(context, HelperJob::class.java))
             .setRequiredNetwork(NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build()).setPersisted(true).build())
+        // Read by its name, so that Baruch isn't made at every restart of the phone.
+        if (context.getSharedPreferences("choices", Context.MODE_PRIVATE).getString("fetchesModels", "") != "") context.app.models.goOn()
     }
 
     class HelperJob : JobService() {

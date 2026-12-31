@@ -649,9 +649,11 @@ public struct HebrewSetup: Equatable, Sendable {
 
     public var hasWhisper: Bool
     public var download: Download
+    /// It failed, and is tried again without the user.
+    public var triesAgain: Bool
 
-    public init(hasWhisper: Bool, download: Download = .notStarted) {
-        (self.hasWhisper, self.download) = (hasWhisper, download)
+    public init(hasWhisper: Bool, download: Download = .notStarted, triesAgain: Bool = false) {
+        (self.hasWhisper, self.download, self.triesAgain) = (hasWhisper, download, triesAgain)
     }
 }
 

@@ -219,6 +219,7 @@ struct Screen: Identifiable {
         setup("5-setup-downloading", HebrewSetup(hasWhisper: true, download: .running(0.42))),
         setup("5-setup-downloaded-missing-whisper", HebrewSetup(hasWhisper: false, download: .done)),
         setup("5-setup-failed", HebrewSetup(hasWhisper: true, download: .failed("The download stopped. Check your connection; it continues where it left off."))),
+        setup("5-setup-tries-again", HebrewSetup(hasWhisper: true, download: .failed("The Internet connection appears to be offline."), triesAgain: true)),
         setup("5-setup-done", HebrewSetup(hasWhisper: true, download: .done)),
 
         // 6. Menu bar
